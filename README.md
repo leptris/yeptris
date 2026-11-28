@@ -18,40 +18,38 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.93 — live across all five runtimes** (C +
-ruby `0.6.93.0` + py `0.6.93.0` + rs `0.6.94`/ts `0.6.93`, registry-checked
-2026-11-29). v0.6.93 ships the FIRST ENGINE `src/` FIX SINCE 0.6.78 plus
-the r409 comparator round. **Fixed: compiled-plan walks emit one row over
-a map-of-scalars leaf** — the single-record shape
-(`{"config":{"database":{"host":...}}}`, serialbench's canonical config
-face) returned status-OK with rows=0 on BOTH plan-walk legs (the tape leg
-counted only row MAP_OPENs at container depth 0; the DOM leg yielded only
-mapping values), so a record's own pairs never surfaced and the values
-were unreachable through every binding — both legs now classify the
-container: a mapping whose own key names a planned leaf IS one record
-(rows=1, the pairs fill the columns), and the fill pass skips a matched
-leaf's container value to its CLOSE (the old OPEN-skip leaked nested
-values into columns and derailed the depth accounting); 9 new pins, 26/26
-plan tests, 806/806 ctest, ASan clean; closes yeptris-ruby#430 with the
-py twin and the rs plan/tape faces riding the same corrected economy
-(#1742). **The comparator era (r409, all zero-`src/`): the pin-bred pool
-exclusion — the chain-gap class extends to PINS** — the post-r408
-nightly's 15-byte `{*L,&L,&MpMp:-}` face bred by ONE InsertByte off the
-r407 artifact PIN itself (a green comparator pin is a mutation source);
-the one-mutation wall (every dash-led tail off the pin is red one hop
-away; any relation scope covering it either claims the r408 waiver-neg
-contract or stays red one mutation from the pin) plus the density
-measurement (4 of 5 riding family seeds re-derive within one budget)
-settled the whole-family exclusion: `alias-anchor-cut-*` +
-`anchor-bsrun-*` joined the snapshot chain (46 → 48 globs, zero
-collateral), the face pinned as twin-globbed live-DIFFER neg controls,
-the engines-agreed dash-in-name pair pinned green (r409, #1743). **The
-grammar-growth ledger at n=26: the pin-breeding lesson closes the loop —
-a family whose PINS re-derive must exclude the pins, and the density
-measurement is what makes that call.** Zero YAML engine divergence
-standing beyond #1411's deliberate fix, #1468 (0.6.75), #1584 (0.6.77)
-and #1615 (0.6.78) — with #1742's plan fix now in the same shipped
-lineage. The previous cut:
+
+**Latest release: v0.6.94 — live across all five runtimes** (C +
+ruby `0.6.94.0` + py `0.6.94.0` + rs `0.6.94`/ts `0.6.94`, registry-checked
+2026-11-29). v0.6.94 carries the r410 comparator round (all zero-`src/`):
+the fc-claimed anchor-cut pool excluded WHOLESALE — the post-r409
+nightly's 22-byte two-props-runs face (the ddmin refinement found the
+quote NOT load-bearing: the 13-byte floor rides the second props run
+across the raw PS break) adjudicated declined-by-design (fy rejects
+every composed face in BOTH passes, its `::`-floor reading a third one;
+the suite carries zero `"`-after-cut-colon rows) with the density
+measurement making the call — 20 of 45 fc-claimed riders re-derive
+within one budget (the suite-row comparator Y2GN.in among them) — the
+pool globs joined the chain 48 → 61 with zero collateral on the
+mechanical fnmatch replay, the face pinned as twin-globbed live-DIFFER
+neg controls and the engines-agreed block-root dash twin pinned green
+(r410, #1750). **AND the ladder caught a PRE-EXISTING HARNESS
+HEAP-BUFFER-OVERFLOW** — a 1-byte write past the anchor-charset arm's
+split-copy buffer (the gate/copy walks desync on the split count when
+a glued apostrophe flips the quote state), fixed by the file's own
+closed-bound precedent with the self-test counts byte-identical
+pre/post; the Debug+ASan+UBSan variant's deterministic `JsonHpp.Errors`
+abort is reported loudly as an owner-escalation datum. **The
+grammar-growth ledger at n=27: the TWENTY-FIRST by-mutation, the SIXTH
+round in a row where the carry held clean at INITED — the exclusions
+now cover every family the walk intermediates have reached, and the
+harness that guards them guards its own memory.** Zero YAML engine
+divergence standing beyond #1411's deliberate fix, #1468 (0.6.75),
+#1584 (0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+v0.6.93 — the plan fix (map-kind walks emit one row over a scalar-map
+leaf — the first engine `src/` fix since 0.6.78) and the r409
+pin-bred pool exclusion (a green comparator pin is a mutation source;
+the density measurement makes the exclusion call). The cut before it:
 v0.6.92 — the r408 round: the escape-arm anchor run shapes carried at
 the waiver's declined backslash corner (fy dual-consensus over a
 36-face matrix; the LANE LAW — the waiver's seed corpus defines its
