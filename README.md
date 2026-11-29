@@ -19,33 +19,40 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.94 — live across all five runtimes** (C +
-ruby `0.6.94.0` + py `0.6.94.0` + rs `0.6.94`/ts `0.6.94`, registry-checked
-2026-11-29). v0.6.94 carries the r410 comparator round (all zero-`src/`):
-the fc-claimed anchor-cut pool excluded WHOLESALE — the post-r409
-nightly's 22-byte two-props-runs face (the ddmin refinement found the
-quote NOT load-bearing: the 13-byte floor rides the second props run
-across the raw PS break) adjudicated declined-by-design (fy rejects
-every composed face in BOTH passes, its `::`-floor reading a third one;
-the suite carries zero `"`-after-cut-colon rows) with the density
-measurement making the call — 20 of 45 fc-claimed riders re-derive
-within one budget (the suite-row comparator Y2GN.in among them) — the
-pool globs joined the chain 48 → 61 with zero collateral on the
-mechanical fnmatch replay, the face pinned as twin-globbed live-DIFFER
-neg controls and the engines-agreed block-root dash twin pinned green
-(r410, #1750). **AND the ladder caught a PRE-EXISTING HARNESS
-HEAP-BUFFER-OVERFLOW** — a 1-byte write past the anchor-charset arm's
-split-copy buffer (the gate/copy walks desync on the split count when
-a glued apostrophe flips the quote state), fixed by the file's own
-closed-bound precedent with the self-test counts byte-identical
-pre/post; the Debug+ASan+UBSan variant's deterministic `JsonHpp.Errors`
-abort is reported loudly as an owner-escalation datum. **The
-grammar-growth ledger at n=27: the TWENTY-FIRST by-mutation, the SIXTH
-round in a row where the carry held clean at INITED — the exclusions
-now cover every family the walk intermediates have reached, and the
-harness that guards them guards its own memory.** Zero YAML engine
-divergence standing beyond #1411's deliberate fix, #1468 (0.6.75),
-#1584 (0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+
+**Latest release: v0.6.95 — live across all five runtimes** (C +
+ruby `0.6.95.0` + py `0.6.95.0` + rs `0.6.94`/ts `0.6.95`, registry-checked
+2026-11-29). v0.6.95 carries the r411 comparator round (all zero-`src/`):
+the raw-BOM-byte riders excluded and the exclusion chain extended
+61 → 63 — the post-r410 nightly's 90-byte BOM-led face (four raw
+UTF-16BE BOMs, a raw NEL, the `::` head, a control run) adjudicated
+yeptris-siding per the standing BOM-content rows (fy cannot read
+UTF-16BE at all — siding NEITHER — and keeps BOMs raw on the UTF-8
+spellings, siding WITH yeptris; the suite carries zero BOM rows) with
+the 14-byte one-minimal floor and every ablation claimed-clean — the
+round's TWO measurements making the exclusion call: the raw-BOM-byte
+rider census (a five-file pool by CONTENT grep, cleanliness 5/5, 0 of 5
+re-derived at seed 411) and the breeder's own re-derivation
+(`lsps-utf16be-fold.bin` — the only raw-BOM carrier, its utf16 carried
+MID-NAME where the `utf16-*` leading-anchor form cannot reach, the
+r406 naming-gap shape on a new form — re-derived at seed 412 from a
+non-pool seed within one budget) — the chain grew `*utf16*` (the
+mid-name catch) and `*BOM*` (the CASE catch — `*bom*` is
+case-sensitive under Linux find and the uppercase JSONTestSuite BOM
+rows rode the case gap), zero collateral on the mechanical fnmatchcase
+replay, the face pinned as twin-swept live-DIFFER neg controls and the
+claimed LS sibling pinned green on the encoding-independent UTF-8 form
+(r411, #1756). **The grammar-growth ledger at n=28: the TWENTY-SECOND
+by-mutation, the SEVENTH round in a row where the carry held clean at
+INITED — the exclusion chain now reaches the mid-name and case layers,
+the breeder is measured before the glob is written, and the waiver has
+never wrongly claimed.** Zero YAML engine divergence standing beyond
+#1411's deliberate fix, #1468 (0.6.75), #1584 (0.6.77), #1615 (0.6.78)
+and #1742's plan fix. The previous cut:
+v0.6.94 — the r410 round: the fc-claimed anchor-cut pool excluded
+wholesale (the quote NOT load-bearing; the second props run the
+composition) with the ladder-caught harness heap-buffer-overflow
+fixed by the counting-argument bound. The cut before it:
 v0.6.93 — the plan fix (map-kind walks emit one row over a scalar-map
 leaf — the first engine `src/` fix since 0.6.78) and the r409
 pin-bred pool exclusion (a green comparator pin is a mutation source;
