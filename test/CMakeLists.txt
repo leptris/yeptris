@@ -11694,8 +11694,17 @@ add_test(
     # ZERO riders carry a directive-line percent-escape — the family
     # shape rides NOWHERE in the snapshot (the red bred off a walk
     # intermediate, again). Per-seed soaks (one 45s budget each, fixed
-    # seed 412, single-file seed DIRS, the nightly diff-leg bar): see
-    # the nightly block for the census outcome. THE PROBE MATRIX (the
+    # seed 412, single-file seed DIRS, the nightly diff-leg bar;
+    # seed-read cleanliness 42/42 CLEAN): the census pool re-derived
+    # FIVE DIFFERs within one budget — P76L.in re-derived THE FAMILY
+    # (the mutation inserted %00 into the directive prefix — the
+    # breeder is measured, not inferred: the family is
+    # mutation-reachable from a snapshot-riding TAG-directive suite
+    # row, which is what the nightly's diff leg did), and four riders
+    # re-derived a DIFFERENT family, the anchor/alias name-charset/
+    # colon face (CC74.yaml, U3C3.yaml, anchor-name-charset-split.bin,
+    # tag-bad-uri-escape — recorded as the r413 handoff datum, not
+    # carried here); the remaining 37 stayed clean. THE PROBE MATRIX (the
     # escape-cell decomposition): the DIFFER requires the NUL-octet
     # escape in the DIRECTIVE PREFIX (+ handle usage so resolution
     # fires) — the floor is 21 bytes one-minimal under the nightly bar
