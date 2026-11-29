@@ -20,35 +20,51 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.95 — live across all five runtimes** (C +
-ruby `0.6.95.0` + py `0.6.95.0` + rs `0.6.94`/ts `0.6.95`, registry-checked
-2026-11-29). v0.6.95 carries the r411 comparator round (all zero-`src/`):
-the raw-BOM-byte riders excluded and the exclusion chain extended
-61 → 63 — the post-r410 nightly's 90-byte BOM-led face (four raw
-UTF-16BE BOMs, a raw NEL, the `::` head, a control run) adjudicated
-yeptris-siding per the standing BOM-content rows (fy cannot read
-UTF-16BE at all — siding NEITHER — and keeps BOMs raw on the UTF-8
-spellings, siding WITH yeptris; the suite carries zero BOM rows) with
-the 14-byte one-minimal floor and every ablation claimed-clean — the
-round's TWO measurements making the exclusion call: the raw-BOM-byte
-rider census (a five-file pool by CONTENT grep, cleanliness 5/5, 0 of 5
-re-derived at seed 411) and the breeder's own re-derivation
-(`lsps-utf16be-fold.bin` — the only raw-BOM carrier, its utf16 carried
-MID-NAME where the `utf16-*` leading-anchor form cannot reach, the
-r406 naming-gap shape on a new form — re-derived at seed 412 from a
-non-pool seed within one budget) — the chain grew `*utf16*` (the
-mid-name catch) and `*BOM*` (the CASE catch — `*bom*` is
-case-sensitive under Linux find and the uppercase JSONTestSuite BOM
-rows rode the case gap), zero collateral on the mechanical fnmatchcase
-replay, the face pinned as twin-swept live-DIFFER neg controls and the
-claimed LS sibling pinned green on the encoding-independent UTF-8 form
-(r411, #1756). **The grammar-growth ledger at n=28: the TWENTY-SECOND
-by-mutation, the SEVENTH round in a row where the carry held clean at
-INITED — the exclusion chain now reaches the mid-name and case layers,
-the breeder is measured before the glob is written, and the waiver has
-never wrongly claimed.** Zero YAML engine divergence standing beyond
-#1411's deliberate fix, #1468 (0.6.75), #1584 (0.6.77), #1615 (0.6.78)
-and #1742's plan fix. The previous cut:
+
+**Latest release: v0.6.96 — live across all five runtimes** (C +
+ruby `0.6.96.0` + py `0.6.96.0` + rs `0.6.94`/ts `0.6.96`, registry-checked
+2026-11-30). v0.6.96 carries the r412 comparator round (all zero-`src/`):
+**the TAG-URI directive-prefix NUL-escape cell carried on the SPEC-SIDE
+basis — the first adjudication where the spec sides with fy against
+BOTH engines** — the post-r411 nightly's 53-byte pure-ASCII face (a
+`%TAG` directive whose prefix carries the NUL-octet percent-escape
+`%00`, then the handle used in a shorthand) resolved on the canonical
+authority: the YAML 1.2.2 spec's `ns-uri-char` admits `%` + two hex
+digits and REQUIRES the escape preserved verbatim with the shorthand
+resolved as prefix+suffix concatenation — the spec-correct tag is
+`tag:example.com,20%00:app/foo`, which is NEITHER engine's render
+(yeptris cuts at the escape boundary; libyaml DECODES the escape into
+a raw NUL and its C-string shorthand concat silently truncates there
+while the suffix rides — a latent C-string truncation at embedded
+NULs, the owner-escalation datum) — and **fy 04e0b58 MEASURED to
+accept every face and re-emit the escape verbatim in BOTH strict-1.2
+and `--yaml-1.1`: siding with the SPEC and with NEITHER engine** — the
+21-byte one-minimal floor pinning the escape-cell law (the DIFFER
+requires the NUL-octet escape in the DIRECTIVE PREFIX plus handle
+usage; every other escape class is engine-agreed or harness-tolerated;
+suffix escapes truncate identically, matching the suite's 6CK3 row),
+NO gate (the split would derive the NUL-escape tag resolution from
+raw bytes — the r370/r403 law) and NO broad sweep (a `*tag*`-class
+glob would sweep ~35 family-pinned files the census shows clean of
+the shape), so the family-marker glob `*tagdir-*` joined the chain
+63 → 64 with zero collateral, the face pinned as the live-DIFFER neg
+controls and the engine-agreed prefix-escape sibling pinned green
+(r412, #1761). **THE CENSUS's second finding recorded as the r413
+hand-off datum: the tag-directive suite row P76L.in re-derived the
+family within one budget (the breeder measured, not inferred) while
+four further reds re-derived the anchor/alias name-charset face
+family — a different family, the next round's target.** **The
+grammar-growth ledger at n=30: the twenty-fourth by-mutation, the
+NINTH round in a row where the carry held clean at INITED — the
+exclusion chain reaches its first spec-side adjudication, where
+neither engine is spec-correct and the comparator's pairing artifact
+is documented rather than gated.** Zero YAML engine divergence
+standing beyond #1411's deliberate fix, #1468 (0.6.75), #1584
+(0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+v0.6.95 — the r411 round: the raw-BOM-byte riders excluded (the
+chain 61 → 63: the mid-name `*utf16*` catch and the CASE `*BOM*`
+catch; the breeder measured at seed 412 before the glob was
+written). The cut before it:
 v0.6.94 — the r410 round: the fc-claimed anchor-cut pool excluded
 wholesale (the quote NOT load-bearing; the second props run the
 composition) with the ladder-caught harness heap-buffer-overflow
