@@ -11548,6 +11548,107 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-cut-r410-agree-dash.bin
     )
 
+    # r411 (the post-r410 Fuzz Nightly round, run 46170218369, headSha
+    # verified = fba2a2d5, the r410 merge, issue #1755): the r410
+    # exclusion HELD — the diff leg's INITED walk over the extended
+    # snapshot was CLEAN (#1434, corp 795 over the 1435-file
+    # post-patch snapshot, zero seed reds; Valgrind PASS) — and the
+    # round red by MUTATION ~90s in: 90 bytes BOM-led (four raw
+    # UTF-16BE BOMs, a raw NEL, the `::` head, a 0x0E control run, a
+    # `b<NL>c:<NL>z` tail), MS 2 ChangeBit-CopyPart off base unit
+    # 8720093d — VERIFIED a walk intermediate (no sha1 match across
+    # the mechanical snapshot, the corpus pins, the census breeds,
+    # the faces, the dd tree). THE FACE: the r402/r406 BOM-content
+    # law composed with the LS fold (U+2028) — yeptris keeps the BOMs
+    # as plain-scalar content through the folded LS line (`=VAL :
+    # <BOM> <BOM>㨺 <BOM>`), libyaml's UTF-16BE reader strips the
+    # whole leading BOM run (`=VAL : 㨺 <BOM>`; its post-fold tail BOM
+    # rides content in BOTH engines). The greedy-ddmin floor is 14
+    # bytes `feff feff 0085 feff 3a3a 2028 feff` — one-minimal under
+    # the nightly bar (every single-byte deletion clean); the
+    # artifact's BOM lead and 0x0E control run are NOT load-bearing
+    # (the floor sheds the first 8 bytes and the run); the
+    # load-bearing composition is BOM-run + NEL + BOM + `㨺` head +
+    # the LS fold + the tail BOM. THE PROBE MATRIX (the standalone
+    # harness, never the LF form alone): RED stable-3x — the floor,
+    # its PS twin (the LS->PS swap), the UTF-8 spelling of the whole
+    # composition, and the r406 floor (excluded by name since r406);
+    # CLAIMED-CLEAN — every ablation (no-NEL, no-head, no-LS,
+    # no-tail-BOM, one-lead-pair, BOM+NEL x3 + LS, LS->CR, LS->LF;
+    # dump pairs still differ, the standing BOM rows' classifier arms
+    # claim them), and the `:: (` / `:: x` heads AGREE outright.
+    # THE CONSENSUS BASIS: YEPTRIS-SIDING per the standing BOM-content
+    # rows (r402 BOM-led charset, r406 bomutf16-nel-fold) — fy
+    # 04e0b58 CANNOT READ UTF-16BE at all (rc 1 in BOTH strict-1.2
+    # and --yaml-1.1 on the floor, the artifact and every u16be
+    # probe — siding with NEITHER engine), and on the
+    # encoding-independent UTF-8 spellings fy keeps the BOMs RAW as
+    # scalar content in BOTH passes (`"﻿\N﻿㨺\L﻿"` — siding WITH
+    # yeptris on BOM-content); the suite carries ZERO BOM rows, ZERO
+    # UTF-16 rows, ZERO raw-NEL rows and ZERO LS/PS-fold rows across
+    # all 351 src dirs at the da267a5c pin. THE CENSUS (the
+    # r404/r405/r406/r410 form; the round's first measurement): the
+    # raw-BOM-byte rider pool — every post-glob snapshot file
+    # carrying raw FE FF / FF FE / EF BB BF bytes REGARDLESS OF NAME
+    # (the content grep, not the name grep) — is FIVE files
+    # (lsps-utf16be-fold.bin, catch126-enc-buf-uaf,
+    # i_string_UTF-16LE_with_BOM.json,
+    # i_structure_UTF-8_BOM_empty_object.json,
+    # n_structure_UTF8_BOM_no_data.json); seed-read cleanliness
+    # verified 5/5 CLEAN. At seed 411: 0 of 5 re-derived within one
+    # budget; at seed 412 the breeder candidate RE-DERIVED (rc 77 —
+    # the anchor-charset absorption composition, the r410-excluded
+    # family reached from a NON-pool seed within one budget); at
+    # seed 413 the rest stayed clean. The breeder is MEASURED, not
+    # inferred. THE DECISION: the exclusion extension by the
+    # standing family laws — r375 whole-utf16 ("the diff leg seeds
+    # from no utf16 seed at all"; lsps-utf16be-fold rides ONLY
+    # through the `utf16-*` leading-anchor naming gap: the r406
+    # precedent shape on a new form) and r406 whole-BOM-family ("the
+    # WHOLE BOM-named family joins"; `*bom*` is case-sensitive under
+    # Linux find and left the uppercase JSONTestSuite BOM rows
+    # riding). The chain extends 61 -> 63: `*utf16*` (the MID-NAME
+    # catch — the round's second measurement: the token form wins
+    # over content-based selection because the chain is name-based
+    # find globs; zero collateral) + `*BOM*` (the CASE catch).
+    # Mechanical fnmatchcase replay over the 1922-file pre-glob seed
+    # list: seven new removals, EVERY one a utf16 row or a BOM row
+    # (lsps-utf16be-fold.bin, i_string_utf16BE_no_BOM,
+    # i_string_utf16LE_no_BOM, i_string_UTF-16LE_with_BOM,
+    # i_structure_UTF-8_BOM_empty_object, n_structure_UTF8_BOM_no_data,
+    # n_structure_incomplete_UTF8_BOM) — zero out-of-family
+    # collateral; the r410 measured-clean cohort stays intact;
+    # catch126-enc-buf-uaf STAYS (non-family-named, clean for three
+    # budgets at seeds 411/412/413 — the r405/r410 measured-clean
+    # non-family-rider law). NO GATE: the split would derive the
+    # mid-stream-BOM LS-fold composition from raw bytes (the
+    # r370/r403 mutation-dense-gate law). THE PINS: the 14-byte floor
+    # + artifact pin as the live-DIFFER negative controls
+    # waiver-neg-bomutf16-ls-fold-r411{,-artifact}.bin (both probed
+    # unclaimed by every family pre-patch — SA abort, zero claim
+    # lines; the family-classify N-phase carries them: 33 controls,
+    # 28 differing, 0 waived; the existing `waiver-neg-*bom*` /
+    # `waiver-neg-bom*` / `*bom*` twins already sweep them — the
+    # r406 twin shape closes forward with no new glob), and the
+    # claimed LS sibling of the r406 pair pins green under the full
+    # ctest below (bomutf16-ls-fold-u8-r411-pair.bin — the
+    # BOM-content x LS-fold axis on the encoding-independent UTF-8
+    # form, claimed-clean LF+SA — the r406-pair precedent). Firewall
+    # unchanged: the r410 anchor-cut pool, the r409 alias-anchor-cut,
+    # the r408 escape arm, the r407 relation, the r406 BOM rows, the
+    # r405 gluefold-qhash row, the r404 psnel-quoted-fold row, the
+    # r403 bom-line-start row, the r402 BOM-led charset row. Growth
+    # ledger: family nightly re-derivations now 28 — the
+    # TWENTY-SECOND by-mutation (the treadmill's 28th link); the
+    # SEVENTH round in a row where the carry held clean at INITED;
+    # the red bred off a walk intermediate built from the mid-name
+    # utf16 BOM rider's bytes.
+    add_test(
+        NAME fuzz-diff-r411-bomutf16-ls-fold-u8
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bomutf16-ls-fold-u8-r411-pair.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
