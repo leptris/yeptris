@@ -11649,6 +11649,105 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bomutf16-ls-fold-u8-r411-pair.bin
     )
 
+    # r412 (nightly run 46215382386, the r411 merge 78f9a063): the r411
+    # exclusion HELD — the diff leg's INITED walk was CLEAN (#1427, corp
+    # 791/848Kb over the 1428-file post-patch snapshot, zero seed reds,
+    # Valgrind PASS) — and the round red by MUTATION ~2.5 min in: 53
+    # bytes PURE ASCII `%TAG !e! tag:example.com,20%00:app/` + `---` +
+    # `!e!foo "bar"`, MS 1 InsertByte off base unit 8f465607 — VERIFIED
+    # a walk intermediate (no sha1 match across the pins, floor,
+    # artifact, pairs). THE FACE: the TAG-directive PREFIX
+    # percent-escape cell — the NUL-octet escape `%00` in a global tag
+    # prefix, resolved through the named handle. Both engines ACCEPT;
+    # the streams differ on the RESOLVED TAG: yeptris cuts the tag at
+    # the NUL-escape boundary (`=VAL : <tag:example.com,20> bar` — the
+    # suffix gone), libyaml decodes the escape into a raw NUL and its
+    # C-string shorthand concat silently truncates the prefix at it
+    # while the suffix rides (`=VAL : <tag:example.com,20foo> bar`).
+    # THE CONSENSUS BASIS (modeled carry; the tag-directive grammar is
+    # SPEC territory): the YAML 1.2.2 spec's ns-uri-char admits
+    # `'%' ns-hex-digit{2}` — `%00` is grammar-valid, the directive is
+    # well-formed, and the spec REQUIRES the escape preserved verbatim
+    # ("The YAML processor must not expand such escaped characters.
+    # Tag characters must be preserved and compared exactly as
+    # presented") with the shorthand resolved as "the concatenation of
+    # the prefix and the suffix" — the spec-correct tag is
+    # `tag:example.com,20%00:app/foo`. fy 04e0b58 MEASURED on the
+    # floor, the artifact and every probe face in BOTH strict-1.2 and
+    # --yaml-1.1: ACCEPTS every face and re-emits the escape VERBATIM
+    # (`%TAG !e! tag:example.com,20%00:app/` round-trips) — siding
+    # with the SPEC and with NEITHER engine. The suite at da267a5c
+    # carries ZERO directive-line escape rows and ZERO %00 rows (ten
+    # %TAG rows: 5TYM/6CK3/6WLZ/9HCY/9WXW/C4HZ/P76L/QLJ7/U3C3/Z9M4);
+    # the closest row 6CK3 (Spec Example 6.26) pins the SUFFIX-escape
+    # expansion (`!e!tag%21` -> `<...app/tag!>`) both engines already
+    # share. THE DIFFER IS A COMPARATOR PAIRING ARTIFACT between two
+    # spec-divergent escape handlers — not a memory-safety crash (the
+    # rc 77 is the harness's own DIFFER abort). THE CENSUS (the
+    # r404/r405/r411 form; the round's first measurement): the
+    # tag-URI/directive rider pool — every post-glob snapshot file
+    # carrying `%TAG`-directive bytes, named-handle shapes, or
+    # percent-escape bytes in tag context REGARDLESS OF NAME (the
+    # content grep, not the name grep) — is 42 files (18 `%TAG`
+    # directive rows, 17 named-handle rows, 9 tag-context escape rows);
+    # seed-read cleanliness verified across the soak pool; and
+    # ZERO riders carry a directive-line percent-escape — the family
+    # shape rides NOWHERE in the snapshot (the red bred off a walk
+    # intermediate, again). Per-seed soaks (one 45s budget each, fixed
+    # seed 412, single-file seed DIRS, the nightly diff-leg bar): see
+    # the nightly block for the census outcome. THE PROBE MATRIX (the
+    # escape-cell decomposition): the DIFFER requires the NUL-octet
+    # escape in the DIRECTIVE PREFIX (+ handle usage so resolution
+    # fires) — the floor is 21 bytes one-minimal under the nightly bar
+    # (`%TAG !e! %00` + `---` + `!e!f`); every other escape class is
+    # engine-agreed or harness-tolerated: `%41` in the prefix (both
+    # expand identically to `A`), `%7f` (both agree), the escaped
+    # comma `%2C` (both agree), the SUFFIX escape `%00` (both
+    # truncate the suffix identically), the invalid classes `%zz` and
+    # `%4` (both reject), the escape in the HANDLE (both reject —
+    # ns-word-char law), the directive without shorthand usage (both
+    # agree — resolution never fires). The comma site is irrelevant.
+    # THE DECISION: exclusion-only carry by the standing family laws —
+    # the TAG-directive vocabulary is mutation-dense (42 content
+    # riders ride the snapshot) and the family re-derived from a walk
+    # intermediate within one budget, so the diff leg must not seed
+    # from the vocabulary's escape cell; the pins carry the bytes
+    # under the full ctest. NO GATE: the split would derive the
+    # NUL-escape tag resolution from raw bytes (the r370/r403
+    # mutation-dense-gate law). THE GLOB (the r406/r411 token-form
+    # law; the round's second measurement): the directive-naming
+    # question resolved mechanically — NO `*tag*`-class sweep (it
+    # would sweep ~35 existing family-pinned files the census shows
+    # clean of the shape, collateral-rich and unnecessary), and
+    # content-based `%TAG` selection is unavailable to a name-based
+    # find chain; the family-marker glob `*tagdir-*` carries the three
+    # new files with ZERO collateral (mechanical fnmatchcase replay
+    # over the 1925-file pre-glob seed list and the other harness
+    # corpus dirs). THE PINS: the 21-byte floor + 53-byte artifact as
+    # the live-DIFFER negative controls
+    # waiver-neg-tagdir-nulesc-r412{,-artifact}.bin (both probed
+    # unclaimed by every family pre-patch — zero claim lines; the
+    # family-classify N-phase carries them: 35 controls, 30 differing,
+    # 0 waived), and the engine-agreed prefix-escape sibling pins
+    # green under the full ctest below (tagdir-prefix-esc41-r412-pair
+    # .bin — the directive-prefix-escape x handle-resolution axis on
+    # the non-NUL form, claimed-clean LF+SA — the r406/r411-pair
+    # precedent). Firewall unchanged: the r411 bomutf16 LS-fold pool,
+    # the r410 anchor-cut pool, the r409 alias-anchor-cut, the r408
+    # escape arm, the r407 relation, the r406 BOM rows, the r405
+    # gluefold-qhash row, the r404 psnel-quoted-fold row, the r403
+    # bom-line-start row, the r402 BOM-led charset row. Growth ledger:
+    # family nightly re-derivations now 29 — the TWENTY-THIRD
+    # by-mutation (the treadmill's 29th link); the EIGHTH round in a
+    # row where the carry held clean at INITED; the red bred off a
+    # walk intermediate built from the TAG-directive vocabulary's
+    # mutation space.
+    add_test(
+        NAME fuzz-diff-r412-tagdir-prefix-esc41
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/tagdir-prefix-esc41-r412-pair.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
