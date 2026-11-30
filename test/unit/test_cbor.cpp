@@ -437,6 +437,53 @@ TEST(Cbor, StrictMapKeys) {
     EXPECT_EQ(sarr.st, YEPTRIS_ERROR_PARSE);
 }
 
+// #1773 item 1: strict's "non-text-string map keys" contract covers the
+// simple-value classes too — the mt 0/1 arms and the float fallthrough
+// carried their own gates, but bool/null/undefined/simple(N) keys
+// slipped through the key_diag path.
+TEST(Cbor, StrictSimpleValueKeysReject) {
+    expect_reject("a1f502", YEPTRIS_CBOR_STRICT);         // {true: 2}
+    expect_reject("a1f602", YEPTRIS_CBOR_STRICT);         // {null: 2}
+    expect_reject("a1f402", YEPTRIS_CBOR_STRICT);         // {false: 2}
+    expect_reject("a1f702", YEPTRIS_CBOR_STRICT);         // {undefined: 2}
+    expect_reject("a1f002", YEPTRIS_CBOR_STRICT);         // {simple(16): 2}
+    expect_reject("a1f82002", YEPTRIS_CBOR_STRICT);       // {simple(32): 2}
+    expect_reject("a1f9010002", YEPTRIS_CBOR_STRICT);     // {1.0 (half): 2} — floats
+    expect_reject("a1fa3f80000002", YEPTRIS_CBOR_STRICT); // {1.0 (single): 2}
+    // lenient keeps the diagnostic text for every one of them
+    expect_ok("a1f502", M({S_("true"), I_("2")}));
+    expect_ok("a1f602", M({S_("null"), I_("2")}));
+    expect_ok("a1f402", M({S_("false"), I_("2")}));
+    expect_ok("a1f702", M({S_("undefined"), I_("2")}));
+    expect_ok("a1f002", M({S_("simple(16)"), I_("2")}));
+    expect_ok("a1f82002", M({S_("simple(32)"), I_("2")}));
+}
+
+// #1773 items 2+3: the lenient diagnostic keys materialize exactly —
+// the nint key carries the same -1-n conversion the scalar arm does,
+// and the null-key pair lands in the DOM (the py face's observed drop
+// rides its own loader sentinel, not this walk).
+TEST(Cbor, NonStringKeyMaterialization) {
+    // key nodes ride the diagnostic text (tag_id 0, the ledger's
+    // "lenient materializes the diagnostic text" law) — the pins are
+    // on the TEXT being exact
+    // the issue's shifted pair: a1 26 81 01 decoded {-6: [1]}
+    expect_ok("a1268101", M({S_("-7"), A({I_("1")})}));
+    expect_ok("a12601", M({S_("-7"), I_("1")}));
+    expect_ok("a12002", M({S_("-1"), I_("2")}));       // the val=0 "-0" edge
+    expect_ok("a119019014", M({S_("400"), I_("20")})); // positive keys never drifted
+    expect_ok("26", I_("-7"));                         // the scalar arm was always right
+    // past the u64 magnitude: the float text, the scalar arm's law
+    std::vector<uint8_t> big = hx("a13bffffffffffffffff02");
+    Dec d(big);
+    ASSERT_EQ(d.st, YEPTRIS_OK);
+    EXPECT_TRUE(walk(d.dom(), d.root(), M({F_("-1.8446744073709552e+19"), I_("2")})));
+    // the null key pair survives every engine route
+    expect_ok("a1f601", M({S_("null"), I_("1")}));
+    expect_ok("a1f501", M({S_("true"), I_("1")}));
+    expect_ok("a1f401", M({S_("false"), I_("1")}));
+}
+
 TEST(Cbor, TagChains) {
     // nested tags: outermost first, space separated
     expect_ok("c1c06432303133", Tg("1 0", S_("2013"))); // 1(0("2013"))
