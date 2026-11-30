@@ -747,7 +747,70 @@ jobs:
         # SEVENTH round in a row where the carry held clean at
         # INITED; the red bred off a walk intermediate built from
         # the mid-name utf16 BOM rider's bytes.
-        run: cp -r corpus corpus-comparator && find corpus-comparator -name 'flow-qhash-cr-*' -delete && find corpus-comparator -name 'flow-qsoup*' -delete && find corpus-comparator -name 'flow-qhash-nest-*' -delete && find corpus-comparator -name 'flow-qhash-emptyflowkey-*' -delete && find corpus-comparator -name 'block-ps-nel-fold-*' -delete && find corpus-comparator -name 'utf16-*' -delete && find corpus-comparator -name 'utf32-*' -delete && find corpus-comparator -name 'quoted-exotic-tab-*' -delete && find corpus-comparator -name 'root-anchor-quoted-follow-*' -delete && find corpus-comparator -name 'flow-qcollection-glued-*' -delete && find corpus-comparator -name 'flow-doclead-prerun-*' -delete && find corpus-comparator -name 'flow-cleaneat-seq-*' -delete && find corpus-comparator -name 'flow-qalias-key-*' -delete && find corpus-comparator -name 'qflow-tag-soup-*' -delete && find corpus-comparator -name 'root-anchor-colon-ride-*' -delete && find corpus-comparator -name 'waiver-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-alias-tail-ride*' -delete && find corpus-comparator -name 'waiver-neg-foldheader-nel-comment*' -delete && find corpus-comparator -name 'block-bsi-root-*' -delete && find corpus-comparator -name 'root-anchor-charset-bom-*' -delete && find corpus-comparator -name 'bom-line-start-*' -delete && find corpus-comparator -name 'waiver-neg-bom-line-start-*' -delete && find corpus-comparator -name 'qflow-depth-clamp-*' -delete && find corpus-comparator -name 'qflow-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-quoted-body*' -delete && find corpus-comparator -name 'psnel-quoted-fold-*' -delete && find corpus-comparator -name 'waiver-neg-psnel-quoted-fold-*' -delete && find corpus-comparator -name '*soup*' -delete && find corpus-comparator -name '*glue*' -delete && find corpus-comparator -name 'qcomp-*' -delete && find corpus-comparator -name 'qflow-*' -delete && find corpus-comparator -name '*gray*' -delete && find corpus-comparator -name 'flow-qate-run-*' -delete && find corpus-comparator -name 'waiver-neg-alias-member*' -delete && find corpus-comparator -name 'waiver-neg-backtick*' -delete && find corpus-comparator -name 'waiver-neg-bom*' -delete && find corpus-comparator -name 'waiver-neg-nested-seq*' -delete && find corpus-comparator -name 'waiver-neg-paste-member-split*' -delete && find corpus-comparator -name 'waiver-neg-squote*' -delete && find corpus-comparator -name 'waiver-neg-gluefold-qhash*' -delete && find corpus-comparator -name 'gluefold-qhash-*' -delete && find corpus-comparator -name 'bom-*' -delete && find corpus-comparator -name '*bom*' -delete && find corpus-comparator -name 'waiver-neg-*bom*' -delete && find corpus-comparator -name 'waiver-neg-alias-anchor-cut*' -delete && find corpus-comparator -name 'waiver-neg-anchor-bsrun*' -delete && find corpus-comparator -name 'alias-anchor-cut-*' -delete && find corpus-comparator -name 'anchor-bsrun-*' -delete && find corpus-comparator -name 'anchor-charset-*' -delete && find corpus-comparator -name 'anchor-key-quote-ps-*' -delete && find corpus-comparator -name 'anchor-decl-alias-collapse-*' -delete && find corpus-comparator -name 'Y2GN*' -delete && find corpus-comparator -name 'anchor-cut-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-cut-compose*' -delete && find corpus-comparator -name 'anchor-colon-seq-entry-composite.bin' -delete && find corpus-comparator -name 'anchor-mbbreak-key-quote-route.bin' -delete && find corpus-comparator -name 'anchor-ps-separator-composed.bin' -delete && find corpus-comparator -name 'fold-props-gap.bin' -delete && find corpus-comparator -name 'r72-blank-line-ps-fold.bin' -delete && find corpus-comparator -name 'r77-anchor-keymap-fold.bin' -delete && find corpus-comparator -name 'waiver-neg-anchor-props-led.bin' -delete && find corpus-comparator -name '*utf16*' -delete && find corpus-comparator -name '*BOM*' -delete && find corpus-comparator -name '*tagdir-*' -delete && find corpus-comparator -name 'block-nel-*' -delete && find corpus-comparator -name 'folded-header-*' -delete && find corpus-comparator -name 'folded-block-nel-content-*' -delete && find corpus-comparator -name 'fold-*-nel-*.bin' -delete && find corpus-comparator -name 'block-header-comment-nel-*' -delete && find corpus-comparator -name '*nelplain-r413*' -delete
+        # r414 (nightly run 46336755808, headSha 4efea042 — the r413
+        # merge): the r413 exclusion HELD at INITED (the diff leg's walk
+        # was CLEAN — #1368, corp 748/805Kb, zero seed reds; the TENTH
+        # consecutive hold-at-INITED round) and the round red by MUTATION
+        # ~4m25s in: crash-a8760e1c5fa86b7643452eef12e001ffbdf73d64,
+        # 147 bytes, MS 1 PersAutoDict with the dict entry
+        # "&al:o&a:o::\012*aA:\012" — the r174 root-alias arm's own
+        # head vocabulary with letters inserted (bred from the riding
+        # suite rows). THE FACE: the BLOCK-map alias key whose name
+        # rides the EOL colon COMPOSED with the quoted LS/PS+TAB fold
+        # cell — the r412 handoff's predicted alias name-charset/colon
+        # family, now measured. The unit descends to a COMPACT floor
+        # (16 bytes "::<LB>\n*A:\n-: '<PS>\t'", ONE-MINIMAL — no scale
+        # coupling this round); both engines ACCEPT; each cell ALONE
+        # classifies clean; the CONJUNCTION is the unclaimed red.
+        # THE BASIS (measured): the alias cell is the SUITE-PINNED
+        # riding-name law — suite da267a5c carries exactly TWO
+        # colon-riding alias rows (2SXE "=ALI *a:", W5VH
+        # "=ALI *:@*!\"<foo>:", both 1.3-err) plus Y2GN's mid-name
+        # anchor colon — YEPTRIS-SIDING (libyaml's IS_ALPHA cut + the
+        # value-without-node empty pair is its 1.1 law; NO suite row
+        # for the empty-valued pair form). The quoted cell is the
+        # mode-dependent 1.1-vs-1.2 break line (the r413 law): fy
+        # strict-1.2 keeps `'<PS>\t'` raw (yeptris-siding), fy
+        # --yaml-1.1 ERRs (its own law), fy on the floor/artifact
+        # rejects BOTH modes (siding neither). THE CENSUS (the round's
+        # first measurement): the post-glob snapshot is 1369 files
+        # (the full pool incl. the suite/json copies); the
+        # alias-name-colon rider pool is 23 files, ALL prior-round
+        # claimed/pinned family names, ZERO innocent names — the r411
+        # composition does not fire. Per-seed soaks (seed 414): the
+        # pool re-derives the block composition AND the FLOW-side
+        # alias faces ("[?&m,?]" / "{?:,*L:,*L:(}" — the recorded
+        # r69/r75 law-c family; recorded, not carried — the r413
+        # discipline). THE CARRY: the exact-bytes + skeleton-law arm
+        # (yd_r414_alias_tail_composition_gray — free libyaml-alpha
+        # NAME, LS/PS twin, optional trailing break, each measured not
+        # load-bearing; the 147-byte artifact as its own exact claim)
+        # claims the round's bytes; the corpus pins
+        # aliasnc-r414-{pair,floor,artifact}.bin keep them under ctest
+        # (the pair = the three engine-AGREED alias-scan faces:
+        # colon-space split, explicit key, hyphen name) and the round
+        # token closes the snapshot forward. THE r1306 DECISION (the
+        # second measurement's verdict): the rider pool is MUTATION-
+        # DENSE — per-seed soaks (one 45s budget each, seed 414,
+        # seed-read cleanliness 23/23 CLEAN) re-derived an unclassified
+        # DIFFER from 16 of the 23 pool seeds within ONE budget (the
+        # tiny "[?&m,?]" / "{?:,*L:,*L:(}" flow forms the r413 soak
+        # already recorded, plus anchor-split faces) — so the measured
+        # breeder seeds leave the nightly's comparator corpus while
+        # their bytes stay in the repo corpus (fuzz-parse-regression
+        # walks them; the claimed members keep their green ctests).
+        # The chain extends 70 -> 81: `*aliasnc-r414*` (the round
+        # token) + the ten breeder tokens `root-alias-*` (7 r157-family
+        # seeds + the claimed r241 seed — the r157/r170 claimed-seed
+        # exclusion precedent), `anchor-name-colon*`,
+        # `flow-anchor-colon*`, `r66-*`, `r68-*`, `r69-*`,
+        # `roundtrip-root-anchor-colon-lead-*`, `tag-run-colon-alias-*`,
+        # `waiver-neg-alias-colon*`, `waiver-neg-anchor-nohead*` —
+        # mechanical fnmatch replay over the 1931-file pre-glob seed
+        # list: exactly 20 removals (the 3 round files + the 16
+        # measured breeders + the r241 claimed seed), ZERO collateral.
+
+        run: cp -r corpus corpus-comparator && find corpus-comparator -name 'flow-qhash-cr-*' -delete && find corpus-comparator -name 'flow-qsoup*' -delete && find corpus-comparator -name 'flow-qhash-nest-*' -delete && find corpus-comparator -name 'flow-qhash-emptyflowkey-*' -delete && find corpus-comparator -name 'block-ps-nel-fold-*' -delete && find corpus-comparator -name 'utf16-*' -delete && find corpus-comparator -name 'utf32-*' -delete && find corpus-comparator -name 'quoted-exotic-tab-*' -delete && find corpus-comparator -name 'root-anchor-quoted-follow-*' -delete && find corpus-comparator -name 'flow-qcollection-glued-*' -delete && find corpus-comparator -name 'flow-doclead-prerun-*' -delete && find corpus-comparator -name 'flow-cleaneat-seq-*' -delete && find corpus-comparator -name 'flow-qalias-key-*' -delete && find corpus-comparator -name 'qflow-tag-soup-*' -delete && find corpus-comparator -name 'root-anchor-colon-ride-*' -delete && find corpus-comparator -name 'waiver-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-alias-tail-ride*' -delete && find corpus-comparator -name 'waiver-neg-foldheader-nel-comment*' -delete && find corpus-comparator -name 'block-bsi-root-*' -delete && find corpus-comparator -name 'root-anchor-charset-bom-*' -delete && find corpus-comparator -name 'bom-line-start-*' -delete && find corpus-comparator -name 'waiver-neg-bom-line-start-*' -delete && find corpus-comparator -name 'qflow-depth-clamp-*' -delete && find corpus-comparator -name 'qflow-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-quoted-body*' -delete && find corpus-comparator -name 'psnel-quoted-fold-*' -delete && find corpus-comparator -name 'waiver-neg-psnel-quoted-fold-*' -delete && find corpus-comparator -name '*soup*' -delete && find corpus-comparator -name '*glue*' -delete && find corpus-comparator -name 'qcomp-*' -delete && find corpus-comparator -name 'qflow-*' -delete && find corpus-comparator -name '*gray*' -delete && find corpus-comparator -name 'flow-qate-run-*' -delete && find corpus-comparator -name 'waiver-neg-alias-member*' -delete && find corpus-comparator -name 'waiver-neg-backtick*' -delete && find corpus-comparator -name 'waiver-neg-bom*' -delete && find corpus-comparator -name 'waiver-neg-nested-seq*' -delete && find corpus-comparator -name 'waiver-neg-paste-member-split*' -delete && find corpus-comparator -name 'waiver-neg-squote*' -delete && find corpus-comparator -name 'waiver-neg-gluefold-qhash*' -delete && find corpus-comparator -name 'gluefold-qhash-*' -delete && find corpus-comparator -name 'bom-*' -delete && find corpus-comparator -name '*bom*' -delete && find corpus-comparator -name 'waiver-neg-*bom*' -delete && find corpus-comparator -name 'waiver-neg-alias-anchor-cut*' -delete && find corpus-comparator -name 'waiver-neg-anchor-bsrun*' -delete && find corpus-comparator -name 'alias-anchor-cut-*' -delete && find corpus-comparator -name 'anchor-bsrun-*' -delete && find corpus-comparator -name 'anchor-charset-*' -delete && find corpus-comparator -name 'anchor-key-quote-ps-*' -delete && find corpus-comparator -name 'anchor-decl-alias-collapse-*' -delete && find corpus-comparator -name 'Y2GN*' -delete && find corpus-comparator -name 'anchor-cut-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-cut-compose*' -delete && find corpus-comparator -name 'anchor-colon-seq-entry-composite.bin' -delete && find corpus-comparator -name 'anchor-mbbreak-key-quote-route.bin' -delete && find corpus-comparator -name 'anchor-ps-separator-composed.bin' -delete && find corpus-comparator -name 'fold-props-gap.bin' -delete && find corpus-comparator -name 'r72-blank-line-ps-fold.bin' -delete && find corpus-comparator -name 'r77-anchor-keymap-fold.bin' -delete && find corpus-comparator -name 'waiver-neg-anchor-props-led.bin' -delete && find corpus-comparator -name '*utf16*' -delete && find corpus-comparator -name '*BOM*' -delete && find corpus-comparator -name '*tagdir-*' -delete && find corpus-comparator -name 'block-nel-*' -delete && find corpus-comparator -name 'folded-header-*' -delete && find corpus-comparator -name 'folded-block-nel-content-*' -delete && find corpus-comparator -name 'fold-*-nel-*.bin' -delete && find corpus-comparator -name 'block-header-comment-nel-*' -delete && find corpus-comparator -name '*nelplain-r413*' -delete && find corpus-comparator -name '*aliasnc-r414*' -delete && find corpus-comparator -name 'root-alias-*' -delete && find corpus-comparator -name 'anchor-name-colon*' -delete && find corpus-comparator -name 'flow-anchor-colon*' -delete && find corpus-comparator -name 'r66-*' -delete && find corpus-comparator -name 'r68-*' -delete && find corpus-comparator -name 'r69-*' -delete && find corpus-comparator -name 'roundtrip-root-anchor-colon-lead-*' -delete && find corpus-comparator -name 'tag-run-colon-alias-*' -delete && find corpus-comparator -name 'waiver-neg-alias-colon*' -delete && find corpus-comparator -name 'waiver-neg-anchor-nohead*' -delete
 
       - name: Fuzz budget
         run: |

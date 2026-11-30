@@ -11851,6 +11851,81 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/nelplain-r413-pair.bin
     )
 
+    # r414 (nightly run 46336755808, the r413 merge 4efea042): the r413
+    # exclusion HELD — the diff leg's INITED walk was CLEAN (#1368, corp
+    # 748/805Kb over the 70-glob snapshot, zero seed reds; the TENTH
+    # consecutive hold-at-INITED round) — and the round red by MUTATION
+    # ~4m25s in: 147 bytes, MS 1 PersAutoDict with the dict entry
+    # "&al:o&a:o::\012*aA:\012" — the r174 root-alias arm's own head
+    # vocabulary with letters inserted (bred from the riding suite rows).
+    # THE FACE (the r412 handoff's predicted alias name-charset/colon
+    # family, now measured): the BLOCK-map alias key whose name rides
+    # the EOL colon COMPOSED with the quoted LS/PS+TAB fold cell. The
+    # unit descends to a COMPACT floor: ddmin 16 bytes
+    # "::<LB>\n*A:\n-: '<PS>\t'" (ONE-MINIMAL, 16/16 deletions clean;
+    # unlike r413's threshold-bound soup, no scale coupling this round).
+    # Both engines ACCEPT; each cell ALONE classifies clean (measured:
+    # the plain-tail floor `::<LB>\n*A:\n-: x` and the alias-free head
+    # with the quoted tail are bar-clean; the NEL+tab tail is claimed —
+    # NEL is a break on BOTH engines in quotes, the r369 law); the
+    # CONJUNCTION is the unclaimed red. THE CONSENSUS BASIS (measured,
+    # not assumed): the alias cell is the SUITE-PINNED riding-name law —
+    # suite da267a5c carries exactly TWO colon-riding alias rows (2SXE
+    # "=ALI *a:", W5VH "=ALI *:@*!$\"<foo>:", both tags 1.3-err) plus
+    # Y2GN's mid-name anchor colon — YEPTRIS-SIDING; the r157/r170/
+    # r174/r182 root-alias family's own territory, here with both sides
+    # in a +MAP (yeptris's implicit empty value not rendered; libyaml's
+    # IS_ALPHA cut + the value-without-node empty scalar rendered). The
+    # quoted cell is the mode-dependent 1.1-vs-1.2 break line (the r413
+    # law; the psnel-quoted-fold family's territory): strict-1.2 keeps
+    # LS/PS as CONTENT (fy 04e0b58 strict-1.2 keeps `'<PS>\t'` raw —
+    # YEPTRIS-SIDING; fy --yaml-1.1 ERRs "invalid tab used as
+    # indentation" — its own law), libyaml folds the triple and drops
+    # the TAB. fy on the floor/artifact REJECTS in BOTH modes ("could
+    # not find expected ':'" at the alias line — siding NEITHER). The
+    # EMPTY-VALUED pair form (libyaml's reading) has NO suite row — the
+    # trio's aliases ride as VALUES. NO GATE: the carry is exact-bytes
+    # + a byte-exact law walk (the r241 pattern), never raw-byte gates
+    # (the r370/r403 law). THE CENSUS (the round's FIRST MEASUREMENT):
+    # the post-glob snapshot is 1369 files (the full pool — r413's
+    # census missed the suite/json copies); the alias-name-colon rider
+    # pool (a prop token whose name run carries a colon) is 23 files,
+    # ALL prior-round claimed/pinned family names (root-alias-* seeds,
+    # anchor/flow pins, r66/r68/r69 splits) — ZERO innocent names, the
+    # r411 composition does not fire. Per-seed soaks (one 45s budget
+    # each, fixed seed 414, the nightly bar; seed-read cleanliness
+    # CLEAN): the rider pool re-derives the BLOCK composition AND the
+    # FLOW-side alias faces ("[?&m,?]" / "{?:,*L:,*L:(}" — the r413
+    # soak's recorded r69/r75 law-c family) — the flow faces stay
+    # recorded, not carried (the r413 discipline; the r415 handoff).
+    # THE CARRY: the exact-bytes + skeleton-law arm
+    # (yd_r414_alias_tail_composition_gray) claims the floor's skeleton
+    # (free libyaml-alpha NAME bytes, LS/PS twin, optional trailing
+    # break — each measured not load-bearing) and the 147-byte artifact;
+    # the corpus pins keep the bytes under ctest and the round token
+    # `*aliasnc-r414*` excludes them from the nightly corpus. The pair
+    # pin aliasnc-r414-pair.bin carries the three engine-AGREED
+    # alias-scan faces (colon-space split `*A: v`; explicit key
+    # `? *B`; hyphen-name `*C-D: x` — equal=1 on both engines); it reds
+    # if either engine moves its alias-name scan.
+    add_test(
+        NAME fuzz-diff-r414-aliasnc-pair
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/aliasnc-r414-pair.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r414-aliasnc-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/aliasnc-r414-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r414-aliasnc-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/aliasnc-r414-artifact.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)

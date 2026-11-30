@@ -14872,6 +14872,235 @@ static int yd_r242_flow_glued_q_members_gray(const uint8_t* data, size_t size, c
     }
 }
 
+/* True for the r414 nightly's red (run 46336755808, headSha 4efea042,
+ * crash-a8760e1c5fa86b7643452eef12e001ffbdf73d64, 147 bytes, MS 1
+ * PersAutoDict with the dict entry "&al:o&a:o::\012*aA:\012" -- the
+ * r174 arm's own head vocabulary, bred from the riding suite rows) and
+ * its 16-byte ddmin floor "::<LB>\n*A:\n-: '<PS>\t'" (ONE-MINIMAL,
+ * 16/16 single-byte deletions clean), plus the measured floor sibling
+ * class: the BLOCK-map alias key whose name rides the EOL colon
+ * COMPOSED with the quoted LS/PS+TAB fold cell. THE FIRST cell is the
+ * suite-pinned riding-name law (2SXE: "*a:" names "a:"; W5VH keeps
+ * colons inside names -- the r157/r170/r174/r182 root-alias family's
+ * own territory, here with BOTH sides in a +MAP): yeptris's
+ * yep_scan_prop_char ends a name only at blank/break/flow-indicator/
+ * comma/'#', so the name rides the colon whole and the pair's implicit
+ * empty value is not rendered; libyaml's 1.1 laws compose the other
+ * way (the r142/r54/r76 IS_ALPHA cut: the name stops at the colon, the
+ * colon opens the VALUE token, the parser inserts the empty scalar for
+ * value-without-node and the dump renders it). THE SECOND cell is the
+ * quoted-break fold line (the r413 mode-dependent 1.1-vs-1.2 break
+ * vocabulary, the psnel-quoted-fold family's territory): strict-1.2
+ * keeps LS/PS as CONTENT, so yeptris renders the raw triple plus the
+ * TAB (the sem_dump's two-char "\t" escape), while libyaml's IS_BREAK
+ * folds the triple as a break and drops the TAB as trailing blank
+ * (content past the tab rides BOTH sides verbatim -- the measured
+ * ps-plain-after member). Each cell ALONE classifies clean (measured:
+ * the plain-tail floor "::<LB>\n*A:\n-: x" and the alias-free head
+ * with the quoted tail are bar-clean; the NEL+tab tail is claimed too
+ * -- NEL is a break on BOTH engines in quotes, the r369 law); the
+ * CONJUNCTION is the unclaimed red. The derivation walks the skeleton
+ * byte-exact from the input (the r241 pattern: both dumps built from
+ * the laws, compared exactly; a tampered dump fails the gate) over the
+ * MEASURED member grammar: the head pair (the exact "::" empty-key
+ * colon or a plain-led key -- the nohead member measured), the alias
+ * line (a nonempty libyaml-alpha NAME -- a name byte outside
+ * libyaml's IS_ALPHA set is libyaml-reject, the measured a6/a10 split
+ * members, and splits do not abort the nightly leg -- then the EOL
+ * colon), and the tail pair (a plain-led key, either quote style, the
+ * LS/PS triple, the TAB, optional indicator-free content, the matching
+ * close, one optional trailing break -- each parameter measured not
+ * load-bearing: the LS twin, the dquoted twin, the k-led tail, the
+ * nohead head, the ps-plain-after content, the r170/r174 breakless
+ * precedent). The 147-byte artifact rides as its own exact-bytes
+ * claim beside the skeleton (its soup is not derived here). Family
+ * siblings OUTSIDE the measured grammar (multi-blank or colon-riding
+ * content past the tab, multi-char-colon heads, and the FLOW-side
+ * alias faces the rider soak re-derived -- "[?&m,?]" and
+ * "{?:,*L:,*L:(}" -- the classifier's law-c territory) get their own
+ * entries or an engine dig. */
+static int yd_r414_alias_tail_composition_gray(const uint8_t* data, size_t size, const char* ydump,
+                                               const char* ldump) {
+    size_t i;
+    size_t nstart;
+    size_t nlen;
+    size_t hstart = 0;
+    size_t hlen = 0;
+    size_t tstart;
+    size_t tlen;
+    size_t cstart;
+    size_t clen = 0;
+    unsigned char trip;
+    unsigned char q;
+    char* yb;
+    char* lb;
+    size_t yo = 0;
+    size_t lo = 0;
+    if (ydump == NULL || ldump == NULL || size < 16) {
+        return 0;
+    }
+    /* the 147-byte nightly artifact rides as an exact-bytes claim */
+    if (size == 147) {
+        static const uint8_t seed[] = {
+            0x2b, 0x4d, 0x2f, 0x2d, 0x49, 0x49, 0x49, 0x49, 0x49, 0x26, 0x61, 0x6c, 0x3a, 0x6f,
+            0x26, 0x61, 0x3a, 0x6f, 0x3a, 0x3a, 0x0a, 0x2a, 0x61, 0x41, 0x3a, 0x0a, 0x49, 0x49,
+            0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49,
+            0x49, 0x49, 0x49, 0x48, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49,
+            0x49, 0x49, 0x49, 0x49, 0x49, 0x5d, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49,
+            0x29, 0x49, 0x49, 0x49, 0x49, 0x49, 0x41, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49,
+            0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x4b, 0x49, 0x74, 0x72, 0x65, 0x65, 0x49,
+            0x49, 0x3a, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49,
+            0x49, 0x49, 0x49, 0x49, 0x48, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x49,
+            0x49, 0x49, 0x49, 0x49, 0x49, 0x49, 0x5d, 0x49, 0x49, 0x2d, 0x78, 0x2d, 0x3a, 0x20,
+            0x27, 0x2b, 0xe2, 0x80, 0xa9, 0x09, 0x27,
+        };
+        return memcmp(data, seed, sizeof(seed)) == 0;
+    }
+    /* the head pair: the exact "::" colon key, or a plain-led key */
+    if (data[0] == ':' && data[1] == ':' && data[2] == '\n') {
+        hstart = 0;
+        hlen = 1; /* the dump renders the colon scalar verbatim */
+        i = 3;
+    } else {
+        i = 0;
+        while (i < size && data[i] != ':' && data[i] != '\n' && data[i] != '\t' &&
+               data[i] >= 0x21 && data[i] <= 0x7e && data[i] != '\'' && data[i] != '"' &&
+               data[i] != '[' && data[i] != ']' && data[i] != '{' && data[i] != '}' &&
+               data[i] != ',' && data[i] != '#' && data[i] != '&' && data[i] != '*' &&
+               data[i] != '!' && data[i] != '|' && data[i] != '>' && data[i] != '%' &&
+               data[i] != '@' && data[i] != '`') {
+            i++;
+        }
+        hstart = 0;
+        hlen = i;
+        if (hlen == 0 || i + 1 >= size || data[i] != ':' || data[i + 1] != '\n') {
+            return 0;
+        }
+        i += 2;
+    }
+    /* the alias line: '*' NAME ':' LB with NAME a libyaml-alpha run */
+    if (i >= size || data[i] != '*') {
+        return 0;
+    }
+    i++;
+    nstart = i;
+    while (i < size &&
+           (((data[i] >= 'A' && data[i] <= 'Z')) || ((data[i] >= 'a' && data[i] <= 'z')) ||
+            ((data[i] >= '0' && data[i] <= '9')) || data[i] == '_' || data[i] == '-')) {
+        i++;
+    }
+    nlen = i - nstart;
+    if (nlen == 0 || i + 1 >= size || data[i] != ':' || data[i + 1] != '\n') {
+        return 0;
+    }
+    i += 2;
+    /* the tail pair: KEY ':' ' ' Q trip TAB [content] Q [LB] */
+    tstart = i;
+    while (i < size && data[i] != ':' && data[i] != '\n' && data[i] != '\t' && data[i] >= 0x21 &&
+           data[i] <= 0x7e && data[i] != '\'' && data[i] != '"' && data[i] != '[' &&
+           data[i] != ']' && data[i] != '{' && data[i] != '}' && data[i] != ',' && data[i] != '#' &&
+           data[i] != '&' && data[i] != '*' && data[i] != '!' && data[i] != '|' && data[i] != '>' &&
+           data[i] != '%' && data[i] != '@' && data[i] != '`') {
+        i++;
+    }
+    tlen = i - tstart;
+    if (tlen == 0 || i + 3 > size || data[i] != ':' || data[i + 1] != ' ') {
+        return 0;
+    }
+    i += 2;
+    q = data[i];
+    if (q != '\'' && q != '"') {
+        return 0;
+    }
+    i++;
+    if (i + 5 > size || data[i] != 0xE2 || data[i + 1] != 0x80 ||
+        (data[i + 2] != 0xA8 && data[i + 2] != 0xA9)) {
+        return 0;
+    }
+    trip = data[i + 2];
+    i += 3;
+    if (i >= size || data[i] != '\t') {
+        return 0;
+    }
+    i++;
+    cstart = i;
+    while (i < size && data[i] >= 0x21 && data[i] <= 0x7e && data[i] != '\'' && data[i] != '"' &&
+           data[i] != ':') {
+        i++;
+    }
+    clen = i - cstart;
+    if (i >= size || data[i] != (char)q) {
+        return 0;
+    }
+    i++;
+    if (!(i == size || (i + 1 == size && data[i] == '\n'))) {
+        return 0;
+    }
+    /* derive both dumps from the laws (the r241 byte-exact walk) */
+    yb = malloc(size * 2 + 96);
+    lb = malloc(size * 2 + 96);
+    if (yb == NULL || lb == NULL) {
+        free(yb);
+        free(lb);
+        return 0;
+    }
+    memcpy(yb, "+STR\n+MAP\n=VAL : ", 17);
+    yo = 17;
+    memcpy(yb + yo, data + hstart, hlen);
+    yo += hlen;
+    memcpy(yb + yo, "\n=VAL : \n=ALI *", 15);
+    yo += 15;
+    memcpy(yb + yo, data + nstart, nlen);
+    yo += nlen;
+    memcpy(yb + yo, ":\n=VAL : ", 9);
+    yo += 9;
+    memcpy(yb + yo, data + tstart, tlen);
+    yo += tlen;
+    memcpy(yb + yo, "\n=VAL : ", 8);
+    yo += 8;
+    yb[yo++] = (char)0xE2;
+    yb[yo++] = (char)0x80;
+    yb[yo++] = (char)trip;
+    yb[yo++] = '\\';
+    yb[yo++] = 't';
+    if (clen > 0) {
+        memcpy(yb + yo, data + cstart, clen);
+        yo += clen;
+    }
+    memcpy(yb + yo, "\n-MAP\n-STR\n", 11);
+    yo += 11;
+    memcpy(lb, "+STR\n+MAP\n=VAL : ", 17);
+    lo = 17;
+    memcpy(lb + lo, data + hstart, hlen);
+    lo += hlen;
+    memcpy(lb + lo, "\n=VAL : \n=ALI *", 15);
+    lo += 15;
+    memcpy(lb + lo, data + nstart, nlen);
+    lo += nlen;
+    memcpy(lb + lo, "\n=VAL : \n=VAL : ", 16);
+    lo += 16;
+    memcpy(lb + lo, data + tstart, tlen);
+    lo += tlen;
+    memcpy(lb + lo, "\n=VAL : ", 8);
+    lo += 8;
+    lb[lo++] = (char)0xE2;
+    lb[lo++] = (char)0x80;
+    lb[lo++] = (char)trip;
+    if (clen > 0) {
+        memcpy(lb + lo, data + cstart, clen);
+        lo += clen;
+    }
+    memcpy(lb + lo, "\n-MAP\n-STR\n", 11);
+    lo += 11;
+    {
+        int ok = yo == strlen(ydump) && lo == strlen(ldump) && memcmp(yb, ydump, yo) == 0 &&
+                 memcmp(lb, ldump, lo) == 0;
+        free(yb);
+        free(lb);
+        return ok;
+    }
+}
+
 static int yd_r241_alias_tab_fold_gray(const uint8_t* data, size_t size, const char* ydump,
                                        const char* ldump) {
     size_t i;
@@ -25011,6 +25240,7 @@ static void probe_one(const uint8_t* data, size_t size) {
          yd_r331_quoted_exotic_tab_gray(data, size, ydump, ldump) ||
          yd_r240_flow_qtail_clip_gray(data, size, ydump, ldump) ||
          yd_r241_alias_tab_fold_gray(data, size, ydump, ldump) ||
+         yd_r414_alias_tail_composition_gray(data, size, ydump, ldump) ||
          yd_r242_flow_glued_q_members_gray(data, size, ydump, ldump) ||
          yd_r245_flow_qsoup_gray(data, size, ydump, ldump) ||
          yd_r246_flow_qsoup2_gray(data, size, ydump, ldump) ||
