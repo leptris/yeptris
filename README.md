@@ -23,35 +23,37 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.98 — live across all five runtimes** (C +
-ruby `0.6.98.0` + py `0.6.98.0` + rs `0.6.94`/ts `0.6.98`, registry-checked
-2026-11-30). v0.6.98 carries the r414 comparator round (all zero-`src/`):
-**the alias name-charset/colon family excluded on its measured density —
-with a MODELED-CARRY arm covering the grammar** — the post-r413 nightly's
-147-byte face (the r413 NEL/PS exclusion held at INITED for the tenth
-consecutive round) adjudicated on the round's own measurements: the ddmin
-descended to a COMPACT 16-byte floor `::<LF>*A:<LF>-: '<PS>	'` (one-minimal,
-unlike r413's threshold-bound unit — no scale coupling), the DIFFER being
-the CONJUNCTION of two cells each individually classified clean (the alias
-name-charset/COLON cell — yeptris `=ALI *A:` vs libyaml `=ALI *A` + explicit
-empty `=VAL :`; and the quoted LS/PS+TAB fold cell), the alias cell being
-the SUITE-PINNED riding-name law (2SXE + W5VH + Y2GN — YEPTRIS-SIDING; the
-EMPTY-VALUED pair form carrying no suite row), and fy 04e0b58 siding NEITHER
-on the composed floor/artifact — carried as the byte-exact arm
-`yd_r414_alias_tail_composition_gray` (the r241 pattern: 11/11 measured forms
-claimed, outside-grammar neighbors staying red, adversarial tampers behaving)
-with the density measurement (the 23-file alias-name-colon rider pool, ALL
-prior-round claimed/pinned names; 16/23 re-derived within one budget,
-MUTATION-DENSE) settling the exclusion: the chain 70 → 81 (11 mechanical
-fnmatch-verified tokens, zero collateral — exactly 20 removals: 3 round files
-+ 16 measured breeders + the r241 claimed seed), the engines-agreed alias-scan
-trio pinning green and the floor/artifact riding the new arm green under ctest
-(r414, #1772). **The grammar-growth ledger at n=32: the twenty-sixth
-by-mutation, the ELEVENTH round in a row where the carry held clean at
-INITED — the arm-and-exclude pattern now covers the measured grammar exactly,
-and the bytes stay pinned under ctest while the mutation pool drains.** Zero
-YAML engine divergence standing beyond #1411's deliberate fix, #1468
-(0.6.75), #1584 (0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+
+**Latest release: v0.6.99 — live across all five runtimes** (C +
+ruby `0.6.99.0` + py `0.6.99.0` + rs `0.6.94`/ts `0.6.99`, registry-checked
+2026-11-30). v0.6.99 ships the CBOR decoder's three key-handling fixes
+(yeptris#1773, #1777): **(1) STRICT now rejects every simple-value map
+key** (false/true/null/undefined/simple(N)) per its own header contract —
+the strict key gates lived per-arm and the mt-7 simple-value arms jumped
+straight to the key diagnostic; one hoisted gate covers every class.
+**(2) A negative int map key materialized SHIFTED by one** — `{ -7: 1 }`
+decoded as `{ -6: 1 }` while the scalar arm was correct: the key
+diagnostic missed the nint `-1-n` conversion (now `val + 1`, the
+UINT64_MAX extreme falling to the float text per the scalar arm's
+overflow law; the `{-1: 2}` → `{-0: 2}` edge fixed in the same pass).
+**(3) The null-key drop REFUTED as engine-side** — the engine carries a
+null map key through every route (the exact materialization now pinned
+by `Cbor.NonStringKeyMaterialization`); the drop lives in yeptris-py's
+`_loader.py` sentinel collision (`pending_key[-1] is None` serving as
+both "no key pending" and "the key is null"), fixed upstream in py
+0.6.99.0 together with the sequence wire-route's missing typed-key gate
+(a null-keyed sequence item silently re-shaped to a text key — worse
+than the drop) at the shared `_loader.py` SSOT, correcting BOTH the CBOR
+and YAML faces (yeptris-py#220, #221). 2 new tests / 23 expectation
+points; full suite 808/808 Release + 808/808 ASan+UBSan; the Ruby face
+needed nothing (it inherits STRICT rejection and the corrected `-7` text
+from the engine change directly). Fixes #1773 (#1777). Zero YAML engine
+divergence standing beyond #1411's deliberate fix, #1468 (0.6.75),
+#1584 (0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+v0.6.98 — the r414 round: the alias name-charset/colon family excluded
+on its measured density with the MODELED-CARRY arm covering the
+grammar (the COMPACT 16-byte floor; the DIFFER the conjunction of two
+individually-clean cells). The cut before it:
 v0.6.97 — the r413 round: the NEL/PS-in-plain fold family rode the 64KiB
 threshold (the first SIZE-coupled DIFFER on the books — no compact floor
 exists; the comparator's threshold is now a measured fact). The cut before it:
