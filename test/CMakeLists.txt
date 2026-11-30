@@ -11926,6 +11926,74 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/aliasnc-r414-artifact.bin
     )
 
+    # r415 (nightly run 46349594135, headSha 22c24d5e = the r414 merge):
+    # the r414 exclusion HELD at INITED — the diff leg's walk was CLEAN
+    # (#1351, corp 734/805Kb, the exact r413 numbers, zero seed reds, the
+    # TWELFTH consecutive hold) — and the round red by MUTATION ~6.5 min
+    # in: 10918 bytes, MS 1 CMP with the dict entry a PS-RUN insertion,
+    # base unit 3fcf917c a walk intermediate. THE FACE: the anchor-absorb
+    # head cell (doc 1: yeptris reads `&I: pp-` as ONE plain — the suite-
+    # pinned riding-name law 2SXE/W5VH/Y2GN, yeptris-siding, fy 04e0b58
+    # siding with yeptris in BOTH modes) COMPOSED ACROSS the document
+    # boundary with the 2+-break LS/PS raw-run fold (doc 2: yeptris folds
+    # the run to n-1 LF — the 1.1-lenient law; libyaml keeps PS/LS raw;
+    # the r413 MODE-DEPENDENT line re-measured: fy strict-1.2 keeps PS
+    # content (libyaml-siding), fy --yaml-1.1 folds). Each cell ALONE
+    # classifies clean (the absorb arm; the plain-lsps fold transform —
+    # single-break rides ps-space, NEL the NEL family with the dquote
+    # \N render); the conjunction bails BOTH transforms (absorb needs
+    # lockstep event structure, fold needs whole-dump equality mod the
+    # fold). DDMIN: 20 bytes `&I: pp-\n---\n9<PS><PS>\` (ONE-minimality
+    # 16/20; the r413 64KiB threshold law does NOT bind — 10.9KB reds
+    # and 20-byte floors red alike: the COMPOSITION binds, not scale).
+    # THE CARRY: the byte-exact law walk over the MEASURED member grammar
+    # (the r241/r414 pattern — yd_r415_anchor_psrun_crossdoc_gray):
+    # single-line docs split by `---` lines (optional lead, the final
+    # line may end at EOF without its break — the floor's own form,
+    # dump-invariant), EXACTLY ONE head-form doc (`[- ]?[!tag ]?&NAME:
+    # VALUE` — bare/tag-led/seqentry measured; the `&N value` anchor-
+    # plain form EXCLUDED, measured clean), EXACTLY ONE run-form doc
+    # (`LEAD 2+ x PS|LS TAIL` — mixed runs, 2/3/4 breaks, content
+    # REQUIRED before AND after), any number of plain fill docs, any doc
+    # order; both dumps derived from the laws and compared byte-exact.
+    # MEASURED parameter freedom (each not load-bearing this round):
+    # name length/charset (libyaml-alpha run), VALUE/LEAD/TAIL text and
+    # inner blanks, tag token (!t/!q), run count 2-4, LS/PS mixing, the
+    # swap, 0-2 fill docs. MEASURED CLEAN exclusions the grammar keeps
+    # OUT (each rides its own claim): no-anchor heads, anchor-plain
+    # heads, single-doc streams, same-doc continuations (yeptris-only
+    # splits), 0/1-break runs, NEL runs, trailing/leading-only runs,
+    # noslash tails, quoted runs, map/seq second docs, the pair-value
+    # fold (the ENGINE-AGREED face). SUITE BASIS (da267a5c): ZERO raw
+    # LS/PS/NEL bytes across all 351 src dirs (byte scan) — no suite row
+    # governs the plain exotic-break fold; the head bar is the riding-
+    # name trio. THE CENSUS (the round's first measurement, the
+    # r404/r405/r411/r412/r414 content-grep form): the 1379-file
+    # post-glob pool carries ONE both-vocabulary rider
+    # (charset-multisplit-trailing-doc.bin — seed-read CLEAN, NOT
+    # re-derived within one 45s budget at seed 415) — the pool is NOT
+    # mutation-dense (r1306): NO pool removals, chain 81 -> 82 with the
+    # round token `*anchorpsrun-r415*` ONLY (mechanical fnmatch replay,
+    # zero collateral). THE PINS: the floor rides the arm CLAIMED (the
+    # add_test below), the pair pin carries the engine-AGREED faces (the
+    # pair-value fold `k: 9<PS><PS>` both engines fold identically plus
+    # the plain fill doc — equal=1, bar-clean), and the nightly artifact
+    # rides the N-phase as waiver-neg-anchorpsrun-r415-artifact.bin
+    # (DIFFER and NEVER waived — the soup is not derivable; the neg twin
+    # is excluded from the nightly snapshot by the round token, its
+    # bytes stay under fuzz-parse-regression).
+    add_test(
+        NAME fuzz-diff-r415-anchorpsrun-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchorpsrun-r415-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r415-anchorpsrun-pair
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchorpsrun-r415-pair.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
