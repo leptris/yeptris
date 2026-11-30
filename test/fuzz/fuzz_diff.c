@@ -14872,6 +14872,428 @@ static int yd_r242_flow_glued_q_members_gray(const uint8_t* data, size_t size, c
     }
 }
 
+/* The r415 ANCHOR-ABSORB x PS-RUN CROSS-DOCUMENT composition gray
+ * (nightly run 46349594135, headSha 22c24d5e -- the r414 merge:
+ * crash-729b0d5aac8043a840e5a6a6d016ef47b33f74b4, 10918 bytes, MS 1 CMP
+ * with the dict entry a PS-RUN insertion, base unit 3fcf917c a walk
+ * intermediate; the diff leg's INITED walk was CLEAN -- the TWELFTH
+ * consecutive hold-at-INITED round -- and the red bred by mutation
+ * ~6.5 min in). The unit descends to a COMPACT 20-byte one-minimality
+ * floor "&I: pp-\n---\n9<PS><PS>\\" (16/20 single-byte deletions clean;
+ * the r413 64KiB threshold law does NOT bind -- 10.9KB reds and 20-byte
+ * floors red alike: the COMPOSITION, not scale, is the binding
+ * constraint). THE FACE: two individually-classified cells COMPOSED
+ * ACROSS the document boundary (order-free, optional "---" lead):
+ *
+ *   CELL A -- the anchor-absorb head. "&&NAME: value" at root: yeptris
+ *   reads the whole line ONE plain (the anchor name rides the glued
+ *   colon as content, no map -- the suite-pinned riding-name law 2SXE
+ *   "=VAL &a: :key" / W5VH / Y2GN, yeptris-siding; libyaml's 1.1 cut
+ *   makes +MAP with the anchored key). Measured: fy 04e0b58 sides with
+ *   yeptris in BOTH modes on this cell (strict-1.2 and --yaml-1.1 both
+ *   read "&&a: key" as one scalar). Solo this cell classifies clean
+ *   (yd_anchor_absorb_divergence's territory); the red head members
+ *   measured: bare, tag-led (!t/!q), longname, key-only, seqentry.
+ *
+ *   CELL B -- the 2+-break LS/PS raw run mid-plain at a document root.
+ *   yeptris folds the n-break run to n-1 LF (the 1.1-lenient fold law);
+ *   libyaml keeps PS/LS raw; MODE-DEPENDENT (the r413 law re-measured):
+ *   fy strict-1.2 keeps PS content (libyaml-siding), fy --yaml-1.1
+ *   folds (yeptris-siding). Solo this cell classifies clean
+ *   (yd_plain_lsps_fold_divergence's whole-dump transform -- the
+ *   single-break space-fold rides yd_ps_space_divergence, the NEL run
+ *   the NEL family where yeptris emits the dquote \N form).
+ *
+ * THE CONJUNCTION is the unclaimed red: the absorb arm needs lockstep
+ * event structure (broken by the head's +MAP-vs-plain split), the fold
+ * transform needs whole-dump equality mod the fold (broken by the head
+ * delta). Measured CLEAN neighbors the grammar EXCLUDES (each rides its
+ * own claim): no-anchor heads (the fold delta alone classifies), the
+ * "&&N value" anchor-plain form, single-doc streams (fold solo,
+ * head solo), the no-marker same-doc continuation (a yeptris-only
+ * split), 0- and 1-break runs, NEL runs, trailing-only and leading-only
+ * runs, run-less tails (the noslash member), quoted runs, map/seq
+ * second documents, and the pair-value fold (both engines fold there --
+ * the engine-AGREED face the pair pin carries).
+ *
+ * THE CARRY is the byte-exact law walk over the MEASURED member grammar
+ * (the r241/r414 pattern; every parameter's freedom measured this
+ * round): a stream of single-line documents separated by "---" lines
+ * (optional lead), EXACTLY ONE head-form doc ("[- ]?[!tag ]?&&NAME:
+ * VALUE" -- NAME a libyaml-alpha run, VALUE/LEAD/TAIL indicator-free
+ * printable runs with inner blanks; quote/flow-indicator classes
+ * excluded), EXACTLY ONE run-form doc ("LEAD 2+ x PS|LS TAIL" -- mixed
+ * runs measured, 2/3/4 breaks measured, content REQUIRED before AND
+ * after the run), any number of plain fill docs (0/1/2 measured), any
+ * doc order (the swap measured). The derivation emits both dumps from
+ * the laws and compares byte-exact (a tampered dump fails the gate;
+ * family siblings OUTSIDE the grammar stay red). NO gate derives from
+ * raw bytes (r370/r403) -- the 10918-byte nightly artifact rides the
+ * N-phase as waiver-neg-anchorpsrun-r415-artifact.bin (DIFFER and
+ * never waived; the soup is not derivable here), the compact members
+ * pin green under ctest. The census (the round's first measurement):
+ * the 1379-file post-glob pool carries ONE both-vocabulary rider
+ * (charset-multisplit-trailing-doc.bin, seed-read clean, NOT
+ * re-derived within one 45s budget at seed 415) -- the pool is NOT
+ * mutation-dense (r1306), so no pool removals; the round token
+ * *anchorpsrun-r415* joins the snapshot exclusion for the three r415
+ * files only (mechanical fnmatch replay, zero collateral). */
+static int yd_r415_esc_append(char* b, size_t cap, size_t* o, const uint8_t* s, size_t n) {
+    size_t i;
+    if (*o + 2 * n + 1 > cap) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if (s[i] == '\\') {
+            b[(*o)++] = '\\';
+        }
+        b[(*o)++] = (char)s[i];
+    }
+    return 1;
+}
+
+static int yd_r415_str_append(char* b, size_t cap, size_t* o, const char* s, size_t n) {
+    if (*o + n + 1 > cap) {
+        return 0;
+    }
+    memcpy(b + *o, s, n);
+    *o += n;
+    return 1;
+}
+
+static int yd_r415_is_break3(const uint8_t* d, size_t i, size_t size) {
+    return i + 2 < size && d[i] == 0xE2 && d[i + 1] == 0x80 &&
+           (d[i + 2] == 0xA8 || d[i + 2] == 0xA9);
+}
+
+/* the indicator-free printable content class (inner blanks allowed;
+ * quotes and flow indicators excluded -- the measured classes) */
+static int yd_r415_is_content(unsigned char c) {
+    return c >= 0x20 && c <= 0x7e && c != '[' && c != ']' && c != '{' && c != '}' && c != ',' &&
+           c != '&' && c != '*' && c != '!' && c != '|' && c != '>' && c != '%' && c != '@' &&
+           c != '`' && c != '#' && c != '\'' && c != '"';
+}
+
+static int yd_r415_is_name(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
+           c == '-';
+}
+
+/* classify one document line into the measured grammar.
+ * kind: 1 = head (seq, tag, name, value), 2 = run (lead, run, tail),
+ * 3 = fill. Offsets are into the line [ls, le). Returns 0 on decline. */
+static int yd_r415_classify_doc(const uint8_t* data, size_t ls, size_t le, int* kind, int* seq,
+                                size_t* tstart, size_t* tlen, size_t* astart, size_t* alen,
+                                size_t* bstart, size_t* blen, size_t* cstart, size_t* clen) {
+    size_t i = ls;
+    *seq = 0;
+    *kind = 0;
+    *tstart = *tlen = *astart = *alen = *bstart = *blen = *cstart = *clen = 0;
+    if (le - i >= 2 && data[i] == '-' && data[i + 1] == ' ') {
+        *seq = 1;
+        i += 2;
+    }
+    /* tag-led form: "!<tag> " then the head */
+    *tlen = 0;
+    if (i < le && data[i] == '!') {
+        size_t t0 = i + 1;
+        size_t t1 = t0;
+        while (t1 < le && data[t1] >= 0x21 && data[t1] <= 0x7e) {
+            t1++;
+        }
+        if (t1 > t0 && t1 + 1 < le && data[t1] == ' ' && data[t1 + 1] == '&') {
+            *tstart = t0;
+            *tlen = t1 - t0;
+            i = t1 + 1;
+        } else {
+            return 0; /* a lone '!' is not a measured head form */
+        }
+    }
+    if (i >= le || data[i] != '&') {
+        /* run-form: LEAD RUN TAIL over the whole line; a non-run line
+         * falls through to the plain fill-form */
+        int isrun = 1;
+        size_t p = ls;
+        size_t first = le, last = le;
+        size_t brk = 0;
+        size_t q;
+        while (p < le) {
+            if (yd_r415_is_break3(data, p, le)) {
+                if (first == le) {
+                    first = p;
+                }
+                last = p;
+                p += 3;
+                brk++;
+                continue;
+            }
+            p++;
+        }
+        if (brk < 2 || first == ls || last + 3 >= le || (last + 3 - first) % 3 != 0) {
+            isrun = 0; /* need 2+ breaks, content before AND after */
+        }
+        if (isrun) {
+            for (p = first; p <= last; p += 3) {
+                if (!yd_r415_is_break3(data, p, le)) {
+                    isrun = 0; /* content interleaved inside the run */
+                    break;
+                }
+            }
+        }
+        if (isrun) {
+            for (q = ls; q < first; q++) {
+                if (!yd_r415_is_content(data[q])) {
+                    isrun = 0;
+                    break;
+                }
+            }
+            for (q = last + 3; isrun && q < le; q++) {
+                if (!yd_r415_is_content(data[q])) {
+                    isrun = 0;
+                }
+            }
+        }
+        if (isrun) {
+            *kind = 2;
+            *astart = ls; /* lead */
+            *alen = first - ls;
+            *bstart = first; /* the raw run, bytes verbatim */
+            *blen = last + 3 - first;
+            *cstart = last + 3; /* tail */
+            *clen = le - (last + 3);
+            return 1;
+        }
+        /* fill-form: an indicator-free plain word, ':' excluded */
+        if (le == i) {
+            return 0;
+        }
+        for (q = i; q < le; q++) {
+            if (!yd_r415_is_content(data[q]) || data[q] == ':') {
+                return 0;
+            }
+        }
+        *kind = 3;
+        *cstart = i;
+        *clen = le - i;
+        return 1;
+    }
+    /* head-form: "&" NAME ": " VALUE (VALUE may itself contain colons;
+     * the FIRST ": " after the name splits) */
+    {
+        size_t n0 = i + 1;
+        size_t n1 = n0;
+        size_t colon;
+        while (n1 < le && yd_r415_is_name(data[n1])) {
+            n1++;
+        }
+        if (n1 == n0 || n1 + 1 >= le || data[n1] != ':' || data[n1 + 1] != ' ') {
+            return 0;
+        }
+        colon = n1;
+        i = n1 + 2;
+        if (i >= le) {
+            return 0;
+        }
+        {
+            size_t q;
+            for (q = i; q < le; q++) {
+                if (!yd_r415_is_content(data[q])) {
+                    return 0;
+                }
+            }
+        }
+        /* the seqentry member measured bare-inside-seq only */
+        if (*seq && *tlen > 0) {
+            return 0;
+        }
+        *kind = 1;
+        *astart = n0; /* the NAME */
+        *alen = colon - n0;
+        *cstart = i; /* the VALUE */
+        *clen = le - i;
+        return 1;
+    }
+}
+
+static int yd_r415_anchor_psrun_crossdoc_gray(const uint8_t* data, size_t size, const char* ydump,
+                                              const char* ldump) {
+    size_t cap = size * 8 + 256;
+    size_t yo = 0, lo = 0;
+    size_t pos = 0;
+    int state = 0; /* 0 = stream start, 1 = after separator, 2 = after doc */
+    int docs = 0, heads = 0, runs = 0;
+    char* yb;
+    char* lb;
+    int fail = 0;
+    if (ydump == NULL || ldump == NULL || size < 12) {
+        return 0;
+    }
+    yb = malloc(cap);
+    lb = malloc(cap);
+    if (yb == NULL || lb == NULL) {
+        free(yb);
+        free(lb);
+        return 0;
+    }
+    if (!yd_r415_str_append(yb, cap, &yo, "+STR\n", 5) ||
+        !yd_r415_str_append(lb, cap, &lo, "+STR\n", 5)) {
+        fail = 1;
+    }
+    while (!fail && pos < size) {
+        const uint8_t* nl = memchr(data + pos, '\n', size - pos);
+        size_t ls = pos, le;
+        int kind = 0, seq = 0;
+        size_t tstart, tlen, astart, alen, bstart, blen, cstart, clen;
+        if (nl == NULL) {
+            /* the final line may end at EOF without its break -- the
+             * ddmin floor's own form (dump-invariant: both engines
+             * render the 20-byte floor exactly like the 21-byte twin) */
+            le = size;
+            pos = size;
+        } else {
+            le = (size_t)(nl - data);
+            pos = le + 1;
+        }
+        if (le == ls + 3 && data[ls] == '-' && data[ls + 1] == '-' && data[ls + 2] == '-') {
+            /* the doc separator: legal at stream start (the lead) and
+             * after a doc; adjacent separators decline */
+            if (state == 1) {
+                fail = 1;
+                break;
+            }
+            state = 1;
+            continue;
+        }
+        if (state == 2) {
+            fail = 1; /* adjacent doc lines: the single-line-doc grammar */
+            break;
+        }
+        state = 2;
+        if (!yd_r415_classify_doc(data, ls, le, &kind, &seq, &tstart, &tlen, &astart, &alen,
+                                  &bstart, &blen, &cstart, &clen)) {
+            fail = 1;
+            break;
+        }
+        docs++;
+        if (kind == 1) {
+            heads++;
+            /* yeptris: the whole line ONE plain */
+            if (seq && !yd_r415_str_append(yb, cap, &yo, "+SEQ\n", 5)) {
+                fail = 1;
+                break;
+            }
+            if (!yd_r415_str_append(yb, cap, &yo, "=VAL : &", 8) ||
+                !yd_r415_esc_append(yb, cap, &yo, data + astart, alen) ||
+                !yd_r415_str_append(yb, cap, &yo, ": ", 2)) {
+                fail = 1;
+                break;
+            }
+            if (tlen > 0 && (!yd_r415_str_append(yb, cap, &yo, "<!", 2) ||
+                             !yd_r415_esc_append(yb, cap, &yo, data + tstart, tlen) ||
+                             !yd_r415_str_append(yb, cap, &yo, "> ", 2))) {
+                fail = 1;
+                break;
+            }
+            if (!yd_r415_esc_append(yb, cap, &yo, data + cstart, clen) ||
+                !yd_r415_str_append(yb, cap, &yo, "\n", 1)) {
+                fail = 1;
+                break;
+            }
+            if (seq && !yd_r415_str_append(yb, cap, &yo, "-SEQ\n", 5)) {
+                fail = 1;
+                break;
+            }
+            /* libyaml: the anchored-key map */
+            if (seq && !yd_r415_str_append(lb, cap, &lo, "+SEQ\n", 5)) {
+                fail = 1;
+                break;
+            }
+            if (!yd_r415_str_append(lb, cap, &lo, "+MAP\n=VAL : &", 13) ||
+                !yd_r415_esc_append(lb, cap, &lo, data + astart, alen) ||
+                !yd_r415_str_append(lb, cap, &lo, " ", 1)) {
+                fail = 1;
+                break;
+            }
+            if (tlen > 0 && (!yd_r415_str_append(lb, cap, &lo, "<!", 2) ||
+                             !yd_r415_esc_append(lb, cap, &lo, data + tstart, tlen) ||
+                             !yd_r415_str_append(lb, cap, &lo, "> ", 2))) {
+                fail = 1;
+                break;
+            }
+            if (!yd_r415_str_append(lb, cap, &lo, "\n=VAL : ", 8) ||
+                !yd_r415_esc_append(lb, cap, &lo, data + cstart, clen) ||
+                !yd_r415_str_append(lb, cap, &lo, "\n-MAP\n", 6)) {
+                fail = 1;
+                break;
+            }
+            if (seq && !yd_r415_str_append(lb, cap, &lo, "-SEQ\n", 5)) {
+                fail = 1;
+                break;
+            }
+        } else if (kind == 2) {
+            size_t n = blen / 3;
+            runs++;
+            /* yeptris: the n-break run folds to n-1 LF (the 2-char
+             * sem_dump escape); libyaml keeps the run raw */
+            if (!yd_r415_str_append(yb, cap, &yo, "=VAL : ", 7) ||
+                !yd_r415_esc_append(yb, cap, &yo, data + astart, alen)) {
+                fail = 1;
+                break;
+            }
+            {
+                size_t k;
+                for (k = 0; k + 1 < n; k++) {
+                    if (!yd_r415_str_append(yb, cap, &yo, "\\n", 2)) {
+                        fail = 1;
+                        break;
+                    }
+                }
+                if (fail) {
+                    break;
+                }
+            }
+            if (!yd_r415_esc_append(yb, cap, &yo, data + cstart, clen) ||
+                !yd_r415_str_append(yb, cap, &yo, "\n", 1)) {
+                fail = 1;
+                break;
+            }
+            if (!yd_r415_str_append(lb, cap, &lo, "=VAL : ", 7) ||
+                !yd_r415_esc_append(lb, cap, &lo, data + astart, alen) ||
+                !yd_r415_esc_append(lb, cap, &lo, data + bstart, blen) ||
+                !yd_r415_esc_append(lb, cap, &lo, data + cstart, clen) ||
+                !yd_r415_str_append(lb, cap, &lo, "\n", 1)) {
+                fail = 1;
+                break;
+            }
+        } else {
+            /* fill: both engines agree on the plain */
+            if (!yd_r415_str_append(yb, cap, &yo, "=VAL : ", 7) ||
+                !yd_r415_esc_append(yb, cap, &yo, data + cstart, clen) ||
+                !yd_r415_str_append(yb, cap, &yo, "\n", 1) ||
+                !yd_r415_str_append(lb, cap, &lo, "=VAL : ", 7) ||
+                !yd_r415_esc_append(lb, cap, &lo, data + cstart, clen) ||
+                !yd_r415_str_append(lb, cap, &lo, "\n", 1)) {
+                fail = 1;
+                break;
+            }
+        }
+    }
+    if (!fail && state == 2 && docs >= 2 && heads == 1 && runs == 1) {
+        int ok = 0;
+        if (yd_r415_str_append(yb, cap, &yo, "-STR\n", 5) &&
+            yd_r415_str_append(lb, cap, &lo, "-STR\n", 5)) {
+            ok = yo == strlen(ydump) && lo == strlen(ldump) && memcmp(yb, ydump, yo) == 0 &&
+                 memcmp(lb, ldump, lo) == 0;
+        }
+        free(yb);
+        free(lb);
+        return ok;
+    }
+    free(yb);
+    free(lb);
+    return 0;
+}
+
 /* True for the r414 nightly's red (run 46336755808, headSha 4efea042,
  * crash-a8760e1c5fa86b7643452eef12e001ffbdf73d64, 147 bytes, MS 1
  * PersAutoDict with the dict entry "&al:o&a:o::\012*aA:\012" -- the
@@ -25241,6 +25663,7 @@ static void probe_one(const uint8_t* data, size_t size) {
          yd_r240_flow_qtail_clip_gray(data, size, ydump, ldump) ||
          yd_r241_alias_tab_fold_gray(data, size, ydump, ldump) ||
          yd_r414_alias_tail_composition_gray(data, size, ydump, ldump) ||
+         yd_r415_anchor_psrun_crossdoc_gray(data, size, ydump, ldump) ||
          yd_r242_flow_glued_q_members_gray(data, size, ydump, ldump) ||
          yd_r245_flow_qsoup_gray(data, size, ydump, ldump) ||
          yd_r246_flow_qsoup2_gray(data, size, ydump, ldump) ||
