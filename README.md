@@ -21,46 +21,55 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.96 — live across all five runtimes** (C +
-ruby `0.6.96.0` + py `0.6.96.0` + rs `0.6.94`/ts `0.6.96`, registry-checked
-2026-11-30). v0.6.96 carries the r412 comparator round (all zero-`src/`):
-**the TAG-URI directive-prefix NUL-escape cell carried on the SPEC-SIDE
-basis — the first adjudication where the spec sides with fy against
-BOTH engines** — the post-r411 nightly's 53-byte pure-ASCII face (a
-`%TAG` directive whose prefix carries the NUL-octet percent-escape
-`%00`, then the handle used in a shorthand) resolved on the canonical
-authority: the YAML 1.2.2 spec's `ns-uri-char` admits `%` + two hex
-digits and REQUIRES the escape preserved verbatim with the shorthand
-resolved as prefix+suffix concatenation — the spec-correct tag is
-`tag:example.com,20%00:app/foo`, which is NEITHER engine's render
-(yeptris cuts at the escape boundary; libyaml DECODES the escape into
-a raw NUL and its C-string shorthand concat silently truncates there
-while the suffix rides — a latent C-string truncation at embedded
-NULs, the owner-escalation datum) — and **fy 04e0b58 MEASURED to
-accept every face and re-emit the escape verbatim in BOTH strict-1.2
-and `--yaml-1.1`: siding with the SPEC and with NEITHER engine** — the
-21-byte one-minimal floor pinning the escape-cell law (the DIFFER
-requires the NUL-octet escape in the DIRECTIVE PREFIX plus handle
-usage; every other escape class is engine-agreed or harness-tolerated;
-suffix escapes truncate identically, matching the suite's 6CK3 row),
-NO gate (the split would derive the NUL-escape tag resolution from
-raw bytes — the r370/r403 law) and NO broad sweep (a `*tag*`-class
-glob would sweep ~35 family-pinned files the census shows clean of
-the shape), so the family-marker glob `*tagdir-*` joined the chain
-63 → 64 with zero collateral, the face pinned as the live-DIFFER neg
-controls and the engine-agreed prefix-escape sibling pinned green
-(r412, #1761). **THE CENSUS's second finding recorded as the r413
-hand-off datum: the tag-directive suite row P76L.in re-derived the
-family within one budget (the breeder measured, not inferred) while
-four further reds re-derived the anchor/alias name-charset face
-family — a different family, the next round's target.** **The
-grammar-growth ledger at n=30: the twenty-fourth by-mutation, the
-NINTH round in a row where the carry held clean at INITED — the
-exclusion chain reaches its first spec-side adjudication, where
-neither engine is spec-correct and the comparator's pairing artifact
-is documented rather than gated.** Zero YAML engine divergence
-standing beyond #1411's deliberate fix, #1468 (0.6.75), #1584
-(0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+
+**Latest release: v0.6.97 — live across all five runtimes** (C +
+ruby `0.6.97.0` + py `0.6.97.0` + rs `0.6.94`/ts `0.6.97`, registry-checked
+2026-11-30). v0.6.97 carries the r413 comparator round (all zero-`src/`):
+**the NEL/PS-in-plain fold family rides the 64KiB threshold — the first
+face whose DIFFER is SIZE-coupled, adjudicated by measurement and
+excluded without a compact floor** — the post-r412 nightly's 89992-byte
+stream (raw NEL + 4 raw PS inside a folded-header plain-content head
+followed by ~907 tiny `!!int` shorthand-soup documents; the first
+divergence at the FIRST scalar: yeptris keeps the NEL raw in the plain
+value per strict-1.2 while libyaml folds it as a line break per its 1.1
+READ_LINE law — both engines ACCEPT the whole stream, a comparator
+pairing artifact) carried on the round's distinguishing finding: the
+DIFFER is threshold-coupled at ~64KiB — the doc-count bisect walked the
+stream's 908 `---` units to K=652 RED at K=651 CLEAN, the axis-split
+probes proved it BYTE-coupled not doc-coupled, and the coupling probes
+isolated all three necessary conditions (the artifact's own doc soup +
+>~64KiB + the raw NEL/PS bytes — every synthetic combination clean) —
+so the unit does NOT descend to a compact floor: every compact shape
+bar-clean under the nightly bar, the threshold binds rather than
+content, and the round unit is the doc-axis-minimal 65605-byte bisect
+point. The consensus basis measured: the suite carries ZERO raw NEL/LS/PS
+rows and fy 04e0b58 on the lead-NEL plain face splits EXACTLY on the
+mode line (strict-1.2 keeps the NEL raw — yeptris-siding; `--yaml-1.1`
+folds it — libyaml-siding), the standing 1.1-vs-1.2 break-vocabulary
+line with no modeled-carry path — and the census (99 content-grep
+riders, every one a descriptive prior-round pin name: the r411
+content-vs-name composition does NOT fire) plus the per-seed soaks
+(32 re-derived an unclassified DIFFER within one budget) settled the
+exclusion-only carry: the chain 64 → 70 (`block-nel-*`, `folded-header-*`,
+`folded-block-nel-content-*`, `fold-*-nel-*`, `block-header-comment-nel-*`,
+each mechanically zero-collateral, plus the round token `*nelplain-r413*`)
+while the not-measured-breedable faces ride — the engines-agreed pair
+pinning green and the family tokens staying under ctest as pins (r413,
+#1766). **THE SOAK'S SECOND FINDING recorded as the r414 hand-off
+datum: 10 of the re-derivations reached OTHER families' faces (the
+name-charset/colon family ×4 — the r412 handoff's predicted face, now
+measured dense — CR-soup ×2, phantom-verbatim, LS-clip, quoted-blank,
+dotted-key) — recorded, not excluded, per the r412 discipline.** **The
+grammar-growth ledger at n=31: the twenty-fifth by-mutation, the TENTH
+round in a row where the carry held clean at INITED — and the first
+size-coupled DIFFER on the books: the comparator's threshold is now a
+measured fact, not an assumption.** Zero YAML engine divergence
+standing beyond #1411's deliberate fix, #1468 (0.6.75), #1584 (0.6.77),
+#1615 (0.6.78) and #1742's plan fix. The previous cut:
+v0.6.96 — the r412 round: the TAG-URI directive-prefix NUL-escape cell
+on the SPEC-SIDE basis (the first adjudication where the spec sides
+with fy against BOTH engines; libyaml's C-string truncation the
+owner-escalation datum). The cut before it:
 v0.6.95 — the r411 round: the raw-BOM-byte riders excluded (the
 chain 61 → 63: the mid-name `*utf16*` catch and the CASE `*BOM*`
 catch; the breeder measured at seed 412 before the glob was
