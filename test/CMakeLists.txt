@@ -11757,6 +11757,100 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/tagdir-prefix-esc41-r412-pair.bin
     )
 
+    # r413 (nightly run 46232254353, the r412 merge c27494cc): the r412
+    # exclusion HELD — the diff leg's INITED walk was CLEAN (#1427, corp
+    # 786/849Kb over the 1428-file 64-glob snapshot, zero seed reds,
+    # Valgrind PASS; the NINTH consecutive hold-at-INITED round) — and
+    # the round red by MUTATION ~5 min in: 89992 bytes, MS 4
+    # PersAutoDict-CrossOver-ChangeBinInt-CMP, artifact
+    # crash-68d44224ade51b4a1c746d517062db932167c88d. THE FACE: the
+    # raw-NEL/PS-in-plain fold family — 1 raw NEL (C2 85) + 4 raw PS
+    # (E2 80 A9), 0 LS, inside a folded-header/comment + plain-content
+    # head (`> #<PS> :\n  <NEL> 0\n<PS> :`) followed by ~907 tiny
+    # `!!int`/`!intege` shorthand-soup documents. First divergence at
+    # the FIRST scalar: yeptris keeps the NEL RAW in the plain value
+    # (strict-1.2: NEL is a non-break char), libyaml folds the NEL as a
+    # line break (its 1.1 READ_LINE law); both ACCEPT the whole stream —
+    # a comparator pairing artifact, NOT a memory-safety crash (the rc
+    # 77 is the harness's own unclassified-DIFFER abort,
+    # fuzz_diff.c: `v == YD_DIFFER && !known`).
+    # THE SCALE LAW (the round's distinguishing fact, measured): the
+    # DIFFER is THRESHOLD-COUPLED at the ~64KiB boundary. Doc-count
+    # bisect over the stream's 908 `\n---\n` units: K=652 RED
+    # (65605 bytes = 65536+69), K=651 CLEAN (65505); padded/truncated
+    # probes split the axes (400 docs padded to 72KB RED, 652 docs
+    # truncated to 14KB CLEAN) => BYTE-coupled, not doc-coupled.
+    # Coupling probes: exotics stripped CLEAN; plain-90k and
+    # nel-docs-90k synthetic streams CLEAN; head-comp-x12000,
+    # head+soupdoc-x7000, head-once-plain-pad-66k all CLEAN — the red
+    # needs THE ARTIFACT'S OWN DOC SOUP + >~64KiB + THE RAW NEL/PS
+    # BYTES, all three (the r372 chunk-feed neighborhood, here in its
+    # block-plain x scale variant). The COMPACT faces are all bar-CLEAN
+    # (classified): the head alone, every position/ordering variant
+    # probed (12 shapes), all prefixes to 64KiB, all suffixes, all
+    # head+tail joins — rc 0 under the nightly bar; the unclassified
+    # face ONLY exists at threshold scale, so the unit does NOT descend
+    # to a compact floor (the threshold binds, not content; the round
+    # unit is the doc-axis-minimal 65605-byte bisect point).
+    # THE CONSENSUS BASIS (measured, not assumed): suite da267a5c
+    # carries ZERO raw NEL/LS/PS rows anywhere (the raw spellings are
+    # suite-unmoored); the JSONTestSuite rows pin raw LS/PS VALID in
+    # QUOTED regions only (the r369 law). fy 04e0b58 MEASURED on the
+    # floor, the artifact and every probe face in BOTH strict-1.2 and
+    # --yaml-1.1: on the lead-NEL plain face fy-1.2 KEEPS the NEL raw
+    # (`k: "<NEL> 0"` — YEPTRIS-SIDING) while fy-1.1 folds it (`k: 0` —
+    # LIBYAML-SIDING): the raw-NEL-in-plain siding is exactly the
+    # mode-dependent 1.1-vs-1.2 break-vocabulary line, each engine
+    # holding its own declared law. On the head face + floor + artifact
+    # fy-1.2 REJECTS (`invalid mapping in plain multiline` — siding
+    # NEITHER; fy's own plain-multiline law declines what both engines
+    # accept) and fy-1.1 accepts the whole stream. The r369 measured
+    # law family governs the quoted-region readings; this round adds
+    # the plain-face readings. NO GATE: the split would derive the
+    # fold line from raw bytes (the r370/r403 mutation-dense-gate law).
+    # THE CENSUS (the r404/r405/r411/r412 form; the round's FIRST
+    # MEASUREMENT): the NEL/PS-in-plain rider pool — the CONTENT grep
+    # for raw C2 85 / E2 80 A8 / E2 80 A9 in the post-glob snapshot
+    # (765 files), regardless of NAME — is 99 files (79 NEL, 6 LS, 61
+    # PS). THE NAMING-GLOB QUESTION (the r411 raw-BOM-content law
+    # composes): does NOT fire this round — all 99 riders carry
+    # DESCRIPTIVE family names (the corpus's own prior-round pins:
+    # plain-nel-*, block-nel-*, folded-header-*, psnel-*, ...); ZERO
+    # suite-named riders, ZERO innocent names. Per-seed soaks (one 45s
+    # budget each, fixed seed 413, single-file seed DIRs, the nightly
+    # diff-leg bar; seed-read cleanliness 99/99 CLEAN): 32 seeds
+    # re-derived an UNCLASSIFIED DIFFER within one budget — ~28 of them
+    # in the folded-header/block-NEL family tokens (every re-derived
+    # mutant a both-accept stream DIFFER), 4 outside (the CR-soup face,
+    # the dotted-key exotic-tab face — standing corpus facts). The
+    # family is MUTATION-DENSE (the r255/r412 never-converges shape).
+    # THE DECISION: exclusion-only carry per the r1306 law — the
+    # measured-dense family vocabulary leaves the nightly's comparator
+    # corpus while the pins keep the bytes under ctest. The chain grows
+    # 64 -> 70: `block-nel-*` (25 riders), `folded-header-*` (29),
+    # `folded-block-nel-content-*` (2), `fold-*-nel-*.bin` (2),
+    # `block-header-comment-nel-*` (1) — each mechanically verified
+    # ZERO collateral against the full pre-glob seed list — plus the
+    # round token `*nelplain-r413*` for the three r413 files. NOT
+    # excluded (not measured-breedable; they ride): plain-nel-*,
+    # nel-phantom-verbatim-*, nel-lone-run-*, nel-fold-*, norm-*,
+    # root-block-*, and the LS/quoted faces. THE PAIR PIN
+    # nelplain-r413-pair.bin carries the two engine-AGREED faces
+    # bracketing the law — the lead-NEL plain fold
+    # (`k:\n  <NEL> 0\n`) + the exotic-free shorthand-soup cell
+    # (`---\n!!int : 9x\n`) — both engines byte-identical (equal=1)
+    # and bar-clean; it reds if either engine moves its lead-NEL plain
+    # reading or its shorthand-soup reading. The negs
+    # waiver-neg-nelplain-r413-{floor,artifact}.bin carry the round's
+    # diverging bytes (the 65605-byte threshold floor; the 89992-byte
+    # nightly artifact) for the N-phase (DIFFER and NEVER waive — the
+    # waiver signature stays narrow).
+    add_test(
+        NAME fuzz-diff-r413-nelplain-pair
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/nelplain-r413-pair.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
