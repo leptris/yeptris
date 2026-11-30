@@ -22,50 +22,39 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.97 — live across all five runtimes** (C +
-ruby `0.6.97.0` + py `0.6.97.0` + rs `0.6.94`/ts `0.6.97`, registry-checked
-2026-11-30). v0.6.97 carries the r413 comparator round (all zero-`src/`):
-**the NEL/PS-in-plain fold family rides the 64KiB threshold — the first
-face whose DIFFER is SIZE-coupled, adjudicated by measurement and
-excluded without a compact floor** — the post-r412 nightly's 89992-byte
-stream (raw NEL + 4 raw PS inside a folded-header plain-content head
-followed by ~907 tiny `!!int` shorthand-soup documents; the first
-divergence at the FIRST scalar: yeptris keeps the NEL raw in the plain
-value per strict-1.2 while libyaml folds it as a line break per its 1.1
-READ_LINE law — both engines ACCEPT the whole stream, a comparator
-pairing artifact) carried on the round's distinguishing finding: the
-DIFFER is threshold-coupled at ~64KiB — the doc-count bisect walked the
-stream's 908 `---` units to K=652 RED at K=651 CLEAN, the axis-split
-probes proved it BYTE-coupled not doc-coupled, and the coupling probes
-isolated all three necessary conditions (the artifact's own doc soup +
->~64KiB + the raw NEL/PS bytes — every synthetic combination clean) —
-so the unit does NOT descend to a compact floor: every compact shape
-bar-clean under the nightly bar, the threshold binds rather than
-content, and the round unit is the doc-axis-minimal 65605-byte bisect
-point. The consensus basis measured: the suite carries ZERO raw NEL/LS/PS
-rows and fy 04e0b58 on the lead-NEL plain face splits EXACTLY on the
-mode line (strict-1.2 keeps the NEL raw — yeptris-siding; `--yaml-1.1`
-folds it — libyaml-siding), the standing 1.1-vs-1.2 break-vocabulary
-line with no modeled-carry path — and the census (99 content-grep
-riders, every one a descriptive prior-round pin name: the r411
-content-vs-name composition does NOT fire) plus the per-seed soaks
-(32 re-derived an unclassified DIFFER within one budget) settled the
-exclusion-only carry: the chain 64 → 70 (`block-nel-*`, `folded-header-*`,
-`folded-block-nel-content-*`, `fold-*-nel-*`, `block-header-comment-nel-*`,
-each mechanically zero-collateral, plus the round token `*nelplain-r413*`)
-while the not-measured-breedable faces ride — the engines-agreed pair
-pinning green and the family tokens staying under ctest as pins (r413,
-#1766). **THE SOAK'S SECOND FINDING recorded as the r414 hand-off
-datum: 10 of the re-derivations reached OTHER families' faces (the
-name-charset/colon family ×4 — the r412 handoff's predicted face, now
-measured dense — CR-soup ×2, phantom-verbatim, LS-clip, quoted-blank,
-dotted-key) — recorded, not excluded, per the r412 discipline.** **The
-grammar-growth ledger at n=31: the twenty-fifth by-mutation, the TENTH
-round in a row where the carry held clean at INITED — and the first
-size-coupled DIFFER on the books: the comparator's threshold is now a
-measured fact, not an assumption.** Zero YAML engine divergence
-standing beyond #1411's deliberate fix, #1468 (0.6.75), #1584 (0.6.77),
-#1615 (0.6.78) and #1742's plan fix. The previous cut:
+
+**Latest release: v0.6.98 — live across all five runtimes** (C +
+ruby `0.6.98.0` + py `0.6.98.0` + rs `0.6.94`/ts `0.6.98`, registry-checked
+2026-11-30). v0.6.98 carries the r414 comparator round (all zero-`src/`):
+**the alias name-charset/colon family excluded on its measured density —
+with a MODELED-CARRY arm covering the grammar** — the post-r413 nightly's
+147-byte face (the r413 NEL/PS exclusion held at INITED for the tenth
+consecutive round) adjudicated on the round's own measurements: the ddmin
+descended to a COMPACT 16-byte floor `::<LF>*A:<LF>-: '<PS>	'` (one-minimal,
+unlike r413's threshold-bound unit — no scale coupling), the DIFFER being
+the CONJUNCTION of two cells each individually classified clean (the alias
+name-charset/COLON cell — yeptris `=ALI *A:` vs libyaml `=ALI *A` + explicit
+empty `=VAL :`; and the quoted LS/PS+TAB fold cell), the alias cell being
+the SUITE-PINNED riding-name law (2SXE + W5VH + Y2GN — YEPTRIS-SIDING; the
+EMPTY-VALUED pair form carrying no suite row), and fy 04e0b58 siding NEITHER
+on the composed floor/artifact — carried as the byte-exact arm
+`yd_r414_alias_tail_composition_gray` (the r241 pattern: 11/11 measured forms
+claimed, outside-grammar neighbors staying red, adversarial tampers behaving)
+with the density measurement (the 23-file alias-name-colon rider pool, ALL
+prior-round claimed/pinned names; 16/23 re-derived within one budget,
+MUTATION-DENSE) settling the exclusion: the chain 70 → 81 (11 mechanical
+fnmatch-verified tokens, zero collateral — exactly 20 removals: 3 round files
++ 16 measured breeders + the r241 claimed seed), the engines-agreed alias-scan
+trio pinning green and the floor/artifact riding the new arm green under ctest
+(r414, #1772). **The grammar-growth ledger at n=32: the twenty-sixth
+by-mutation, the ELEVENTH round in a row where the carry held clean at
+INITED — the arm-and-exclude pattern now covers the measured grammar exactly,
+and the bytes stay pinned under ctest while the mutation pool drains.** Zero
+YAML engine divergence standing beyond #1411's deliberate fix, #1468
+(0.6.75), #1584 (0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+v0.6.97 — the r413 round: the NEL/PS-in-plain fold family rode the 64KiB
+threshold (the first SIZE-coupled DIFFER on the books — no compact floor
+exists; the comparator's threshold is now a measured fact). The cut before it:
 v0.6.96 — the r412 round: the TAG-URI directive-prefix NUL-escape cell
 on the SPEC-SIDE basis (the first adjudication where the spec sides
 with fy against BOTH engines; libyaml's C-string truncation the
