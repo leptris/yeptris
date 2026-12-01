@@ -796,8 +796,16 @@ static int cm_value(cm_ctx* c, cm_buf* out) {
         if (count < 0) {
             return cm_fail(c, YEPTRIS_ERROR_UNSUPPORTED);
         }
-        if (count > 1 && (size_t)count > (size_t)-1 / (2 * sizeof(size_t))) {
-            return cm_fail(c, YEPTRIS_ERROR_MEMORY);
+        /* the scratch tables below are sized by count, but the pairs
+         * are stream-fed: each consumes at least a key lead byte and a
+         * value lead byte, so a count past the remaining input cannot
+         * ever be satisfied. cm_take's length law, applied to the
+         * count — a 6-byte wire claiming 1.4e9 pairs used to calloc
+         * 11GB here before the first pair byte was read (the tables
+         * stay O(remaining input)). UNSUPPORTED, like every other
+         * impossible length: the binding keeps its own walk. */
+        if ((uint64_t)count > (uint64_t)(c->s.len - c->s.at)) {
+            return cm_fail(c, YEPTRIS_ERROR_UNSUPPORTED);
         }
         if (out == NULL) { /* an ivar value: consume the pairs only */
             c->depth++;

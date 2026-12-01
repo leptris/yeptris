@@ -54,6 +54,21 @@ void expect_unsupported(const char* hex) {
     EXPECT_EQ(out, nullptr) << "marshal=" << hex;
 }
 
+/* the reader's failure contract in BOTH option modes: UNSUPPORTED with
+ * no output bytes (the fuzzer's "failure allocates nothing" trap) */
+void expect_unsupported_both(const char* hex) {
+    std::string bytes = unhex(hex);
+    const uint32_t opts[] = {0, YEPTRIS_CBOR_CANONICAL};
+    for (unsigned i = 0; i < 2; i++) {
+        char* out = nullptr;
+        size_t olen = 0;
+        YeptrisStatus st =
+            yeptris_cbor_from_marshal(bytes.data(), bytes.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_ERROR_UNSUPPORTED) << "marshal=" << hex << " opts=" << opts[i];
+        EXPECT_EQ(out, nullptr) << "marshal=" << hex << " opts=" << opts[i];
+    }
+}
+
 TEST(CborMarshal, ScalarsAndCollections) {
     // {}
     expect_cbor("04087b00", YEPTRIS_CBOR_CANONICAL, "a0");
@@ -275,4 +290,41 @@ TEST(CborMarshal, FloatStrtodOverflowRejectsLikeTheLiteralSpellings) {
      * exactly like the literal inf/nan spellings (the audit's float
      * inf gate). */
     expect_unsupported("660a3165393939");
+}
+
+TEST(CborMarshal, MapCountPastTheInputRejectsBounded) {
+    /* #1788: the map count is a wire length like any other. The map
+     * scratch tables are sized by count but the pairs are stream-fed
+     * (each needs at least a key lead and a value lead), so a count
+     * past the remaining input can never be satisfied — it rejects
+     * BOUNDED (UNSUPPORTED, no output), it never allocates by the
+     * claim. The floor is the nightly's 6-byte OOM (`{` +
+     * w_long size-form 4, LE bb fb bb 54): count 1,421,605,819 in an
+     * 8-byte stream — the pre-fix reader calloc'd 11,372,846,552 bytes
+     * (count x sizeof(size_t)) at this exact wire before the first
+     * pair byte was read. */
+    expect_unsupported_both("04087b04bbfbbb54");
+    /* the nightly's re-derived 15-byte artifact: count 3,137,911,739
+     * (25.1GB at the same site) */
+    expect_unsupported_both("04087b04bbbb08bbbbbb06a2fbbbbfbbb54");
+    /* small forged counts get the same law (count 2, no pairs carried) */
+    expect_unsupported_both("04087b07");
+    /* the boundary that stays legal: count == remaining == 0 is the
+     * empty map (ScalarsAndCollections' "04087b00"), and a count the
+     * input can carry round-trips — w_long 06 is count 1, carried by
+     * the 6 pair bytes ('"a' + 'i' 0) that follow it */
+    expect_cbor("04087b062206616900", YEPTRIS_CBOR_CANONICAL, "a1616100");
+    expect_cbor("04087b062206616900", 0, "a1616100");
+}
+
+TEST(CborMarshal, StreamFedCountsNeverScaleAnAllocation) {
+    /* the size-bound contract's other faces: an ARRAY count claiming
+     * more than the input carries rejects BOUNDED — the array head is
+     * a 9-byte CBOR header and the element walk fails at stream end,
+     * no count-scaled allocation anywhere — and a string payload
+     * length past the remaining input rides cm_take's pre-existing
+     * law. Both are the one length law: a wire length must be
+     * justified by the bytes that carry it. */
+    expect_unsupported_both("04085b0400000010");
+    expect_unsupported_both("04082204ffffffff");
 }
