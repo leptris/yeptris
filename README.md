@@ -24,32 +24,49 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.99 — live across all five runtimes** (C +
-ruby `0.6.99.0` + py `0.6.99.0` + rs `0.6.94`/ts `0.6.99`, registry-checked
-2026-11-30). v0.6.99 ships the CBOR decoder's three key-handling fixes
-(yeptris#1773, #1777): **(1) STRICT now rejects every simple-value map
-key** (false/true/null/undefined/simple(N)) per its own header contract —
-the strict key gates lived per-arm and the mt-7 simple-value arms jumped
-straight to the key diagnostic; one hoisted gate covers every class.
-**(2) A negative int map key materialized SHIFTED by one** — `{ -7: 1 }`
-decoded as `{ -6: 1 }` while the scalar arm was correct: the key
-diagnostic missed the nint `-1-n` conversion (now `val + 1`, the
-UINT64_MAX extreme falling to the float text per the scalar arm's
-overflow law; the `{-1: 2}` → `{-0: 2}` edge fixed in the same pass).
-**(3) The null-key drop REFUTED as engine-side** — the engine carries a
-null map key through every route (the exact materialization now pinned
-by `Cbor.NonStringKeyMaterialization`); the drop lives in yeptris-py's
-`_loader.py` sentinel collision (`pending_key[-1] is None` serving as
-both "no key pending" and "the key is null"), fixed upstream in py
-0.6.99.0 together with the sequence wire-route's missing typed-key gate
-(a null-keyed sequence item silently re-shaped to a text key — worse
-than the drop) at the shared `_loader.py` SSOT, correcting BOTH the CBOR
-and YAML faces (yeptris-py#220, #221). 2 new tests / 23 expectation
-points; full suite 808/808 Release + 808/808 ASan+UBSan; the Ruby face
-needed nothing (it inherits STRICT rejection and the corrected `-7` text
-from the engine change directly). Fixes #1773 (#1777). Zero YAML engine
-divergence standing beyond #1411's deliberate fix, #1468 (0.6.75),
-#1584 (0.6.77), #1615 (0.6.78) and #1742's plan fix. The previous cut:
+
+**Latest release: v0.6.100 — live across all five runtimes** (C +
+ruby `0.6.100.0` + py `0.6.100.0` + rs `0.6.94`/ts `0.6.100`, registry-checked
+2026-11-30). v0.6.100 carries the r416 comparator round (all zero-`src/`):
+**the anchor-charset split face carried at its 4KiB line-scale — the EXACT
+flip measured, the arm threshold-gated on the clamp** — the post-r415
+nightly's 5496-byte face (the r361/r370 anchor-name-charset family's own
+split face composed with the plain LS/PS fold; red only past the harness's
+shared 4096-byte event-line budget; the r415 exclusion HELD at INITED for
+the thirteenth consecutive round) adjudicated on the round's first probe:
+**the EXACT FLIP measured at L=4085** (clean at L=4021..4084, red at
+L=4085; the deltas identical at 4021-clean and 4085-red) — the mechanism
+READ in source: the r368 clamp (`yd_line`'s `char line[4096]`) swallows
+the scalar line's trailing newline at a 4095-byte cut and fuses the next
+event's `-STR` onto it, libyaml's side crossing first, yeptris's at
+L=4089 — past the cut the truncated dump breaks the charset arm's
+dump-comparison verify legs and the family declines its own member; NOT
+an engine semantic (fy 04e0b58 is scale-insensitive on the whole face
+set; the suite has zero raw LS/PS rows and zero lines ≥ 4000B) — carried
+as **`yd_r416_anchor_charset_scale_gray`** (consulted after the charset
+arm declines): (L1) libyaml byte-invariance on the split copy; (L2) the
+breaknorm substitution law on the copy; (L3) the yeptris pair modulo ONE
+props blank + ONE clamp-slack byte — **threshold-gated (a dump line
+beyond 4095 — the r413 law's second precedent: the threshold binds,
+content does not)**; below the clamp the charset arm owns every member
+unchanged. The census (716-file post-glob pool): ONE both-vocabulary
+rider (seed-read clean, NOT re-derived) and ZERO at-scale members — no
+pool removals; the chain 82 → 83 with `*anchorpsrun-r416*` ONLY (zero
+collateral on the mechanical fnmatch replay); the adversarial map
+measured; the pins (the 4085B floor + the 5496B artifact — derivable
+this round, unlike r415's — plus the 4089B both-fused boundary)
+rider-claimed green under ctest (r416, #1784). **The grammar-growth
+ledger at n=35: the twenty-ninth by-mutation, the FOURTEENTH round in a
+row where the carry held clean at INITED — the comparator's two
+structural facts are both now measured and gated: the r413 64KiB
+threshold and the r416 4095-byte clamp, each with its law-walk arm
+riding above it.** Zero YAML engine divergence standing beyond #1411's
+deliberate fix, #1468 (0.6.75), #1584 (0.6.77), #1615 (0.6.78) and
+#1742's plan fix. The previous cut:
+v0.6.99 — the CBOR decoder's three key-handling fixes (STRICT rejects
+every simple-value map key; the nint `-1-n` conversion; the null-key
+drop refuted as engine-side — the py loader's sentinel, fixed in
+0.6.99.0 with the typed-key gate). The cut before it:
 v0.6.98 — the r414 round: the alias name-charset/colon family excluded
 on its measured density with the MODELED-CARRY arm covering the
 grammar (the COMPACT 16-byte floor; the DIFFER the conjunction of two
