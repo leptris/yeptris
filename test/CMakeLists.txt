@@ -197,6 +197,22 @@ add_test(
             ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/floor-r417-jumbo-count.bin
 )
 
+# r418 drill (issue #1791): the 13-byte floor of the marshal wire's
+# shift-exponent UB (nightly run 46670502220, headSha 5a476dd0): 04 08
+# '"' w_long(80) + 9 payload bytes. The w_long lead 128 is one Ruby's
+# encoder never emits; the readers' negative size form fell through to
+# bytes = 128 and shifted (int64_t)d << 64 at i == 8 (the 12-byte
+# truncation exits the loop at i == 7, shift 56, clean). The fixed
+# readers (the r418 engine law: the lead rejects UNSUPPORTED) walk it
+# BOUNDED, so this seed asserts the harness contract on the exact face
+# -- pre-fix it aborted under UBSan here (rc 134; the JSON face first,
+# the CBOR twin one probe later).
+add_test(
+    NAME fuzz-marshal-r418-wlong128-shift
+    COMMAND fuzz_marshal
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/floor-r418-wlong128-shift.bin
+)
+
 # the validation face (#882): both walks over untrusted bytes must be
 # crash-clean (statuses OK/SCHEMA/PARSE/DEPTH/ENCODING/MEMORY/ARG only)
 add_executable(fuzz_validate fuzz/fuzz_validate.c)
