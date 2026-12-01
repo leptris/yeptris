@@ -110,6 +110,23 @@ TEST(MarshalJson, UnsupportedPaths) {
     expect_unsupported("0000");
 }
 
+TEST(MarshalJson, WLong128RejectsAndLegalNegativeSizeFormsSurvive) {
+    // b == 128 is the w_long byte Ruby's encoder never emits — the
+    // reader fell through to the negative size form with
+    // bytes = 256 - 128 = 128 and shifted (int64_t)d << 64 at i == 8:
+    // UB, UBSan-flagged on the nightly (crash-5f642450, MS 3
+    // ChangeBit-ChangeBinInt-ChangeBit). The reader walks hostile
+    // bytes, so the unreachable-for-Ruby lead must reject instead.
+    expect_unsupported("0408228000f11068656c6c6f20776f726c64"); // the retained unit
+    expect_unsupported("04082280");                             // the lead alone, stream ends
+    // the LEGAL negative size forms still decode: b = 255 carries one
+    // payload byte (Marshal.dump(-256)), b = 251 five
+    // (Marshal.dump(-17179869185) = 0xfbffffffff - 2**40) — the shift
+    // loop's real ceiling is bytes = 5, never past 32
+    expect_marshal_json("040869ff00", "-256");
+    expect_marshal_json("040869fbfffffffffb", "-17179869185");
+}
+
 TEST(MarshalJson, NestingRejectsBeyondTheDepthBudget) {
     // hostile bytes nest '[' without bound; the reader walks bytes, not
     // Ruby's heap, so nesting shares the parser's max_depth=1000 law.
