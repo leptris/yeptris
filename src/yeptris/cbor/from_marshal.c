@@ -168,6 +168,15 @@ static int cm_long(cm_ctx* c, int64_t* out) {
         *out = (int64_t)b - 251;
         return 0;
     }
+    if (b < 251) { /* 128 only: the twin of to_json.c's mj_long law —
+                    * the encode side never emits it, and the
+                    * fall-through ran this loop with bytes = 128,
+                    * shifting (int64_t)d << 64 at i == 8: UB,
+                    * UBSan-flagged (r418 crash-5f642450; masked behind
+                    * the mj_long face on the nightly, exposed the
+                    * moment that one was fixed). UNSUPPORTED. */
+        return cm_fail(c, YEPTRIS_ERROR_UNSUPPORTED);
+    }
     { /* 251..255: negative size form */
         int bytes = 256 - (int)b;
         int64_t v = 0;

@@ -328,3 +328,24 @@ TEST(CborMarshal, StreamFedCountsNeverScaleAnAllocation) {
     expect_unsupported_both("04085b0400000010");
     expect_unsupported_both("04082204ffffffff");
 }
+
+TEST(CborMarshal, WLong128RejectsAndLegalNegativeSizeFormsSurvive) {
+    /* the mj_long twin law (to_json.c): the w_long lead 128 never
+     * leaves Ruby's encoder and used to fall through to the negative
+     * size form with bytes = 128, shifting (int64_t)d << 64 at
+     * i == 8 — UB, UBSan-flagged (r418 crash-5f642450; the CBOR face
+     * was masked behind the JSON reader's identical one on the
+     * nightly, because probe_json dies first). */
+    expect_unsupported_both("0408228000f11068656c6c6f20776f726c64"); // the retained unit
+    expect_unsupported_both("04082280");                             // the lead alone, stream ends
+    /* the LEGAL negative size forms still decode (the shift loop's
+     * real ceiling is bytes = 5): Marshal.dump(-256) and
+     * Marshal.dump(-17179869185) = 0xfbffffffff - 2**40. Both opts
+     * modes share the preferred head (canonical sorts keys, it does
+     * not widen ints): -256 -> -1-n, n=255 -> 38 ff; -17179869185 ->
+     * n=0x400000000 -> 3b + 00 00 00 04 00 00 00 00. */
+    expect_cbor("040869ff00", YEPTRIS_CBOR_CANONICAL, "38ff");
+    expect_cbor("040869fbfffffffffb", YEPTRIS_CBOR_CANONICAL, "3b0000000400000000");
+    expect_cbor("040869ff00", 0, "38ff");
+    expect_cbor("040869fbfffffffffb", 0, "3b0000000400000000");
+}
