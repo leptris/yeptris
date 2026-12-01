@@ -1514,6 +1514,32 @@ static int y_question_member(yctx* c, size_t i, size_t* term_at) {
          * plain opens and the boundary shape is the documented
          * qflow/yd_r242 family, not the classifier's). */
         int rider = (nxt < n && p[nxt] == '*');
+        if (y_cur_is_map(c) && nxt < n && p[nxt] == ':' && nxt + 1 < n && fc_flow_ind(p[nxt + 1])) {
+            /* the r419 widening (floor2's glued `?:}` member, the
+             * nightly run 46700048575 composition, issue #1796): the
+             * GLUED `?` DIRECTLY followed by the glued `:` + a
+             * flow-indicator member terminator — yeptris's plain-? law
+             * reads the `?` as the whole plain key and the
+             * colon+flow-indicator as the VALUE boundary (pair(?, e));
+             * libyaml's flow `?` fires the KEY token (the empty-key
+             * insert) and the `:` the VALUE token (empty — the
+             * complex-key path is check-free in flow, the r339
+             * mechanics). The member ends AT the flow indicator; a
+             * value byte after the colon stays declined (unmeasured —
+             * and the plain-follower shapes keep the documented
+             * qflow/yd_r242 decline below). */
+            memset(&key, 0, sizeof(key));
+            key.pieces[0].at = i;
+            key.pieces[0].len = 1;
+            key.n = 1;
+            key.colon = 1;
+            key.colon_at = nxt;
+            memset(&val, 0, sizeof(val));
+            *term_at = nxt + 1;
+            fc_render_val(&c->out, p, &key);
+            fc_render_val(&c->out, p, &val);
+            return 1;
+        }
         if (!fc_plain_pieces(p, n, i, n, !y_cur_is_map(c), rider, &key, &stop, &sep)) {
             return y_fail(c);
         }
@@ -2462,7 +2488,7 @@ static int y_member(yctx* c, size_t i, size_t* term_at) {
         fo_str(&c->out, "=VAL : \n");
         return 1;
     }
-    if (ch == '\'' || ch == '!' || ch == '#' || ch == '{') {
+    if (ch == '\'' || ch == '!' || ch == '#') {
         return y_fail(c); /* outside the family's flat-member shape */
     }
     if (ch == '-' && (i + 1 >= n || fc_blank(p[i + 1]) || fc_break_len(p, n, i + 1) > 0 ||
@@ -2553,6 +2579,91 @@ static int y_member(yctx* c, size_t i, size_t* term_at) {
         if (key.colon) {
             /* the value node opens in the branch (the shared colon path
              * below sits inside the plain-led arm) */
+            if (!y_value_node(c, key.colon_at + 1, &stop, &val)) {
+                return 0;
+            }
+        }
+    } else if (ch == '{') {
+        /* the r419 law (nightly run 46700048575, headSha f5f01209,
+         * issue #1796): the nested flow MAP at a member start — the
+         * r314 nested-flow-SEQ law's MAP twin (the same mechanics at
+         * the plain member slot). The member IS the nested collection:
+         * the same member laws derive its content recursively
+         * (+MAP/-MAP around them), stashed on the key node like the
+         * value-slot `{` stash. yeptris keeps the collection as the
+         * bare member (the map's value slot empty — the parser's
+         * inserted scalar) or as the key before a VALUE boundary; the
+         * libyaml side rides the l-side law-i recursion (the
+         * tokenizer's FLOW-MAPPING-START level slot at the key
+         * position — the l-walk derived the floor byte-exact while the
+         * y-side declined). The floor `{{(U+2029)r},?M}` fires exactly
+         * this: the ps_space cell (the U+2029 plain inside the nested
+         * map — yeptris folds PS as one break to a space, libyaml
+         * rides RAW, the r118/r166 lineage's documented law pair) x
+         * the plain-? cell (the `?M` member — the suite-pinned
+         * glued-plain law d against libyaml's KEY-token empty-key
+         * insert), each claimed IN ISOLATION by its own arm (the
+         * probes `{{(U+2029)r}}` / `{(U+2029)r}` / `{?M}` all agree
+         * byte-exact or ride their own family), only the composition
+         * was unclaimed. A glued-`{` head keeps its decline
+         * (untested shapes stay out); the value-slot `{` took the
+         * r281 widening and the SEQ member slot took r314. */
+        if (!y_cur_is_map(c)) {
+            /* a SEQ-rooted nested MAP member: unmeasured (the mutant-6
+             * firewall's decline — the r314 arm's inner seq-body walk
+             * must refuse the `,[{a}]` splice, the r244/r255 seeds'
+             * violation case) */
+            return y_fail(c);
+        }
+        if (c->depth >= (int)FC_MAX_NEST) {
+            return y_fail(c); /* past the nesting budget */
+        }
+        fout nf = {NULL, 0, 0, 0};
+        fo_str(&nf, "+MAP\n");
+        fout outer = c->out;
+        c->out = nf;
+        c->depth++;
+        c->seq_at[c->depth] = 0; /* the level is a MAP (fresh stamp) */
+        size_t after = 0;
+        int ok = y_members(c, '}', i + 1, &after);
+        c->depth--;
+        nf = c->out;
+        c->out = outer;
+        if (!ok || nf.bad) {
+            free(nf.buf);
+            return 0;
+        }
+        fo_str(&nf, "-MAP\n");
+        if (nf.bad) {
+            free(nf.buf);
+            return y_fail(c);
+        }
+        memset(&key, 0, sizeof(key));
+        key.nest_buf = nf.buf;
+        key.nest_len = nf.len;
+        /* the r351 comment ride + the unconditional post-closer `:`
+         * split: the same gates the r314 SEQ member arm takes (a
+         * blank-preceded `#` between the closer and the terminator
+         * rides inert on both engines; a `:` splits UNCONDITIONALLY
+         * after a closer — no plain context survives `}`; anything
+         * else must be a separator/closer) */
+        int rode_comment = 0;
+        stop = fc_skip_blank_break(p, n, after);
+        while (stop < n && p[stop] == '#' && stop > after) {
+            rode_comment = 1;
+            while (stop < n && fc_break_len(p, n, stop) == 0) {
+                stop++;
+            }
+            stop = fc_skip_blank_break(p, n, stop);
+        }
+        if (stop < n && p[stop] == ':' && !rode_comment) {
+            key.colon = 1;
+            key.colon_at = stop;
+        } else if (stop >= n || !fc_flow_ind(p[stop])) {
+            fc_val_drop(&key);
+            return y_fail(c);
+        }
+        if (key.colon) {
             if (!y_value_node(c, key.colon_at + 1, &stop, &val)) {
                 return 0;
             }
