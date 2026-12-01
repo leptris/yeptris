@@ -11994,6 +11994,77 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchorpsrun-r415-pair.bin
     )
 
+    # r416 (nightly run 46403961244, headSha 5acce3f1 = the r415 merge):
+    # the r415 exclusion HELD at INITED — the diff leg's walk was CLEAN
+    # (#1351, corp 738/805Kb, zero seed reds, the THIRTEENTH consecutive
+    # hold) — and the round red by MUTATION ~2.5 min in: 5496 bytes
+    # (crash-244c2cae, MS 5 "tags", base unit 25d5c79a a walk
+    # intermediate). THE FACE: the ONE-site anchor-absorb boundary-blank
+    # delta at the 4KiB LINE SCALE — the r361/r370 anchor-name-charset
+    # family's own split face (libyaml cuts the anchor at the glued ':',
+    # yeptris keeps the whole "&k2:" glued run as ONE plain; fy 04e0b58
+    # sides with yeptris on the head cell in strict-1.2 AND on both
+    # deltas in --yaml-1.1, at EVERY scale probed) composed with the
+    # plain LS/PS fold (r56/r86) — the SAME two engine deltas on both
+    # sides of the scale line. THE SCALE LAW (the exact-flip ladder,
+    # probes 4021..4089): the harness's SHARED event-line budget
+    # (yd_line's char line[4096], the r368 clamp) swallows the scalar
+    # line's trailing newline at a 4095-byte cut and fuses the next
+    # event's "-STR" — libyaml's side crosses first (its raw PS rides
+    # 3 bytes where yeptris folded; the flip byte is L=4085: ll1
+    # 4094 -> fused 4099), yeptris's side at L=4089. Past the clamp the
+    # libyaml dump loses the cut bytes, so the charset arm's
+    # dump-comparison verify legs cannot align the pair and the family
+    # declines its own member — the red is the CLASSIFIER's dump
+    # vocabulary, not an engine semantic (identical deltas at
+    # 4021-clean and 4085-red; the suite has no bar — zero raw LS/PS
+    # rows, zero lines >= 4000B in 351 src files). THE CARRY:
+    # yd_r416_anchor_charset_scale_gray, consulted after the charset
+    # arm declines, claims through DERIVATIONS that are clamp-robust by
+    # construction (each leg measured byte-exact on the floor, the
+    # artifact, and 6KB/10KB scale probes): L1 libyaml byte-invariance
+    # on the split copy; L2 the breaknorm substitution law ON THE COPY
+    # (both sides render the SAME byte string, so the clamp cuts them
+    # identically); L3 yeptris(orig) vs yeptris(copy) modulo ONE props
+    # blank + ONE clamp-slack byte. THE THRESHOLD GATE (the r413 law:
+    # the threshold binds, content does not): a dump line beyond the
+    # 4095-byte budget — below it the charset arm owns every member
+    # unchanged (traced zero-rider at the r415 faces), so the blast
+    # radius is exactly the clamp-scale set. MEASURED family twins the
+    # rider claims (each a leg-exact member): LS variant, PS-PS run,
+    # mid-plain '&' content byte; MEASURED neighbors riding their own
+    # arms unchanged: quoted-PS body and tab-tail (the charset arm),
+    # NEL (charset), no-anchor giant and blank-separated heads
+    # (breaknorm — no boundary hole). THE CENSUS (the r404/r405 form):
+    # the 716-file post-glob pool carries ONE both-vocabulary rider
+    # (charset-multisplit-trailing-doc.bin — the r415 file, seed-read
+    # CLEAN, NOT re-derived within one 45s budget at seed 416) and ZERO
+    # at-scale members (no post-glob file has a >= 4000B line with the
+    # rider vocabulary) — the pool is NOT mutation-dense (r1306): NO
+    # pool removals; the chain extends 82 -> 83 with the round token
+    # `*anchorpsrun-r416*` ONLY — all three pins are rider-CLAIMED
+    # green (the floor 4085B, the nightly artifact 5496B — derivable
+    # this round, unlike r415's — and the both-fused boundary 4089B);
+    # mechanical fnmatch replay, zero collateral against the pre-glob
+    # seed list.
+    add_test(
+        NAME fuzz-diff-r416-anchorpsrun-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchorpsrun-r416-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r416-anchorpsrun-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchorpsrun-r416-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r416-anchorpsrun-scale-4089
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchorpsrun-r416-scale-4089.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)

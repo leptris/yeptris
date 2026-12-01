@@ -25609,6 +25609,164 @@ static int yd_r384_quoted_ps_blank_divergence(const uint8_t* data, size_t size, 
     return known;
 }
 
+/* The r416 anchor-charset SCALE rider (nightly run 46403961244, main
+ * 5acce3f1, crash-244c2cae0e4943d19822737110c949b2d07ec4ea, ddmin floor
+ * 4085 bytes "&k2:(! tt n\<LF>PS<LF>-STR[[[..." ONE-MINIMAL 4085/4085).
+ * THE FACE: the r361/r370 anchor-name-charset family's own split face
+ * (libyaml cuts the anchor at the glued ':' -- IS_ALPHA's end -- and
+ * the residual re-lexes as the value's plain content, while yeptris's
+ * 1.2 reading keeps the whole "&k2:" glued run as ONE plain; fy-1.2
+ * sides with yeptris on the head cell and fy-1.1 on both deltas, at
+ * EVERY scale; the 2SXE/W5VH/Y2GN riding-name trio is the suite bar)
+ * composed with the plain LS/PS fold (the r56/r86 law: yeptris folds
+ * the break, libyaml joins the raw triple) -- the same pair of
+ * documented deltas on BOTH sides of the scale line. THE SCALE LAW
+ * (r416's measurement, the exact-flip ladder probes/s*.bin 4021..4089):
+ * the harness's SHARED event-line budget (yd_line's char line[4096],
+ * the r368 clamp) swallows the scalar line's trailing newline at a
+ * 4095-byte cut and fuses the next event's "-STR" onto it -- libyaml's
+ * side crosses first (its raw PS rides 3 bytes where yeptris folded,
+ * the flip byte L=4085: ll1 4094 -> fused 4099), yeptris's side at
+ * L=4089. Past the clamp the libyaml dump LOSES the cut bytes, so the
+ * charset arm's dump-comparison verify legs (yd_charset_verify_copy)
+ * cannot align the pair and the family declines its own member -- the
+ * red is the CLASSIFIER's dump vocabulary, not an engine semantic (the
+ * engine deltas are identical at 4021-clean and 4085-red; the suite
+ * has no bar -- zero raw LS/PS rows, zero lines >= 4000B in 351 src
+ * files). THE RIDER (consulted after the charset arm declines): the
+ * composition carries through DERIVATIONS that stay clamp-robust by
+ * construction, each leg measured byte-exact on the floor, the
+ * artifact, and the 6KB/10KB scale probes (legprobe.c scratch):
+ *   L1 libyaml invariance on the split copy (the blank rides libyaml's
+ *      props whitespace; the truncated dumps stay byte-equal);
+ *   L2 the breaknorm substitution law ON THE COPY (yd_breaknorm_
+ *      divergence: LS/PS -> LF, re-dump libyaml, byte-exact vs
+ *      yeptris(copy)) -- both sides render the SAME byte string, so
+ *      the clamp cuts them identically;
+ *   L3 yeptris(orig) vs yeptris(copy): the copy's rendering is the
+ *      original's with ONE blank inserted at the props split, and at
+ *      the clamp ONE value byte of visible-region slack (the cut
+ *      position shifts by the blank) -- each skip at most once,
+ *      everything else byte-exact.
+ * THE THRESHOLD GATE (the r413 law: the threshold binds, content does
+ * not): the rider fires only when a dump line exceeds the 4095-byte
+ * budget (the clamp fired) -- below it the charset arm owns every
+ * member unchanged, so the rider's blast radius is exactly the
+ * clamp-scale half-open set. The input gate keeps the r76 head shape:
+ * a leading '&' alpha name glued to a non-blank (BOM-led and
+ * non-leading forms stay out -- unmeasured). */
+static int yd_r416_dump_line_over_budget(const char* dump) {
+    size_t run = 0;
+    for (const char* p = dump; *p != '\0'; p++) {
+        if (*p == '\n') {
+            run = 0;
+        } else if (++run > 4095) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* L3: ydump (the original pair's yeptris side) vs cdump (the split
+ * copy's): ONE inserted blank at the props split, plus -- when the
+ * clamp fired -- exactly one byte of visible-region slack, everything
+ * else byte-exact through both terminators. */
+static int yd_r416_shift_walk(const char* y, const char* c) {
+    size_t i = 0, j = 0;
+    int skipped_blank = 0;
+    int skipped_clamp = 0;
+    while (y[j] != '\0' && c[i] != '\0') {
+        if (y[j] == c[i]) {
+            i++;
+            j++;
+            continue;
+        }
+        if (!skipped_blank && c[i] == ' ') {
+            skipped_blank = 1;
+            i++;
+            continue;
+        }
+        if (!skipped_clamp && y[j + 1] == c[i]) {
+            skipped_clamp = 1;
+            j++;
+            continue;
+        }
+        return 0;
+    }
+    if (y[j] == '\0' && c[i] == '\0') {
+        return skipped_blank;
+    }
+    if (!skipped_clamp && y[j] != '\0' && c[i] == '\0' && y[j + 1] == '\0') {
+        return skipped_blank; /* the clamp slack rode the tail */
+    }
+    return 0;
+}
+
+static int yd_r416_anchor_charset_scale_gray(const uint8_t* data, size_t size, const char* ydump,
+                                             const char* ldump) {
+    if (ydump == NULL || ldump == NULL || size < 8 || size > 8192) {
+        return 0;
+    }
+    if (data[0] != '&') {
+        return 0; /* the r76 head shape: a leading '&' (BOM-led stays
+                   * out -- unmeasured, the r402 family's own) */
+    }
+    /* the threshold gate: the harness clamp fired on either side */
+    if (!yd_r416_dump_line_over_budget(ydump) && !yd_r416_dump_line_over_budget(ldump)) {
+        return 0;
+    }
+    /* the fold-family precondition: a raw LS/PS triple in the data */
+    int has_triple = 0;
+    for (size_t t = 0; t + 2 < size; t++) {
+        if (data[t] == 0xE2 && data[t + 1] == 0x80 &&
+            (data[t + 2] == 0xA8 || data[t + 2] == 0xA9)) {
+            has_triple = 1;
+            break;
+        }
+    }
+    if (!has_triple) {
+        return 0;
+    }
+    /* the split: one blank after the leading alpha name run, glued to
+     * a non-blank (the r76 face); the name run is libyaml's IS_ALPHA
+     * set -- the invariance leg below self-validates the split point */
+    size_t i = 1;
+    while (i < size && ((data[i] >= 'a' && data[i] <= 'z') || (data[i] >= 'A' && data[i] <= 'Z') ||
+                        (data[i] >= '0' && data[i] <= '9') || data[i] == '_' || data[i] == '-')) {
+        i++;
+    }
+    if (i == 1 || i >= size || data[i] == ' ' || data[i] == '\n') {
+        return 0;
+    }
+    uint8_t* copy = malloc(size + 1);
+    if (copy == NULL) {
+        return 0;
+    }
+    memcpy(copy, data, i);
+    copy[i] = ' ';
+    memcpy(copy + i + 1, data + i, size - i);
+    size_t cn = size + 1;
+    int known = 0;
+    int lok2 = 0;
+    char* ldump2 = yd_libyaml_dump((const char*)copy, cn, &lok2);
+    if (ldump2 != NULL && lok2 && strcmp(ldump, ldump2) == 0) {
+        /* L1 held; the copy is the family's own split */
+        int yok2 = 0;
+        char* ydump2 = yd_sem_dump((const char*)copy, cn, &yok2);
+        if (ydump2 != NULL && yok2) {
+            /* L2: the breaknorm substitution law on the copy */
+            if (yd_breaknorm_divergence(copy, cn, ydump2)) {
+                /* L3: the yeptris pair modulo the blank + the clamp slack */
+                known = yd_r416_shift_walk(ydump, ydump2);
+            }
+        }
+        free(ydump2);
+    }
+    free(ldump2);
+    free(copy);
+    return known;
+}
+
 static void probe_one(const uint8_t* data, size_t size) {
     char* ydump = NULL;
     char* ldump = NULL;
@@ -25675,6 +25833,7 @@ static void probe_one(const uint8_t* data, size_t size) {
          yd_r130_structural_gray(data, size, ydump, ldump) ||
          yd_flow_anchor_colon_divergence(data, size, ydump, ldump) ||
          yd_anchor_name_charset_divergence(data, size, ydump, ldump) ||
+         yd_r416_anchor_charset_scale_gray(data, size, ydump, ldump) ||
          yd_anchor_absorb_divergence(ydump, ldump) || yd_anchor_keymap_splice(ydump, ldump) ||
          yd_anchor_glued_follower_divergence(data, size, ydump, ldump) ||
          yd_header_glued_comment_divergence(data, size, ydump, ldump) ||
