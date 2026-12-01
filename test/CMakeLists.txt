@@ -213,6 +213,36 @@ add_test(
             ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/floor-r418-wlong128-shift.bin
 )
 
+# r420 drill (issue #1799): the retained nightly artifact's floor of the
+# marshal wire's unbounded cm_value recursion (nightly run, headSha
+# bf8d0f56). Only the '['/'{' arms counted depth; the 'I' wrapper arm
+# and the ivar-value walk pushed frames with no accounting — ~1 wire
+# byte per ~8.45KB (Debug+ASan, measured) frame, so 4074 artifact bytes
+# died at the 32 MiB CI stack. The fixed reader keeps the committed
+# container-level bar byte-identical and budgets the 'I'/ivar faces at
+# their call sites (CM_MAX_DEPTH before the push), rejecting BOUNDED,
+# so this seed asserts the harness contract on the exact face -- pre-fix
+# it aborted under ASan at the default stack (rc 134).
+add_test(
+    NAME fuzz-marshal-r420-wrapper-recursion
+    COMMAND fuzz_marshal
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/floor-r420-wrapper-recursion.bin
+)
+
+# r420 drill (issue #1799): the legal deep-but-in-bounds boundary the
+# frame budget must keep accepting — 511 nested one-element arrays (the
+# bar's last legal wire, byte-identical to the pre-r420 level counting;
+# 512 rejects UNSUPPORTED, pinned alongside). Both option modes walk
+# every pin (the harness's probe matrix), so this asserts the ACCEPT
+# face of the law: no satisfiable legal wire inside the bar changed.
+add_test(
+    NAME fuzz-marshal-r420-deep-boundary
+    COMMAND fuzz_marshal
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/legal-r420-deep-511-arrays.bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/legal-r420-deep-512-arrays.bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/legal-r420-deep-511-wrappers.bin
+)
+
 # the validation face (#882): both walks over untrusted bytes must be
 # crash-clean (statuses OK/SCHEMA/PARSE/DEPTH/ENCODING/MEMORY/ARG only)
 add_executable(fuzz_validate fuzz/fuzz_validate.c)
