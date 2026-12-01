@@ -12093,6 +12093,38 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchorpsrun-r416-scale-4089.bin
     )
 
+    # r419 (issue #1796, nightly run 46700048575, headSha f5f01209): the
+    # nested-flow-MAP member composition — the r314 nested-SEQ member
+    # law's MAP twin plus the glued-`?:`+flow-indicator MAP member
+    # carve-out. The 159-byte nightly artifact composes the ps_space
+    # cell (the U+2029 plain inside the nested map: yeptris folds PS as
+    # one break to a space, libyaml rides RAW per READ_LINE — the
+    # r118/r166 lineage) x the plain-? cells (`?M`/`?:`: the
+    # suite-pinned glued-plain law against libyaml's KEY-token
+    # empty-key insert; fy 04e0b58 sides with yeptris on the plain-?
+    # rows in both passes and with libyaml on the PS row — the
+    # documented comparator split). Every cell is claimed in isolation
+    # by its own arm (the probes `{{(U+2029)r}}` / `{?M}` / `{?:}` all
+    # classify); only the composition was unclaimed. The classifier
+    # arms carry the composition byte-exact on both sides.
+    add_test(
+        NAME fuzz-diff-r419-nested-map-member-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/nested-map-member-r419-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r419-nested-map-member-qcolon
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/nested-map-member-r419-qcolon.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r419-nested-map-member-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/nested-map-member-r419-artifact.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
