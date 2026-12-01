@@ -185,6 +185,18 @@ add_test(
     COMMAND fuzz_marshal ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal
 )
 
+# r417 drill (issue #1788): the 6-byte floor of the marshal wire's
+# trusted-length OOM (nightly run 46568437807, headSha d51072de). The
+# wire count of a '{' map is a length like any other: the fixed reader
+# (from_marshal.c, the #1788 input-bound law) rejects a count past the
+# remaining input BOUNDED, so this seed asserts the harness contract on
+# the exact face -- pre-fix it calloc'd 11,372,846,552 bytes here.
+add_test(
+    NAME fuzz-marshal-r417-jumbo-count
+    COMMAND fuzz_marshal
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/floor-r417-jumbo-count.bin
+)
+
 # the validation face (#882): both walks over untrusted bytes must be
 # crash-clean (statuses OK/SCHEMA/PARSE/DEPTH/ENCODING/MEMORY/ARG only)
 add_executable(fuzz_validate fuzz/fuzz_validate.c)
