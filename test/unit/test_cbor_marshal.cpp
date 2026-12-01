@@ -69,6 +69,20 @@ void expect_unsupported_both(const char* hex) {
     }
 }
 
+/* the same contract over RAW bytes (the depth fixtures carry non-hex
+ * byte runs too long to spell) */
+void expect_unsupported_raw(const std::string& bytes) {
+    const uint32_t opts[] = {0, YEPTRIS_CBOR_CANONICAL};
+    for (unsigned i = 0; i < 2; i++) {
+        char* out = nullptr;
+        size_t olen = 0;
+        YeptrisStatus st =
+            yeptris_cbor_from_marshal(bytes.data(), bytes.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_ERROR_UNSUPPORTED) << "len=" << bytes.size() << " opts=" << opts[i];
+        EXPECT_EQ(out, nullptr) << "len=" << bytes.size() << " opts=" << opts[i];
+    }
+}
+
 TEST(CborMarshal, ScalarsAndCollections) {
     // {}
     expect_cbor("04087b00", YEPTRIS_CBOR_CANONICAL, "a0");
@@ -348,4 +362,96 @@ TEST(CborMarshal, WLong128RejectsAndLegalNegativeSizeFormsSurvive) {
     expect_cbor("040869fbfffffffffb", YEPTRIS_CBOR_CANONICAL, "3b0000000400000000");
     expect_cbor("040869ff00", 0, "38ff");
     expect_cbor("040869fbfffffffffb", 0, "3b0000000400000000");
+}
+
+TEST(CborMarshal, DepthBudgetCountsWalkFrames) {
+    /* the r420 law (the #1799 nightly stack-overflow): the 'I'
+     * transparent-wrapper arm and the ivar-value walk pushed frames the
+     * depth counter never saw (only '['/'{' counted levels), so
+     * 04 08 + N x 'I' crashed the stack at ~1 wire byte per level
+     * (the retained 4074-byte artifact died at the 32 MiB CI stack;
+     * ~8.45KB per frame, Debug+ASan, measured linearly across
+     * 8/16/32 MiB ulimits). The container arms keep the committed level
+     * bar byte-identical (511 nested accept, 512 reject — verified
+     * against the pristine bf8d0f56 reader, arrays AND maps); the
+     * 'I'/ivar sites now guard CM_MAX_DEPTH before the push and count
+     * their frames into the same counter, so those faces bottom out
+     * BOUNDED UNSUPPORTED (an 'I' chain at 512, an ivar-string chain at
+     * 171 — 3 frames per level there) and the peak stack stays ~4.3MB. */
+    std::string arr511 = "\x04\x08";
+    for (int i = 0; i < 511; i++) {
+        arr511 += "\x5b\x06"; /* '[' + w_long(1) */
+    }
+    arr511 += "0"; /* the nil leaf */
+    std::string arr512 = arr511;
+    arr512.insert(arr512.size() - 1, "\x5b\x06");
+
+    /* the legal wrapper chain: wire(n) = 'I' + wire(n-1) + w_long(0) —
+     * each wrapper's ivar count follows its inner value (push_back,
+     * not += "": a NUL never survives a C-string literal append) */
+    std::string ico511 = "0";
+    for (int i = 0; i < 511; i++) {
+        ico511.insert(ico511.begin(), 'I');
+        ico511.push_back('\x00');
+    }
+    ico511.insert(0, "\x04\x08");
+    std::string ico512 = ico511;
+    ico512.insert(ico512.size() - 1, std::string("\x00", 1));
+    ico512.insert(ico512.begin() + 2, 'I');
+
+    std::string wstr170 = "\x04\x08";
+    for (int i = 0; i < 170; i++) {
+        /* 'I' '"' 06 'x' — the wrapped string — then one ivar pair
+         * (':' '06' 'X') whose VALUE is the next level: the walk's
+         * 3-frames-per-level face (cm_value + cm_wrapped_string +
+         * cm_ivar_pairs), the bar reached at 171 */
+        wstr170 += "I\"\x06x\x06\x3a\x06\x58";
+    }
+    wstr170 += "0";
+    std::string wstr171 = wstr170;
+    wstr171.insert(wstr171.size() - 1, "I\"\x06x\x06\x3a\x06\x58");
+
+    const uint32_t opts[] = {0, YEPTRIS_CBOR_CANONICAL};
+    for (unsigned i = 0; i < 2; i++) {
+        char* out = nullptr;
+        size_t olen = 0;
+        YeptrisStatus st =
+            yeptris_cbor_from_marshal(arr511.data(), arr511.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_OK) << "arr511 opts=" << opts[i];
+        EXPECT_NE(out, nullptr);
+        yeptris_marshal_free(out);
+
+        out = nullptr;
+        st = yeptris_cbor_from_marshal(arr512.data(), arr512.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_ERROR_UNSUPPORTED) << "arr512 opts=" << opts[i];
+        EXPECT_EQ(out, nullptr);
+
+        out = nullptr;
+        st = yeptris_cbor_from_marshal(ico511.data(), ico511.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_OK) << "ico511 opts=" << opts[i];
+        EXPECT_NE(out, nullptr);
+        yeptris_marshal_free(out);
+
+        out = nullptr;
+        st = yeptris_cbor_from_marshal(ico512.data(), ico512.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_ERROR_UNSUPPORTED) << "ico512 opts=" << opts[i];
+        EXPECT_EQ(out, nullptr);
+
+        out = nullptr;
+        st = yeptris_cbor_from_marshal(wstr170.data(), wstr170.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_OK) << "wstr170 opts=" << opts[i];
+        EXPECT_NE(out, nullptr);
+        yeptris_marshal_free(out);
+
+        out = nullptr;
+        st = yeptris_cbor_from_marshal(wstr171.data(), wstr171.size(), opts[i], &out, &olen);
+        EXPECT_EQ(st, YEPTRIS_ERROR_UNSUPPORTED) << "wstr171 opts=" << opts[i];
+        EXPECT_EQ(out, nullptr);
+    }
+
+    /* the retained artifact's class: a bare-'I' soup past the bar
+     * (truncated streams anyway) rejects BOUNDED — never a crash,
+     * never an allocation */
+    std::string soup = "\x04\x08" + std::string(4074, 'I');
+    expect_unsupported_raw(soup);
 }
