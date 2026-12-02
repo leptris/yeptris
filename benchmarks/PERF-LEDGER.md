@@ -4024,3 +4024,29 @@ leaks --atExit 0. clang-format clean.
 
 Route identity: the +45.6% IS the route evidence — a fast path that
 silently stopped running would show NO delta (the #474 law #3).
+
+### The same-commit CI bench pair (the ledger's authoritative instrument)
+
+The PR's bench.yml run (7ff0752a) against main's immediately prior
+run (7ea7d8d1 — this carve's exact base), same runner class:
+
+| shape | mac base | mac carve | ubuntu base | ubuntu carve |
+|---|---|---|---|---|
+| flow-json | 209.27 (1.62x) | **273.19 (1.84x)** | 169.00 (4.84x) | **311.08 (7.37x)** |
+| flow-single | 451.21 | 395.97 | 341.78 | 403.43 |
+| block-heavy | 406.17 | 400.17 | 335.34 | 433.71 |
+| scalar-heavy | 829.40 | 953.08 | 838.65 | 1063.14 |
+| wide-mapping | 629.24 | 655.86 | 467.56 | 666.87 |
+| deep-nesting | 948.10 | 1015.35 | 888.79 | 1144.73 |
+| json-doc | 422.72 | 408.13 | 274.80 | 335.97 |
+| json-users | 513.80 | 499.71 | 284.25 | 344.84 |
+| anchor-heavy | 106.34 | 99.66 | 90.12 | 120.51 |
+
+flow-json: mac +30.6%, ubuntu +84% raw (the ubuntu day lifted every
+shape +18-43%; flow-json's +84% against the untouched-shape mean
++29% normalizes to ~+43% — the third instrument agreeing with the
+dev pair's +45.6%). The lane's h2h: mac 1.62x -> 1.84x, ubuntu
+**4.84x -> 7.37x** — decisively ahead. mac flow-single read -12.2%
+on a route the carve cannot reach (ytap_flow_rooted) while ubuntu's
+same shape read +18%: runner-day noise, not a carve effect; the
+at-or-above law's residual check rides the next same-day CI pair.
