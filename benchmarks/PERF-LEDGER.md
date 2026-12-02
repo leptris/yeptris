@@ -4118,3 +4118,89 @@ hot paths entirely). mac CI anchor is sub-parity on main itself
 0.71x, inside the band). Verdict: wall-neutral within every
 available referee's noise; kept as strictly less work; CI arbitrates
 the trend across commits as usual.
+
+## 2026-12-02 (ii) — the block lane vs the 3x mandate: item 05 audited shut, the front-end
+## norm probe skipped on gate-proven ASCII (WIN, +2.9% block / +3.2% scalar; the mandate
+## boundary named)
+
+The board's last standing gap (block-heavy 2.56x, 2026-11-15) re-refereed on today's main
+(a6653986, carrying #1802 + #1804): the CI mac referee band across FIVE same-day
+same-code bench.yml runs reads **2.26 / 2.29 / 2.31 / 2.39 / 2.46x** — the 2.56x standing
+holds within the band; ubuntu 6.79x. The dev box (contended all day, load 125-195) read
+1.67x on the same code — the ryml-leg contention law (json-users 2.07-11.66x that day)
+is confirmed for block too; the CI pair is the referee.
+
+### Item 05 (deferred grammar everywhere) — audited, closed
+
+The written carve verified against source: the deferred law ALREADY holds everywhere it can.
+
+- The block record lane (`ytap_fused_run`/`yt_flat_run`) performs ZERO implicit-typing work:
+  pairs record spans + style flags; typing defers to tape-read/resolver by construction.
+- `yep_scan_plain`'s terminus walk is purely structural (stopset + multibyte-break lead
+  probe + colon/comment terminus) — no typing checks exist to defer.
+- core12's first-byte gate is landed (TODO.restructure/71): a non-production lead byte is a
+  string, no walk.
+- `e_plain_multiline` NEVER RUNS on block/scalar-heavy: 0 engine-side samples in both
+  profiles (LTO and non-LTO RWDI) — the fused runner owns the corpora, route identity per
+  the #474 law. Its fold produces the value bytes the resolver READS once through the gate;
+  no work is redone. Typing specs untouched.
+
+Acceptance "profile delta on scalar/block-heavy": the delta is STRUCTURALLY ZERO — there is
+no typing work in those lanes to defer. Item 05 closes as audited/already-landed.
+
+### The profile (non-LTO RWDI, 30s sample, --shape block-heavy)
+
+fused-runner inline body 78% (the SWAR sweep + arms), memchr 8.7% (the pair arm's
+terminating-colon + comment walks — the SWAR mini-scan fusion is the ledger's measured DEAD),
+yt_put 5.8%, frame helpers (f_start/f_open/f_close) 7.7%, parse front-end 6.1% (gate_scan
+3.0%, norm-breaks lead probe 2.0%, the '&' reserve scan 1.1%). scalar-heavy: yt_flat_run 44%,
+inline 26%, norm probe 4.0%.
+
+Named dead en route (not re-walked): the memchr-pair fusion (ledger, neutral), the
+main-sweep last-colon/first-hash extension (ledger, scalar -16%), the group-of-4 nametab
+probe (item 04), and this session's inline-NEON line-facts sweep — dead on arrival by
+line-length distribution: block lines average ~13 bytes, half under the 16-byte vector
+width, so the tail loop degenerates to today's exact SWAR work; the item-76/84 verdict
+(vector 2x slower at 16-32B lines) stands.
+
+### The carve: the norm probe skips gate-proven ASCII
+
+`parse_frontend` ran `yep_engine_normalize_breaks`'s lead probe (one full-input NEON
+stopset sweep over 0xC2/0xE2 leads) on EVERY YAML parse — including inputs `data_ascii`
+already proved pure ASCII, where the probe's verdict is CONSTANT (every NEL/LS/PS lead is
+a high byte; `!exotic` returns NULL untouched). One guard: skip the call when
+`data_ascii` is set. The transcode/normalize-copy paths keep the probe (their bytes are
+not gate-proven). Byte-identical by construction; the NEL/LS/PS suites (yaml-test-suite,
+conformance, events-crosscheck) own the correctness proof.
+
+Measured with the ledger's order-alternated discipline (fresh base and carve binaries
+alternating in ONE window, min-of-400-iter DOM loop, load 147-195 — both legs share the
+contention; the flow-json session's precedent):
+
+| shape | base MB/s | carve MB/s | delta |
+|---|---|---|---|
+| block-heavy (5 rounds, medians) | 435.4 | **448.2** | **+2.9%** |
+| scalar-heavy (3 rounds, medians) | 965.5 | **996.7** | **+3.2%** |
+| deep-nesting | 1038.8 | 1078.0 | +3.8% |
+| wide-mapping | 671.3 | 686.9 | +2.3% |
+| flow-json (control) | 310.9 | 312.2 | +0.4% |
+
+Every shape at-or-above; the control is flat-positive. The lift matches the probe's
+profiled share (fixed-cost pass, so the smallest parses gain most). The route evidence IS
+the delta (a dead pass removed cannot regress a route it never fed).
+
+### The mandate boundary, named
+
+The only mandate-sized fat left in the block lane is the fused runner's per-line floor
+(sweep + arms + record writes, ~78% inline) — the #474-named design lever ("the
+multi-member block-mask restructure, vector ACROSS members"), design-sized per the board
+README. With this row, every micro-lane in the lane is measured: the carve above (landed),
+the memchr fusion (dead), the sweep fact-extension (dead), the nametab probes (dead, item
+04), the inline-NEON sweep (dead by distribution). Block mac 3x requires the design item,
+not a carve.
+
+Gates: Release ctest **832/832**; Debug+ASan ctest **832/832** (both with the carve; the
+three first-pass failures were the worktree's missing pinned corpora, fixed by pointing
+test/conformance/data at the main checkout's identical pins); block-pair-diff,
+flow-direct-diff, tape-diff, emit-diff, events-crosscheck Passed in BOTH trees (byte
+gates); leaks 0 (bench block loop, CLI); clang-format clean.
