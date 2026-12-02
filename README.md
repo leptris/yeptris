@@ -25,44 +25,29 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.100 — live across all five runtimes** (C +
-ruby `0.6.100.0` + py `0.6.100.0` + rs `0.6.94`/ts `0.6.100`, registry-checked
-2026-11-30). v0.6.100 carries the r416 comparator round (all zero-`src/`):
-**the anchor-charset split face carried at its 4KiB line-scale — the EXACT
-flip measured, the arm threshold-gated on the clamp** — the post-r415
-nightly's 5496-byte face (the r361/r370 anchor-name-charset family's own
-split face composed with the plain LS/PS fold; red only past the harness's
-shared 4096-byte event-line budget; the r415 exclusion HELD at INITED for
-the thirteenth consecutive round) adjudicated on the round's first probe:
-**the EXACT FLIP measured at L=4085** (clean at L=4021..4084, red at
-L=4085; the deltas identical at 4021-clean and 4085-red) — the mechanism
-READ in source: the r368 clamp (`yd_line`'s `char line[4096]`) swallows
-the scalar line's trailing newline at a 4095-byte cut and fuses the next
-event's `-STR` onto it, libyaml's side crossing first, yeptris's at
-L=4089 — past the cut the truncated dump breaks the charset arm's
-dump-comparison verify legs and the family declines its own member; NOT
-an engine semantic (fy 04e0b58 is scale-insensitive on the whole face
-set; the suite has zero raw LS/PS rows and zero lines ≥ 4000B) — carried
-as **`yd_r416_anchor_charset_scale_gray`** (consulted after the charset
-arm declines): (L1) libyaml byte-invariance on the split copy; (L2) the
-breaknorm substitution law on the copy; (L3) the yeptris pair modulo ONE
-props blank + ONE clamp-slack byte — **threshold-gated (a dump line
-beyond 4095 — the r413 law's second precedent: the threshold binds,
-content does not)**; below the clamp the charset arm owns every member
-unchanged. The census (716-file post-glob pool): ONE both-vocabulary
-rider (seed-read clean, NOT re-derived) and ZERO at-scale members — no
-pool removals; the chain 82 → 83 with `*anchorpsrun-r416*` ONLY (zero
-collateral on the mechanical fnmatch replay); the adversarial map
-measured; the pins (the 4085B floor + the 5496B artifact — derivable
-this round, unlike r415's — plus the 4089B both-fused boundary)
-rider-claimed green under ctest (r416, #1784). **The grammar-growth
-ledger at n=35: the twenty-ninth by-mutation, the FOURTEENTH round in a
-row where the carry held clean at INITED — the comparator's two
-structural facts are both now measured and gated: the r413 64KiB
-threshold and the r416 4095-byte clamp, each with its law-walk arm
-riding above it.** Zero YAML engine divergence standing beyond #1411's
-deliberate fix, #1468 (0.6.75), #1584 (0.6.77), #1615 (0.6.78) and
-#1742's plan fix. The previous cut:
+
+**Latest release: v0.6.101 — live across all five runtimes** (C +
+ruby `0.6.101.0` + py `0.6.101.0` + rs `0.6.101`/ts `0.6.101`, registry-checked
+2026-12-02). v0.6.101 carries the r417 engine-hardening round: **the marshal
+wire reader's length-scaled pre-pass allocation is bounded by the input** —
+a 6-byte forged wire drove an 11.37GB `calloc` (the nightly's 14.3GB face and
+a 25.1GB artifact in the same class); the fix applies the reader's own
+length law to the count (a count past the remaining input rejects
+UNSUPPORTED before any allocation; the tables become O(remaining input);
+no satisfiable wire changes behavior); the JSON face verified clean by
+construction; the floor rides every nightly as a corpus seed. Already on
+main, riding 0.6.102: the r418-r420 hardening chain (the marshal WRITER's
+shift-exponent UB fixed with its CBOR twin; the fuzz_diff classifier's
+nested-flow-MAP composition arm; the marshal readers' walk-frame depth
+budget — container boundaries byte-identical, previously-unbounded faces
+bounded at 512 frames) + **`yeptris_parse_batch`** (the C-side batch load
+API + worker pool: per-item error isolation, one-document-per-thread
+TSAN-clean, 3.07x vs per-call at 10k×2KB). Zero YAML engine divergence
+standing beyond #1411's deliberate fix, #1468 (0.6.75), #1584 (0.6.77),
+#1615 (0.6.78) and #1742's plan fix. The previous cut:
+v0.6.100 — the r416 comparator round (the anchor-charset split face
+carried at its measured 4KiB line-scale, the arm threshold-gated on the
+clamp). The cut before it:
 v0.6.99 — the CBOR decoder's three key-handling fixes (STRICT rejects
 every simple-value map key; the nint `-1-n` conversion; the null-key
 drop refuted as engine-side — the py loader's sentinel, fixed in
