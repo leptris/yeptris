@@ -3927,6 +3927,7 @@ Gates for the (reverted) attempt: the differential stayed green
 throughout (FNV differentials above); nothing landed, so no ctest
 delta exists — the tree is byte-identical to origin/main after the
 revert.
+
 ### 2026-12-02 — the batch load API lands (TODO.ffi-batch)
 
 `yeptris_parse_batch` (one call, N separate inputs) over a fixed
@@ -3952,3 +3953,74 @@ Release+LTO.
   floor is 0.11us/iter both ways.
 - `yep_cpu_count()` is atomic-lazy cached: sysconf/sysctl per call
   (a syscall) was 2.5us of the parity lane before the cache.
+
+## 2026-12-02 — flow-json's line bookkeeping rides the line memo (WIN, +45.6% on the shape; the 0.74x lane)
+
+Profile (`--shape flow-json`, sample, origin/main): the top of stack
+is the fast path's OWN bookkeeping, not the walk — `jx_advance_line`
+~31% of the whole parse (e_flow_json's rc==1 tail re-walks the whole
+span counting breaks AFTER the classify walk already touched every
+one of those bytes) plus the single-line memchr pair ~4%. The DOM
+bench lane rides the lazy tape (#378): `yeptris_parse` records via
+`yt_flow_classify_record` (strict walk, 256-byte budget) and never
+builds nodes.
+
+The carve: the line memo already owns the span's break structure.
+The facts pass ends the line at the first \n/\r and flags high bytes
+(YEP_FACTS_HIGH — simd_text.h's documented "zero-probe fast path
+only when the span is pure ASCII" consumer law), so a close below
+the line end on a pure-ASCII line PROVES the span carries no break
+of any kind (raw \n/\r AND NEL/LS/PS). The memchr pair collapses to
+one compare and `jx_advance_line` dies for single-line spans (the
+line state already IS the open line's). High-byte lines and
+multi-line spans keep today's exact walks verbatim. Both e_flow_json
+arms consume it, plus pass 2's tail advance walk (the pull/recorder
+lanes' route).
+
+Measured with the ledger's interleaved-pair discipline (fresh base
+and carve binaries alternating in ONE window, min-of-400-iter DOM
+loop, 40k-entry corpora). The session machine was heavily contended
+(other agents' bench loops and renders, load 45-190 all day); the
+per-round numbers were nonetheless stable:
+
+| round | flow-json base MB/s | flow-json carve MB/s |
+|---|---|---|
+| 1 | 215.17 | 312.86 |
+| 4 | 215.13 | 313.77 |
+| 5 | 215.43 | 313.06 |
+| 6 | 217.87 | 314.65 |
+
+Median **215.3 -> 313.4 MB/s = +45.6%** — matching the profile's
+prediction (31% + 4% of the parse gone). flow-single is FLAT
+(455.6/457.8): it rides `ytap_flow_rooted`, the engine never runs,
+the carve is unreachable. Same-window quick-h2h pair: yeptris
+flow-json 194.26 -> 308.46 MB/s (+59%); the vs-ryml COLUMN is not
+comparable across the two runs (contention hits ryml's leg harder:
+its flow-json MB/s moved 78 -> 136 between adjacent windows).
+
+The 2026-11-15 standing (flow-json 0.74x) was NOT re-confirmable
+today: this session's contended h2h read 0.94-1.09x on base and
+every other lane swung with it (json-users 2.07x-11.66x across
+runs). The quiet-window standing re-measure rides the CI bench
+artifacts (same-commit comparison, the ledger's CI discipline) or
+the next quiet dev run. Applying +45.6% to the standing's 0.74x
+lands ~1.07x; applied to today's contended 0.94-1.09x, ~1.4-1.6x.
+The control shapes (block/scalar/wide/deep/anchor/json-*: routes
+the carve cannot reach — no flow brackets) swung ±15% between the
+two windows: that is the day's noise floor, not a regression; the
+at-or-above law's authoritative check is the CI bench pair on the
+same runner class.
+
+Gates: Release ctest 817/817 (intermediate and final source),
+Debug+ASan ctest 817/817 (796 in the first pass + the 21-test tail
+after the wrapper task was killed externally), _lf corpus walks 9/9
+rc 0 — parse/roundtrip/feed/transcode over the 1625-seed merged
+nightly corpus, fuzz_diff 1038 runs over the comparator corpus after
+applying the nightly's exclusion list (two earlier rc-77 hits were
+verified PRE-EXISTING via base-vs-carve A/A on the identical inputs:
+`[*L,&m:\ ]` and `&2: '…\u{85}'`, both from comparator-excluded
+waiver families), cbor/marshal/validate/schema_compile rc 0.
+leaks --atExit 0. clang-format clean.
+
+Route identity: the +45.6% IS the route evidence — a fast path that
+silently stopped running would show NO delta (the #474 law #3).
