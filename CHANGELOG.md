@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Performance
+
+- **engine: the norm-breaks lead probe skips gate-proven ASCII** — `parse_frontend` ran the NEL/LS/PS lead sweep (one full-input NEON stopset pass over 0xC2/0xE2 leads) on every YAML parse, including inputs the encoding gate had already proved pure ASCII, where the probe's verdict is constant (every NEL/LS/PS lead is a high byte; the probe would return NULL untouched). The transcode/normalize-copy paths keep the probe: their bytes are not gate-proven. Order-alternated pairs: block-heavy +2.9% (435.4 -> 448.2 MB/s), scalar-heavy +3.2%, deep-nesting +3.8%, wide-mapping +2.3%, flow-json control +0.4% — every shape at-or-above. Carry: the block lane vs the 3x mandate — TODO.max-perf/05 (deferred grammar everywhere) audited shut (the deferred law already holds on the measuring lanes; `e_plain_multiline` never runs on block/scalar), and the mandate boundary named: the fused runner's per-line floor is the #474 design lever, not a carve (#1808).
+
 ## [0.6.102] - 2026-12-02
 
 ### Added
