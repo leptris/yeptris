@@ -6,6 +6,16 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **engine: the batch load API — `yeptris_parse_batch` (one call, N separate inputs) over a fixed worker set** — core-count default, static stride, one document per worker at a time; the single-document parity gate (batch n=1 vs `yeptris_parse_ex`) holds at the worker-free single-worker path. Harness `benchmarks/batch/bench_batch`: 3.07x/3.59x over per-call on the 10k x 2KB referee (TODO.ffi-batch).
+
+### Performance
+
+- **engine: the flow-json fast path rides the line memo's break facts (the 0.74x lane closes)** — the profile named `e_flow_json`'s own bookkeeping the shape's top site: `jx_advance_line` re-walked every classified span counting breaks (~31% of the parse) after the walk had already touched the bytes, plus the single-line memchr pair (~4%). The line memo already owns the fact (the facts pass ends the line at the first `\n`/`\r` and flags high bytes), so a close below the line end on a pure-ASCII line proves the span break-free and the bookkeeping collapses to one compare; high-byte and multi-line spans keep the exact walks. Interleaved pair +45.6% (215.3 -> 313.4 MB/s), CI same-runner pair mac 1.62x -> 1.84x, ubuntu 4.84x -> **7.37x** vs rapidyaml; the pull/recorder lanes ride the same cut. Gates: ctest 832/832 Release, ASan green, _lf corpus walks 9/9 rc 0, leaks 0 (#1804, merge 0ba1b9e6).
+
 ## [0.6.98] - 2026-11-30
 
 ### the comparator era (r414, all zero-`src/`)
