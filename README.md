@@ -26,25 +26,36 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.101 — live across all five runtimes** (C +
-ruby `0.6.101.0` + py `0.6.101.0` + rs `0.6.101`/ts `0.6.101`, registry-checked
-2026-12-02). v0.6.101 carries the r417 engine-hardening round: **the marshal
-wire reader's length-scaled pre-pass allocation is bounded by the input** —
-a 6-byte forged wire drove an 11.37GB `calloc` (the nightly's 14.3GB face and
-a 25.1GB artifact in the same class); the fix applies the reader's own
-length law to the count (a count past the remaining input rejects
-UNSUPPORTED before any allocation; the tables become O(remaining input);
-no satisfiable wire changes behavior); the JSON face verified clean by
-construction; the floor rides every nightly as a corpus seed. Already on
-main, riding 0.6.102: the r418-r420 hardening chain (the marshal WRITER's
-shift-exponent UB fixed with its CBOR twin; the fuzz_diff classifier's
-nested-flow-MAP composition arm; the marshal readers' walk-frame depth
-budget — container boundaries byte-identical, previously-unbounded faces
-bounded at 512 frames) + **`yeptris_parse_batch`** (the C-side batch load
-API + worker pool: per-item error isolation, one-document-per-thread
-TSAN-clean, 3.07x vs per-call at 10k×2KB). Zero YAML engine divergence
-standing beyond #1411's deliberate fix, #1468 (0.6.75), #1584 (0.6.77),
-#1615 (0.6.78) and #1742's plan fix. The previous cut:
+
+**Latest release: v0.6.104 — live across all five runtimes** (C +
+ruby `0.6.104.0` + py `0.6.104.0` + rs `0.6.103`/ts `0.6.104`, registry-checked
+2026-12-02; the rs crate number trails the engine by one — release-plz
+bumps from the crate's own version — while its vendored snapshot IS the
+v0.6.104 engine, per ENGINE_REF). Three cuts landed back to back:
+**v0.6.104** — the glibc floor fix: the batch pool's pthread binds pinned
+to their pre-2.34 compat versions (`.symver` in `batch.c`, the library's
+only pthread TU; `@GLIBC_2.2.5` x86_64 / `@GLIBC_2.17` aarch64) because
+compiling on a glibc >= 2.34 host bound `pthread_create`/`pthread_join`/
+`pthread_attr_setstacksize` to the 2.34 libpthread-into-libc fold and
+silently raised the library's floor from the documented 2.14 — the ruby
+release gate (yeptris-ruby #404, the leptris-ruby #2109 class) caught it
+and refused two cuts' gems until the CODE met the floor (the requirement
+is the owner's, never moved); batch.c also leaves the LTO pool (lto1 emits
+top-level asm into arbitrary partitions and measurably loses the pins).
+**v0.6.103** — the block lane's carve: `parse_frontend` skips the
+NEL/LS/PS lead probe on gate-proven pure-ASCII inputs (byte-identical by
+construction) — block-heavy +2.9%, scalar +3.2%, deep +3.8%, wide +2.3%,
+CI ubuntu block 6.79x -> 8.15x vs rapidyaml; the 3x-vs-ryml mandate's
+remaining boundary named as the #474 design lever (the fused runner's
+per-line floor), not a carve. **v0.6.102** — `yeptris_parse_batch` (the
+C-side batch load API + worker pool: per-item error isolation,
+one-document-per-thread TSAN-clean, 3.07x vs per-call) and the flow-json
+line-facts carve (the board's one losing lane moved to 1.84x mac / 7.37x
+ubuntu vs rapidyaml). Zero YAML engine divergence standing beyond #1411's
+deliberate fix, #1468 (0.6.75), #1584 (0.6.77), #1615 (0.6.78) and
+#1742's plan fix. The previous cut:
+v0.6.101 — the r417 marshal-reader hardening (the length-scaled pre-pass
+allocation bounded by the input). The cut before it:
 v0.6.100 — the r416 comparator round (the anchor-charset split face
 carried at its measured 4KiB line-scale, the arm threshold-gated on the
 clamp). The cut before it:
