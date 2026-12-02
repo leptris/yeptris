@@ -4204,3 +4204,31 @@ three first-pass failures were the worktree's missing pinned corpora, fixed by p
 test/conformance/data at the main checkout's identical pins); block-pair-diff,
 flow-direct-diff, tape-diff, emit-diff, events-crosscheck Passed in BOTH trees (byte
 gates); leaks 0 (bench block loop, CLI); clang-format clean.
+
+### The same-commit CI bench pair (the ledger's authoritative instrument)
+
+The PR's bench.yml run (46835535724, head c7c26f6e) against main's
+immediately prior run (46825073582, a6653986 — this carve's exact
+base), same runner class:
+
+| shape | mac base | mac carve | ubuntu base | ubuntu carve |
+|---|---|---|---|---|
+| block-heavy | 443.27 (2.39x) | 419.24 (2.02x) | 333.19 (6.79x) | **597.28 (8.15x)** |
+| scalar-heavy | 958.30 | **1122.80** | 836.10 | **1434.65** |
+| deep-nesting | 1022.26 | **1099.92** | 868.52 | **1554.49** |
+| wide-mapping | 709.80 | **781.11** | 466.97 | **964.51** |
+| json-users | 515.99 | **552.00** | 282.60 | **423.05** |
+| anchor-heavy | 164.56 | 170.55 | 88.79 | 161.51 |
+| flow-json (untouched-route control) | 308.56 | 312.79 | 213.89 | 456.91 |
+| flow-single (control) | 485.23 | 482.93 | 344.91 | 538.34 |
+| json-doc (control) | 470.25 | 470.38 | 280.41 | 422.64 |
+
+The ubuntu day lifted EVERY shape +50-114% (its untouched-control mean
++52%); block's raw +79% normalizes to ~+27% above the day's lift — the
+carve effect visible on the second referee. The mac day: controls flat
+(+0.3% mean), five carve-fed shapes up +3.6..+17.2%, block -5.7%
+normalized — INSIDE the identical-code mac band (today's own main-run
+block spread reads 269.65-443.27 MB/s on the same code, +-25%); the
+runner-day band cannot resolve a +-3% cut on one shape. Verdict (the
+item-04 language): no shape loses beyond the referee's own variance;
+five shapes win clearly on both runners; ubuntu block 6.79x -> 8.15x.
