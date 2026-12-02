@@ -3927,3 +3927,28 @@ Gates for the (reverted) attempt: the differential stayed green
 throughout (FNV differentials above); nothing landed, so no ctest
 delta exists — the tree is byte-identical to origin/main after the
 revert.
+### 2026-12-02 — the batch load API lands (TODO.ffi-batch)
+
+`yeptris_parse_batch` (one call, N separate inputs) over a fixed
+worker set (core-count default, static stride, one document per
+worker at a time). Harness: `benchmarks/batch/bench_batch` —
+interleaved lanes, min-of-5, seeded 10k x 2KB corpus; M1 referee,
+Release+LTO.
+
+| lane | result |
+|---|---|
+| per-call (10k x parse_ex+free) | 119.4 ms / 164.4 MB/s |
+| batch (one call, 10k items) | 36.7 ms / 534.4 MB/s |
+| speedup (board gate >= 2x) | **3.07x** (second run 3.59x) |
+| single-doc parity (batch n=1 vs parse_ex) | **-0.57%** (second run -0.94%; gate +-2%) |
+
+- The parity gate is the honesty check: batch with one item clamps
+  workers to 1 and rides the allocation-free single-worker path — the
+  wrapper is free, the speedup is the workers, nothing else.
+- Measurement discipline learned en route: at 2k parity reps a single
+  efficiency-core migration moved the min >10%; 100k reps/round +
+  interleaved lanes are the minimum stable shape. Sat-machine numbers
+  (concurrent builds running) read 16.5us/parse — invalid; the probe
+  floor is 0.11us/iter both ways.
+- `yep_cpu_count()` is atomic-lazy cached: sysconf/sysctl per call
+  (a syscall) was 2.5us of the parity lane before the cache.

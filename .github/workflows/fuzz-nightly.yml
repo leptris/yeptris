@@ -890,7 +890,7 @@ jobs:
         run: |
           MINS="${{ github.event.inputs.minutes || '60' }}"
           SECS=$((MINS * 60))
-          SHARE=$((SECS / 9))
+          SHARE=$((SECS / 10))
           echo "YEP_FUZZ_SECS=$SHARE" >> "$GITHUB_ENV"
 
       # ASan-instrumented parser frames are ~8 KB per nesting level, so the
@@ -952,6 +952,11 @@ jobs:
       # test/fuzz/corpus/validate
       - name: fuzz_validate
         run: ulimit -s 32768 || true; ./build/test/fuzz_validate_lf -max_total_time="$YEP_FUZZ_SECS" -timeout=5 -rss_limit_mb=4096 test/fuzz/corpus/validate
+
+      # the batch entry walk (TODO.ffi-batch): N split inputs through
+      # yeptris_parse_batch — per-item isolation under mutation
+      - name: fuzz_batch
+        run: ulimit -s 32768 || true; ./build/test/fuzz_batch_lf -max_total_time="$YEP_FUZZ_SECS" -timeout=5 -rss_limit_mb=4096 corpus
 
       - name: Retain crash artifacts
         if: failure()

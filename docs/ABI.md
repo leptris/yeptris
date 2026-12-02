@@ -14,7 +14,10 @@
 
 ## Option structs are versioned by size
 
-- `YeptrisParseOptions`, `yeptris_emit_options`: callers initialize
+- `YeptrisParseOptions`, `yeptris_emit_options`, `yeptris_batch_options`
+  (`parse.h`, TODO.ffi-batch — the batch struct carries the leading
+  `uint32_t size` field and gates every reader on
+  `offsetof(field) + sizeof(field)`, the #924 law): callers initialize
   with `sizeof(struct)`; the library treats a smaller-than-expected
   `size` as "older caller" and reads only the fields that existed
   then. Never reorder; only append.

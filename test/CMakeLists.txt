@@ -27,6 +27,7 @@ endif()
 add_executable(test_unit
     unit/test_abi.cpp
     unit/test_alloc_fail.cpp
+    unit/test_batch.cpp
     unit/test_threads.cpp
     unit/test_chartype.cpp
     unit/test_cpu.cpp
@@ -256,6 +257,24 @@ add_test(
     COMMAND fuzz_validate ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/validate
 )
 
+# the batch entry's walk (TODO.ffi-batch): N split inputs through
+# yeptris_parse_batch over BOTH corpora — the snapshot set and the
+# parse regression family — must stay crash-clean
+add_executable(fuzz_batch fuzz/fuzz_batch.c)
+target_link_libraries(fuzz_batch PRIVATE yeptris_static)
+target_include_directories(fuzz_batch PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+target_compile_definitions(fuzz_batch PRIVATE YEP_FUZZ_STANDALONE)
+yeptris_set_warnings(fuzz_batch)
+
+add_test(
+    NAME fuzz-batch-corpus
+    COMMAND fuzz_batch ${CMAKE_CURRENT_SOURCE_DIR}/port/libyaml/snapshots
+)
+add_test(
+    NAME fuzz-batch-regression
+    COMMAND fuzz_batch ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse
+)
+
 # the compiled-schema economy (#885 item 3): untrusted SCHEMA bytes —
 # not just instance bytes — through compile/validate/free must be
 # crash- and leak-clean (statuses OK/SCHEMA/PARSE/DEPTH/ENCODING/
@@ -361,6 +380,12 @@ if(YEPTRIS_ENABLE_FUZZING)
     target_include_directories(fuzz_validate_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
     yeptris_set_warnings(fuzz_validate_lf)
     target_link_options(fuzz_validate_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
+
+    add_executable(fuzz_batch_lf fuzz/fuzz_batch.c)
+    target_link_libraries(fuzz_batch_lf PRIVATE yeptris_static)
+    target_include_directories(fuzz_batch_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+    yeptris_set_warnings(fuzz_batch_lf)
+    target_link_options(fuzz_batch_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
 
     add_executable(fuzz_schema_compile_lf fuzz/fuzz_schema_compile.c)
     target_link_libraries(fuzz_schema_compile_lf PRIVATE yeptris_static)
