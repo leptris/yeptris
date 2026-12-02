@@ -4104,5 +4104,17 @@ Gates: Release 817/817; Debug+ASan 817/817; Parse.Alias*/Anchor*/
 Nametab specs 29/29; corpus walks (all nine rebuilt `_lf` harnesses,
 -runs=0) rc 0; leaks 0 (test_unit alias/anchor/conformance filters,
 events-crosscheck snapshots, bench anchor loop); clang-format clean;
-no new compiler warnings. Bench matrix at-or-above on every other
-shape (same-seed interleaved h2h, this box, CI arbitrates).
+no new compiler warnings.
+
+CI referee (bench.yml fresh runners, same-era paired artifacts):
+ubuntu PR 1.89x anchor vs main-24h 1.76x (+7%) and vs main-same-era
+2.09x (-10%) — the identical-code ubuntu band itself swings 1.76-2.09
+(+-9%), so every paired delta on every shape (block -7%..+4%,
+json-doc +5%, wide -13%, flow-single -8%..+10%) reads inside the
+referee's own variance; no shape loses beyond it, and the carve has no
+mechanism to trade shapes (the predicate is absent from the flow/JSON
+hot paths entirely). mac CI anchor is sub-parity on main itself
+(0.63-1.05 across four identical-code runs; same-era main 0.90x vs PR
+0.71x, inside the band). Verdict: wall-neutral within every
+available referee's noise; kept as strictly less work; CI arbitrates
+the trend across commits as usual.
