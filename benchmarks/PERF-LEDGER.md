@@ -4050,3 +4050,59 @@ dev pair's +45.6%). The lane's h2h: mac 1.62x -> 1.84x, ubuntu
 on a route the carve cannot reach (ytap_flow_rooted) while ubuntu's
 same shape read +18%: runner-day noise, not a carve effect; the
 at-or-above law's residual check rides the next same-day CI pair.
+## 2026-12-02 — item 04 re-measured on today's main: standing confirmed, profile holds, third table-cut dead end; the definition lane closes on the tape architecture
+
+The 2026-11-15 standing (anchor 1.12x, read under load 200+) re-refereed
+fresh on origin/main 7ea7d8d1 (post #1362; quick interleaved h2h, dev M1
+Max, load 13-17, seed 1): anchor-heavy **1.11x** (135.2 MB/s) — still the
+thinnest lane; block 3.31x, wide 3.43x, json-doc 5.18x, scalar 2.73x,
+deep 2.32x, flow-single 3.03x, flow-json 2.27x, json-users 3.51x.
+
+Fresh profile (non-LTO RelWithDebInfo, 30 s `sample`, --shape
+anchor-heavy, 1928 grouped frames, load 10-16):
+`yep_text_line_facts_capped` 11.6% (shared, 03/76), **`yep_nametab_set`
+8.3%** (#2 self site — the board's 8.4% holds on the tape architecture),
+`yt_on_block_pair` 7.7%, `yt_put` 6.5%, `e_classified` 5.8%,
+`e_plain_multiline` 5.7%, `engine_run_impl` 5.3%, `shape_value` 5.1%,
+memchr 4.1%, **`e_alias` 3.6%** (+ `yep_scan_prop_char` 1.5%,
+`yep_nametab_get` 1.1%, `anchor_define` 0.6%, `yep_view_hash` 0.5%).
+The anchor-specific block is ~15% of loaded frames (the 11-09 calm-box
+reading ~9% — the contention law applies to the share, not the verdict).
+
+The item's written program verified landed: (a) pre-sizing (71), (b) the
+18A prefix-slot interner (open addressing, inlined word hash, inline
+ordinals — one probe per alias resolution), (c) the repeat-alias memo
+EMPIRICALLY VERIFIED on the shape: 10,737,580 hits / 21,342,049 calls
+(50.3%) over 400 parses (instrumented one-off, reverted).
+
+One new in-lane carve built and split-measured (order-alternated, base
+vs carved, --shape anchor-heavy, 7 rounds per referee, ambient load
+13-40 with a second perf session active on the box):
+
+- **Group-of-4 unrolled probing in nametab get/set** (four independent
+  slot loads per step, chain order preserved — layout and ordinals
+  identical by construction): combined wall -0.6% / CPU +1.7% = WASH.
+  REVERTED. The third measured-dead table cut (2-slot memo,
+  reserve@50%, now group-probe): the L2-resident-table law re-confirmed
+  on the tape architecture — probe-chain latency sits off the wall's
+  critical path.
+- **`yep_scan_prop_char` promoted to a scan.h static inline** (the
+  per-byte extern call leaves the alias/anchor/props name scans in
+  engine.c and yep_scan_prop_end): B-only CPU median -1.9% (spread
+  0.92-1.07 at load 40 = noise band). KEPT as strictly less work (the
+  18A memcmp precedent); the classification truth stays declared in
+  scan/'s home; byte-identical verdicts, parse-side only.
+
+Verdict for item 04: the definition lane is DRY a third time, now on
+the tape architecture. The anchor-specific share (~9% calm) is
+wall-inert table compute; the deficit vs ryml lives in the shared
+per-line/frame-cycle lanes (02/03/09 territory) and the record
+contract (the 2026-10-30 surgery verdict stands). The lane that would
+move anchor-heavy is a contract-class change, not a carve.
+
+Gates: Release 817/817; Debug+ASan 817/817; Parse.Alias*/Anchor*/
+Nametab specs 29/29; corpus walks (all nine rebuilt `_lf` harnesses,
+-runs=0) rc 0; leaks 0 (test_unit alias/anchor/conformance filters,
+events-crosscheck snapshots, bench anchor loop); clang-format clean;
+no new compiler warnings. Bench matrix at-or-above on every other
+shape (same-seed interleaved h2h, this box, CI arbitrates).
