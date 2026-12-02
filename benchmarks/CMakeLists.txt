@@ -15,6 +15,13 @@ target_compile_features(bench_float PRIVATE cxx_std_11)
 # the measurement harness obeys the same warnings law as its subject
 yeptris_set_warnings(bench_float)
 
+# the batch API's throughput measure (TODO.ffi-batch): N per-call
+# parses vs one batch call + the single-document parity gate
+add_executable(bench_batch batch/bench_batch.cpp)
+target_link_libraries(bench_batch PRIVATE yeptris_static)
+target_compile_features(bench_batch PRIVATE cxx_std_11)
+yeptris_set_warnings(bench_batch)
+
 target_link_libraries(bench_matrix PRIVATE yeptris_static)
 target_include_directories(bench_matrix PRIVATE ${CMAKE_SOURCE_DIR}/src/yeptris)
 target_compile_definitions(bench_matrix PRIVATE
