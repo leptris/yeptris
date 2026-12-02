@@ -4232,3 +4232,11 @@ block spread reads 269.65-443.27 MB/s on the same code, +-25%); the
 runner-day band cannot resolve a +-3% cut on one shape. Verdict (the
 item-04 language): no shape loses beyond the referee's own variance;
 five shapes win clearly on both runners; ubuntu block 6.79x -> 8.15x.
+
+Post-row gates: the ten `_lf` corpus walks (REBUILT harnesses,
+YEPTRIS_LIBYAML_ROOT + WARNINGS_AS_ERRORS=OFF per the flow-json
+lesson) over the 1625-seed merged soup and the per-family dirs:
+parse/roundtrip/feed/transcode/cbor/marshal/validate/batch/schema rc 0;
+diff rc-77 on `[*L,&m:x }` — base-vs-carve A/A on the IDENTICAL input
+returns rc-77 on origin/main too (the `[*L,&m:` flow-seq merge-key
+comparator waiver family, the flow-json row's pre-existing verdict).
