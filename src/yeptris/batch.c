@@ -71,16 +71,34 @@ static void* yep_batch_thread(void* arg) {
 #endif
 }
 
+/* Worker stacks ride the repo's documented ASan floor (the nightly's
+ * `ulimit -s 32768` law): ASan-instrumented parse frames are ~8 KB per
+ * nesting level and the 1000-level depth guard must FIRE, not overflow
+ * first. pthread's default (512 KB on macOS) dies at ~60 levels under
+ * ASan — the CI macOS lane's stack-overflow (found by
+ * fuzz-batch-regression, r420-adjacent). Only sized, never allocated:
+ * the pages back on touch. */
+#define YEP_BATCH_STACK_BYTES (32u * 1024u * 1024u)
+
 static int yep_thread_start(yep_thread_fn fn, void* arg, yep_thread_handle* out) {
 #if defined(_WIN32)
-    uintptr_t h = _beginthreadex(NULL, 0, fn, arg, 0, NULL);
+    uintptr_t h = _beginthreadex(NULL, YEP_BATCH_STACK_BYTES, fn, arg, 0, NULL);
     if (h == 0) {
         return -1;
     }
     *out = (yep_thread_handle)h;
     return 0;
 #else
-    return pthread_create(out, NULL, fn, arg);
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) {
+        return -1;
+    }
+    int rc = -1;
+    if (pthread_attr_setstacksize(&attr, YEP_BATCH_STACK_BYTES) == 0) {
+        rc = pthread_create(out, &attr, fn, arg);
+    }
+    pthread_attr_destroy(&attr);
+    return rc;
 #endif
 }
 

@@ -355,3 +355,38 @@ TEST(Batch, ConcurrentBatchCalls) {
         EXPECT_EQ(oks[t], 1) << "batch call " << t << " incomplete";
     }
 }
+
+TEST(Batch, DeepNestingOnWorkerStacks) {
+    /* the depth guard must FIRE on worker threads, not overflow their
+     * stacks: ASan frames are ~8 KB/level and pthread's default stack
+     * (512 KB on macOS) dies around level 60 — worker stacks are sized
+     * to the repo's documented 32 MB ASan floor (the nightly's
+     * ulimit -s 32768 law). A 900-level input stays UNDER the 1000
+     * default guard: it must parse cleanly on a worker; a 2000-level
+     * input must return DEPTH — never crash. (Found by the CI macOS
+     * ASan lane's fuzz-batch-regression stack-overflow.) */
+    /* 900 open + close pairs (well-formed flow, UNDER the 1000-level
+     * guard: must PARSE on a worker whose ASan frames need ~8 KB/level)
+     * and 2000 opens (over the guard: the DEPTH verdict, never a
+     * crash). Found by the CI macOS ASan lane's fuzz-batch-regression
+     * stack-overflow. */
+    std::string deep(900, '[');
+    deep += "1";
+    deep.append(900, ']');
+    std::string deeper(2000, '[');
+    const char* bufs[2] = {deep.c_str(), deeper.c_str()};
+    size_t lens[2] = {deep.size(), deeper.size()};
+    yeptris_batch_options opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.size = sizeof(opts);
+    opts.threads = 2; /* force the worker path */
+    YeptrisBatchResult results[2];
+    EXPECT_EQ(yeptris_parse_batch(bufs, lens, 2, &opts, results), YEPTRIS_OK);
+    /* 900 levels: parsed (under the 1000-level guard) */
+    EXPECT_EQ(results[0].status, YEPTRIS_OK);
+    ASSERT_NE(results[0].document, nullptr);
+    /* 2000 levels: the DEPTH guard's verdict, not a crash */
+    EXPECT_EQ(results[1].status, YEPTRIS_ERROR_DEPTH);
+    EXPECT_EQ(results[1].document, nullptr);
+    yeptris_batch_free(results, 2);
+}
