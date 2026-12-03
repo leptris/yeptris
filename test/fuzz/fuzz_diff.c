@@ -1262,6 +1262,7 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
     }
     size_t o = 0;
     int feature = 0;
+    int lsps_unit = 0; /* the input carries an LS/PS unit (the r421 gate) */
     int first_after_mark = 1;
     int line_start = 0; /* the mark is consumed; the next unit is NOT
                          * a line start (the mark strip is catch-144's
@@ -1288,6 +1289,9 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
         /* re-encode the unit to UTF-8 -- kept even when it is a BOM
          * the twin treats as content */
         unsigned cp = (unsigned)hi << 8 | lo;
+        if (cp == 0x2028 || cp == 0x2029) {
+            lsps_unit = 1;
+        }
         if (cp < 0x80) {
             sub[o++] = (unsigned char)cp;
         } else if (cp < 0x800) {
@@ -1319,7 +1323,33 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
      * must agree on every non-BOM byte with STRICTLY fewer BOMs --
      * its UTF-16 reader ate line-start BOM units, nothing else (the
      * r101 artifact: 7 vs 5, skeletons identical). Content corruption
-     * of any non-BOM byte declines. */
+     * of any non-BOM byte declines.
+     *
+     * The r421 nightly (run 47012872970, main 4e2affa5, crash-d5522e09
+     * -- 66 bytes UTF-16BE "mark<BOM><NEL><BOM>㨺<PS>ⰲ╙䅍䰠ㄮ㵁䱉<LRE>瑥
+     * <BOM><BOM><NEL><BOM>㨺<PS>ⰲ╙䅍䰠ㄮ㵁䱉<LRE>瑥硴੸琊") composed this
+     * law with the plain LS/PS fold (r56, yd_plain_lsps_fold_divergence's
+     * law): MEASURED, the twin equality HOLDS (yeptris reads the UTF-8
+     * twin byte-identically) and the BOM count holds (5 vs 3), but the
+     * skeleton compare declines at the PS sites -- yeptris's fold SPACE
+     * against libyaml's RAW U+2029 triple (its READ_LINE joins LS/PS
+     * verbatim; the r56 law). Each law's own arm declines the
+     * composition: the plain-fold arms are gated on the UTF-8 triple in
+     * the DATA (the `20 29` unit is invisible to them), and this arm's
+     * strip kept the triple. The r158 lesson (two adjudicated carries in
+     * one input): when the input carries an LS/PS unit, the strip drops
+     * the raw LS/PS triple from BOTH skeletons exactly as it drops the
+     * space -- the fold-space <-> raw-triple site is the r56 plain law
+     * on both sides, a triple both engines keep raw (quoted content)
+     * drops on both sides alike, and every other rendering at the site
+     * (a block scalar's `\n` escape against libyaml's raw triple, a
+     * break run's count split) still length- or byte-mismatches. Gated
+     * on the unit so the r226 members keep their exact relation. The
+     * 14-byte same-gate floor "mark<BOM><NEL><BOM><BOM><PS>a" (yeptris
+     * `=VAL : <BOM> <BOM><BOM> a`, libyaml `=VAL : <BOM><PS>a`) pins
+     * under ctest as fuzz-diff-r421-bomutf16-lsps-fold{,-floor}.
+     * Comparator carry only, no engine change (the r226/r383
+     * precedent). */
     int yok2 = 0;
     char* ydump2 = yd_sem_dump((const char*)sub, o, &yok2);
     int known = 0;
@@ -1338,6 +1368,12 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
                     yb++;
                     continue;
                 }
+                if (lsps_unit && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+                    ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
+                    q += 2; /* the r421 strip: the raw LS/PS triple drops like
+                             * the space (the r56 plain law's site) */
+                    continue;
+                }
                 if (*q != ' ') {
                     ys[yo++] = *q;
                 }
@@ -1350,6 +1386,11 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
                     (unsigned char)q[2] == 0xBF) {
                     q += 2;
                     lb++;
+                    continue;
+                }
+                if (lsps_unit && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+                    ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
+                    q += 2; /* the r421 strip, libyaml's side */
                     continue;
                 }
                 if (*q != ' ') {
