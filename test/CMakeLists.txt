@@ -12180,6 +12180,53 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/nested-map-member-r419-artifact.bin
     )
 
+    # r421 (issue #1814, nightly run 47012872970, headSha 4e2affa5): the
+    # line-start-BOM law composed with the plain LS/PS fold, in
+    # UTF-16BE unit space. The 66-byte artifact "mark<BOM><NEL><BOM>㨺
+    # <PS>ⰲ╙䅍䰠ㄮ㵁䱉<LRE>瑥<BOM><BOM><NEL><BOM>㨺<PS>ⰲ╙䅍䰠ㄮ㵁䱉<LRE>
+    # 瑥硴੸琊": yeptris keeps the two line-start BOMs as content (the
+    # catch-121 law) and folds each PS to ONE space (the r56 plain law);
+    # libyaml's reader eats the line-start BOMs at column 0 and its
+    # READ_LINE joins each PS RAW into the value. MEASURED: the #867
+    # EncodingTwin equality HOLDS (yeptris reads the UTF-8 twin
+    # byte-identically -- no engine divergence) and the BOM count holds
+    # (5 vs 3); yd_bom_utf16_line_start_divergence's skeleton compare
+    # declined only on the PS sites (yeptris's fold space against
+    # libyaml's raw triple), and the plain-fold arms are gated on the
+    # UTF-8 triple the UTF-16 data never carries. The arm's strip now
+    # drops the raw LS/PS triple like the space when the input carries
+    # an LS/PS unit (the r158 two-carries lesson). The 14-byte same-gate
+    # ddmin floor "mark<BOM><NEL><BOM><BOM><PS>a" (yeptris `=VAL : <BOM>
+    # <BOM><BOM> a`, libyaml `=VAL : <BOM><PS>a`), its LS twin, and the
+    # artifact pin claimed; the no-LS/PS boundary twin (the r226
+    # relation, unchanged on both sides pre- and post-patch) rides as
+    # the gate's scope control. The pins are BOM-named, so the standing
+    # `bom-*` / `*utf16*` comparator globs already keep them out of the
+    # diff leg's seed snapshot (no chain change).
+    add_test(
+        NAME fuzz-diff-r421-bomutf16-lsps-fold-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-lsps-fold-r421-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r421-bomutf16-lsps-fold-ls-twin
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-lsps-fold-r421-ls-twin.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r421-bomutf16-lsps-fold-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-lsps-fold-r421-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r421-bomutf16-lsps-fold-nolsps
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-lsps-fold-r421-nolsps.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
