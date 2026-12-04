@@ -1209,8 +1209,8 @@ int dom_from_tape(yep_dom* d, const yeptris_json_tape* t) {
             break;
         }
         default:
-            return -1; /* a CONT run or an unknown kind: neither reaches a
-                          strict-legal tape (CONT only past 16 MiB tokens) */
+            return -1; /* an unknown kind: YEP_T_CONT is reserved and never produced — the
+                          record walk refuses a >= 16 MiB span instead (#1819) */
         }
     }
     return d->depth == 0 ? 0 : -1;

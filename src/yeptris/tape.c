@@ -706,6 +706,15 @@ int yep_tape_long_simple_key(const yeptris_json_tape* s) {
     if (s->_long_key_known) {
         return s->_long_key; /* settled during the lenient walk */
     }
+    /* the columns are the one representation valid on every route: the
+     * record-primary tapes materialize them here (a no-op when built
+     * column-primary — the lenient face's >= 16 MiB hand-off to the
+     * strict face lands exactly there, and the law must not depend on
+     * which edition carried the spans, #1819) */
+    (void)yeptris_tape_columns((yeptris_json_tape*)s);
+    if (s->kinds == NULL) {
+        return 1; /* no columns: over by definition, the engine's law decides */
+    }
     struct {
         uint8_t map;
         uint8_t key_next;
@@ -714,8 +723,7 @@ int yep_tape_long_simple_key(const yeptris_json_tape* s) {
     st[0].map = 0;
     st[0].key_next = 0;
     for (uint32_t i = 1; i < s->count; i++) { /* recs[0] is the DOC */
-        uint64_t r = s->recs[i];
-        uint8_t kind = (uint8_t)(r & 0xFFu);
+        uint8_t kind = s->kinds[i];
         if (kind == YEP_T_MAP_OPEN || kind == YEP_T_SEQ_OPEN) {
             if (d >= 256) {
                 return 1; /* deeper than the scratch stack: over by
@@ -740,11 +748,9 @@ int yep_tape_long_simple_key(const yeptris_json_tape* s) {
             continue;
         }
         if (st[d].map && st[d].key_next == 0) {
-            uint32_t mlen = (uint32_t)(r >> 8) & 0xFFFFFFu;
+            uint32_t mlen = s->lens[i];
             if (kind == YEP_T_STR && mlen + 2u > 1024u &&
-                yep_simple_key_chars((const char*)s->_src + (size_t)((uint32_t)(r >> 32)), mlen) +
-                        2 >
-                    1024) {
+                yep_simple_key_chars((const char*)s->_src + s->offs[i], mlen) + 2 > 1024) {
                 /* the budget counts characters, not bytes (the round-108
                  * shrink: a 2-byte code point at byte delta 1025 is
                  * legal); _src rides the walk that produced the tape */
@@ -760,7 +766,10 @@ int yep_tape_long_simple_key(const yeptris_json_tape* s) {
 
 YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open,
                                           yeptris_json_tape* t, int strict_nums, int clean_only,
-                                          int reuse_block) {
+                                          int reuse_block, int* span_overflow) {
+    if (span_overflow != NULL) {
+        *span_overflow = 0;
+    }
     /* reuse_block: the caller owns the struct and zeroed it (the flow
      * recorder's scratch) — a prior walk's block may be reused through
      * the _srclen watermark. Consumer structs carry untrustworthy
@@ -872,6 +881,15 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
  * content (quote_scan never tests control bytes); the kernel runs only
  * when escapes appear — its grammar authority covers the escape rules
  * quote_scan skips. `after` names the post-member label. */
+/* The record's len field is 24 bits (tape.h): a span at or past
+ * 0x1000000 cannot be packed, and the old `len << 8` packed it anyway
+ * — the high bits spilled into off and the reader saw len & 0xFFFFFF
+ * (a 16 MiB string came back as "", status OK; issue #1819). The walk
+ * REFUSES such a span (loverflow — never a masked length); every caller
+ * owns a correct fallback: parse_json's eager DOM build, the lenient
+ * face's columns route, the flow classifier's general kernel. */
+#define YEP_REC_SPAN_MAX 0x1000000u
+
 #define LSTR_SCAN(after)                                                                           \
     do {                                                                                           \
         size_t j_ = i + 1;                                                                         \
@@ -952,6 +970,10 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
                         b_++;                                                                      \
                     }                                                                              \
                 }                                                                                  \
+                if ((size_t)(cl_ - j_) >= YEP_REC_SPAN_MAX) {                                      \
+                    goto loverflow; /* the SWAR arms above close within 32 bytes; only the         \
+                                     * scan arms can reach the record's len field (#1819) */       \
+                }                                                                                  \
                 recs[count] = ((uint64_t)((uint32_t)j_) << 32) |                                   \
                               ((uint64_t)((uint32_t)(cl_ - j_)) << 8) | (uint64_t)(YEP_T_STR);     \
                 count++;                                                                           \
@@ -975,6 +997,9 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
                         goto lreject;                                                              \
                     }                                                                              \
                 }                                                                                  \
+            }                                                                                      \
+            if ((size_t)(cl_ - at_ - 1) >= YEP_REC_SPAN_MAX) {                                     \
+                goto loverflow;                                                                    \
             }                                                                                      \
             recs[count] = ((uint64_t)((uint32_t)(at_ + 1)) << 32) |                                \
                           ((uint64_t)((uint32_t)(cl_ - at_ - 1)) << 8) | (uint64_t)(YEP_T_STR);    \
@@ -1084,6 +1109,9 @@ lmapval: {
             if (!ok) {
                 goto lreject;
             }
+        }
+        if ((size_t)(k - i) >= YEP_REC_SPAN_MAX) {
+            goto loverflow; /* a 16 MiB digit run is a valid number's grammar */
         }
         recs[count] =
             ((uint64_t)((uint32_t)i) << 32) | ((uint64_t)((uint32_t)(k - i)) << 8) |
@@ -1196,6 +1224,9 @@ lseqval: {
                 goto lreject;
             }
         }
+        if ((size_t)(k - i) >= YEP_REC_SPAN_MAX) {
+            goto loverflow; /* see the map arm */
+        }
         recs[count] =
             ((uint64_t)((uint32_t)i) << 32) | ((uint64_t)((uint32_t)(k - i)) << 8) |
             (uint64_t)(strict_nums ? ((digits_only && saw_digit) ? YEP_T_INT : YEP_T_FLOAT)
@@ -1270,6 +1301,7 @@ ldone:
 #undef LPUSH
 #undef LCLOSE
 #undef LSTR_SCAN
+#undef YEP_REC_SPAN_MAX
 
 {
     size_t tail = i;
@@ -1318,6 +1350,17 @@ ldone:
 
 lreject:
     yeptris_tape_free(t);
+    return YEPTRIS_ERROR_PARSE;
+
+loverflow:
+    /* a span the record cannot carry (#1819): the same verdict as a
+     * reject for every caller that only branches on OK, with the cause
+     * reported through *span_overflow for the lenient face's columns
+     * fallback. No error message: each caller's fallback owns its own. */
+    yeptris_tape_free(t);
+    if (span_overflow != NULL) {
+        *span_overflow = 1;
+    }
     return YEPTRIS_ERROR_PARSE;
 }
 
@@ -2131,7 +2174,18 @@ YEPTRIS_API YeptrisStatus yeptris_parse_json_tape_lenient(const char* source, si
          * 1.65x, json-users 2.2x — the ledger's #85 scoping), and
          * this exact call already carried the route's verdicts as the
          * escape/C0 fallback, so acceptance is unchanged. */
-        int rc = yep_tape_walk_lenient_fused(source, len, at, tape, 0, 0, 0);
+        int overflow = 0;
+        int rc = yep_tape_walk_lenient_fused(source, len, at, tape, 0, 0, 0, &overflow);
+        if (overflow) {
+            /* a token at or past the record's 24-bit len field (16 MiB):
+             * the record route refused it rather than mask it (#1819) —
+             * the strict face's columns route carries the 32-bit span,
+             * the same hand-off the non-ASCII route above makes. A
+             * tab-carrying document is then the strict face's to reject:
+             * a refusal, never a short span. The simple-key law below
+             * still reads the verdict off the columns. */
+            rc = yeptris_parse_json_tape(source, len, tape);
+        }
         if (rc != YEPTRIS_OK) {
             return rc;
         }

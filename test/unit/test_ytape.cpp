@@ -394,3 +394,58 @@ TEST(YTape, AnchoredSeqSiblingPairKeepsTheRootPairForm) {
     yeptris_document_free(direct);
     yeptris_document_free(lazy);
 }
+
+TEST(YTape, SixteenMiBLineBailsToTheEngineRecorder) {
+    /* issue #1819: the fused block runner packed a line's key, value and
+     * dash-item spans as [off:32][len:24] words with no guard — a 16 MiB
+     * plain or quoted value replayed as "" (16 MiB) or a 5-character
+     * remainder (16 MiB + 5), status OK. A line at or past the span word's
+     * 24 bits now bails to the engine route, whose recorder carries such a
+     * span through the pool form (32-bit length). Pinned at the boundary
+     * on both sides: the replayed tree equals the eager build's and the
+     * value's LENGTH is the content's — never a masked one. */
+    const size_t MiB = 1u << 20;
+    const size_t sizes[] = {16 * MiB - 1, 16 * MiB, 16 * MiB + 5};
+    for (size_t sz : sizes) {
+        const std::string bodies[] = {
+            "a: " + std::string(sz, 'h') + "\n",      /* plain value */
+            "a: \"" + std::string(sz, 'h') + "\"\n",  /* quoted value */
+            "a:\n  - " + std::string(sz, 'h') + "\n", /* nested dash item */
+            "- " + std::string(sz, 'h') + "\n",       /* root dash item */
+        };
+        for (int k = 0; k < 4; k++) {
+            SCOPED_TRACE("shape " + std::to_string(k) + " size " + std::to_string(sz));
+            const std::string& doc = bodies[k];
+            /* both entries set *status on failure only (the handle-or-NULL
+             * contract) — start from OK */
+            YeptrisStatus st1 = YEPTRIS_OK, st2 = YEPTRIS_OK;
+            YeptrisDocument direct = yeptris_parse_eager_ex(doc.data(), doc.size(), NULL, &st1);
+            YeptrisDocument lazy = yeptris_parse_ytape_ex(doc.data(), doc.size(), NULL, &st2);
+            const yep_dom* a = direct ? yep_doc_dom((yeptris_document*)direct) : nullptr;
+            const yep_dom* b = lazy ? yep_doc_dom((yeptris_document*)lazy) : nullptr;
+            int equal = (a != nullptr && b != nullptr && doms_equal(a, b)) ? 1 : 0;
+            /* the replayed tree's scalar carries the WHOLE span */
+            int full = 0;
+            uint32_t seen = 0;
+            if (b != nullptr) {
+                for (uint32_t i = 0; i < b->ncount; i++) {
+                    if (b->nodes[i].kind != YEP_DOM_SCALAR) {
+                        continue;
+                    }
+                    uint32_t len = 0;
+                    (void)sv_bytes(b, b->nodes[i].value, &len);
+                    seen = len;
+                    if (len == (uint32_t)sz) {
+                        full = 1;
+                    }
+                }
+            }
+            yeptris_document_free(direct);
+            yeptris_document_free(lazy);
+            ASSERT_EQ(st1, YEPTRIS_OK);
+            ASSERT_EQ(st2, YEPTRIS_OK);
+            EXPECT_EQ(equal, 1);
+            EXPECT_EQ(full, 1) << "last scalar length " << seen;
+        }
+    }
+}
