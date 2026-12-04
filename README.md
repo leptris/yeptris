@@ -29,27 +29,22 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.106 — live across all five runtimes** (C +
-ruby `0.6.106.0` + py `0.6.106.0` + rs `0.6.105`/ts `0.6.106`, registry-checked
-2026-12-04; the rs crate number trails the engine by one — release-plz
+
+**Latest release: v0.6.107 — live across all five runtimes** (C +
+ruby `0.6.107.0` + py `0.6.107.0` + rs `0.6.106`/ts `0.6.107`, registry-checked
+2026-12-05; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.106 engine, per ENGINE_REF). **v0.6.106** — the JSON emit walk: the
-generation lane (parse -> serialize -> free) paid tree materialization for
-69% of its time, so the non-pretty JSON faces now walk the lazy tape
-records directly (no tree, the same scalar spellings), `dom_from_tape`
-pre-sizes from the record count, and the walk's token copies go inline
-with a SWAR `json_clean` kernel — **3.06x on the generation lane**
-(#1824/#1826/#1828 vs yyjson's row); a >= 16 MiB span was silently masked
-by the record format's 24-bit length field (a 16 MiB string came back as
-`""` with status OK on the tape routes) — the walk now refuses over-field
-spans and falls to the eager DOM build, byte-identical (#1823); the
-flat-tape JSON route's re-spelled number token outlived `tq_resolve`'s
-frame (a stack-use-after-return: garbage float digits on Linux Debug
-builds, found by the new float-export pin) — the token now carries its own
-storage (#1833); and the r421 catch's latent siblings ride the comparator
-(#1825). The previous cut:
-v0.6.105 — the bindings' wave: the ruby JsonTape layout fix, the native
-dump face, the wasm tape boundary (2026-12-04). The cut before it:
+v0.6.107 engine, per ENGINE_REF). **v0.6.107** — the YAML write's byte
+work: the single-quoted flat fact + flat arms in both folded twins, SWAR
+probes for the fold/multiline checks, and one short-span copy for both
+walks (serialize on a materialized document **1.25x**, the matrix's ryml
+emit head-to-head 0.76x -> **0.93x**, generation lane +3.9% with the
+bytes identical on every corpus); the JSON float printer is now exported
+(`yeptris_d2s_json` — bindings can drop their vendored copies, #1821);
+and the fuzz_diff comparator absorbs the charset x keymap-splice
+composition (#1836). The previous cut:
+v0.6.106 — the JSON emit walk (3.06x), the >=16 MiB span refusal, the
+token-storage fix (2026-12-04). The cut before it:
 v0.6.104 — the glibc floor fix, the block carve and the batch API (three
 cuts 0.6.102-0.6.104, 2026-12-02). The cut before it:
 v0.6.101 — the r417 marshal-reader hardening (the length-scaled pre-pass
