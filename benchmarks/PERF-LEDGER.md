@@ -4385,3 +4385,58 @@ issue's json generation row 773-918 -> 2072-2172 ips, yyjson gap
 SSOT kernel; helps the materializer too), and `dom_from_tape`'s missing
 pre-size (cut 2: every tree consumer still pays nine doublings). The
 YAML row (cut 4) is untouched here and needs a quiet box to measure.
+
+## 2026-12-04 (ii) — dom_from_tape pre-sizes the node array from the tape's count (#1815, cut 2) (WIN, 1.21x on the materialization leg)
+
+### The gap
+
+Every builder pre-sizes its node array from the input length
+(`yep_dom_prepare_len`: the eager JSON route, the YAML record tape, the
+builder) except the lazy JSON materializer: `dom_from_tape` grew it one
+node at a time through `dom_grow_nodes` — nine doublings from 64 on the
+users document, each retired block staying in the pool until the
+document dies, the memcpys between them the #1815 profile's 18%
+memmove share (with the 48-B node template copies).
+
+### The carve
+
+One advisory reservation where the tape is already in hand:
+`yep_dom_reserve(d, t->count, 0)` after the columns are ready — `count`
+is an EXACT bound (every node comes from one record; DOC and CLOSE make
+none). The per-node growth stays for OOM and the odd-child pairing. The
+capacity law's power-of-two rounding on `count` lands at or one step
+above the chain's final capacity, while the chain's retired blocks
+already summed to the same order — no peak-memory regression by
+construction.
+
+### Measured (base = the cut-1 tree; medium.json; 20 interleaved pairs; LTO)
+
+| leg | base ms p10/med/p90 | cut ms p10/med/p90 | base/cut (ratio band) |
+|---|---|---|---|
+| mat parse + materialize + free | 0.914/0.933/0.955 | 0.750/0.769/0.782 | **1.212x** (1.196-1.249) |
+| ser hot tree walk (materialized first) | 0.204/0.206/0.208 | 0.191/0.192/0.193 | 1.073x (1.057-1.083) — the same work over a differently placed node array: allocation-order locality, not claimed as less work |
+| lane parse + serialize_json + free (control) | 0.457/0.459/0.462 | 0.457/0.459/0.461 | 1.000x (0.989-1.004) — never materializes after cut 1 |
+
+(The first run of this pair, before the windows C4701 fix landed in the
+cut-1 tree, read the same shape: mat 1.219x, lane 1.000x, ser 1.052x.)
+
+### Gates
+
+FNV over the 11 faces vs main 35f3d1f9: every corpus group identical
+(parity-cut2/). Release ctest 842/842. ASan+UBSan ctest 841/842 (the
+`JsonHpp.Errors` toolchain case of the row above). `leaks --atExit` x3
+on the materialize leg: 0 leaks. clang-format clean.
+
+### Verdict
+
+KEPT. Every tree consumer of a lazy JSON document (a first
+`yeptris_document_root`/find/plan access, the bindings' first node touch)
+now materializes 21% faster; the generation lane is untouched by design.
+The post-carve materialization profile (`sample`, top of stack):
+`dom_from_tape` self 1000, `yep_scan_plain_safe` 801 (a YAML plain-safety
+fact `dom_set_value` derives for EVERY JSON scalar — the next lever on
+this leg), `dom_set_value` 724, `dom_open_node` 646, memchr 245,
+`dom_place` 181; `_platform_memmove` is gone from the list — the 48-B
+template copy (`*n = k_init`) is inlined into `dom_open_node`'s self
+time, so the plan's "inline the template copy" item has nothing left to
+inline by hand.
