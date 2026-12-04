@@ -1078,6 +1078,14 @@ int dom_from_tape(yep_dom* d, const yeptris_json_tape* t) {
     }
     d->input_base = (const char*)t->_src;
     d->input_len = t->_srclen;
+    /* #1815 cut 2: the tape hands an EXACT bound on the nodes — every
+     * node comes from one record, DOC and CLOSE make none — so one
+     * reservation replaces the doubling chain (nine on the users
+     * document, each retired block staying in the pool until the
+     * document dies). The other materializers pre-size from the input
+     * length (yep_dom_prepare_len); this one never did. Advisory: the
+     * per-node growth stays for OOM and the odd-child pairing. */
+    yep_dom_reserve(d, t->count > UINT32_MAX ? UINT32_MAX : (uint32_t)t->count, 0);
     const char* src = (const char*)t->_src;
     d->depth = 0;
     for (uint32_t i = 0; i < t->count; i++) {
