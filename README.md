@@ -28,24 +28,28 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.105 — live across all five runtimes** (C +
-ruby `0.6.105.0` + py `0.6.105.0` + rs `0.6.104`/ts `0.6.105`, registry-checked
+
+**Latest release: v0.6.106 — live across all five runtimes** (C +
+ruby `0.6.106.0` + py `0.6.106.0` + rs `0.6.104`/ts `0.6.106`, registry-checked
 2026-12-04; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.105 engine, per ENGINE_REF). **v0.6.105** — the bindings' wave over a
-test-only engine delta (the r421 fuzz_diff comparator carry): the ruby
-gem's **JsonTape layout fix** — its FFI mirror of `yeptris_json_tape` was
-two bytes short at v0.6.104, a two-byte heap overflow on EVERY tape parse
-(yeptris-ruby #446); the **native JSON dump face** — one C walk of the
-host tree writes `JSON.generate`'s shape, 7.1x -> 1.23x behind the stdlib
-(yeptris-ruby #447); the strict duplicate-key verdict rides the bulk insert, load 1.83x
--> 1.41x behind json 3.1.0 while BEATING json 2.x on both CI platforms
-(#448); bulk `Tape#columns` reads at 0.33x-0.38x of `JSON.parse` (#449).
-The wasm **tape boundary** (yeptris-ts #79): the JS-side per-char UTF-8
-loops were 74% of the parse path — one `TextEncoder.encodeInto`, a
-`Uint8Array` bytes door, and a batched `strings()` face take the tape lane
-from 1.88x BEHIND V8's native `JSON.parse` to 0.62x (string door) /
-0.40x (bytes door). The previous cut:
+v0.6.106 engine, per ENGINE_REF). **v0.6.106** — the JSON emit walk: the
+generation lane (parse -> serialize -> free) paid tree materialization for
+69% of its time, so the non-pretty JSON faces now walk the lazy tape
+records directly (no tree, the same scalar spellings), `dom_from_tape`
+pre-sizes from the record count, and the walk's token copies go inline
+with a SWAR `json_clean` kernel — **3.06x on the generation lane**
+(#1824/#1826/#1828 vs yyjson's row); a >= 16 MiB span was silently masked
+by the record format's 24-bit length field (a 16 MiB string came back as
+`""` with status OK on the tape routes) — the walk now refuses over-field
+spans and falls to the eager DOM build, byte-identical (#1823); the
+flat-tape JSON route's re-spelled number token outlived `tq_resolve`'s
+frame (a stack-use-after-return: garbage float digits on Linux Debug
+builds, found by the new float-export pin) — the token now carries its own
+storage (#1833); and the r421 catch's latent siblings ride the comparator
+(#1825). The previous cut:
+v0.6.105 — the bindings' wave: the ruby JsonTape layout fix, the native
+dump face, the wasm tape boundary (2026-12-04). The cut before it:
 v0.6.104 — the glibc floor fix, the block carve and the batch API (three
 cuts 0.6.102-0.6.104, 2026-12-02). The cut before it:
 v0.6.101 — the r417 marshal-reader hardening (the length-scaled pre-pass
