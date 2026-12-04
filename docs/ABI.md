@@ -22,6 +22,16 @@
   `size` as "older caller" and reads only the fields that existed
   then. Never reorder; only append.
 
+## Exported scalar kernels consumed across FFI
+
+- `yeptris_d2s_json` (`json.h`, #1821): the JSON float printer a
+  binding's native dump calls instead of vendoring a second copy —
+  the emitter's own entry, so the bytes agree by construction. Its
+  buffer floor `YEPTRIS_D2S_JSON_MAX` (32) is ABI like an option
+  struct's size: bindings allocate the output buffer from it, and
+  the printer may write less, never more. An appended export only —
+  the symbol set grows, no existing entry changes.
+
 ## Result structs consumed across FFI
 
 - `yeptris_json_tape` (`tape.h`, TODO.restructure/85): bindings read

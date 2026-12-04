@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **engine: `yeptris_d2s_json` exported — ONE JSON float printer for the library and every binding (#1821)** — the ruby gem's native dump face (yeptris-ruby#447) must spell floats exactly as the engine does, but the emitter's printer (`emit/float/fpconv.c`, the json-gem byte shape of #651) was hidden, so the gem vendored a SECOND copy (fpconv, MIT) into its per-minor native bundle — two printers for one byte contract, the SSOT the architecture laws forbid: a future engine-side float rule would silently split the gem's dump from the library's. The public face is `int yeptris_d2s_json(double d, char* buf)` in `<yeptris/json.h>` — a pure visibility delegate over the internal `yep_d2s_json` (the `yeptris_` prefix is the public naming law; the internal name stays the emitter's and hidden), so both JSON routes (the dnode walk and the flat-tape write) and the export share the ONE entry and the bytes agree by construction. Contract documented on the declaration: the json-gem shape (`.0` on integral values, signed exponents, plain notation across [1e-9, 1e15); round-trip exact, NOT always shortest — grisu2, `1e23 -> 9.999999999999999e+22`), at most `YEPTRIS_D2S_JSON_MAX` (32) bytes, never NUL-terminated, non-finite input rendering the non-JSON words `inf`/`-inf`/`nan` for the caller to reject. ABI: an append — the dylib's exported set grows by exactly one symbol (151 -> 152; `nm -gU` on the parent build vs this one), no existing symbol or struct touched; the buffer floor is pinned by `test_abi.cpp` and recorded in docs/ABI.md. Pins (`D2sJsonExport`): byte-equality with `yeptris_serialize_json_ex` over the float boundary corpus on BOTH emitter routes (this pin is the one that exposed the tape route's stack-use-after-return, fixed in 0.6.106), the buffer contract + round trip over the corpus and a 50k random sweep (measured max 28), the json-gem shape by table (JSON 3.2.0's own `JSON.generate` bytes), the non-finite words. The gem drops its vendored copy in a yeptris-ruby follow-up AFTER the engine tag that carries this export, capability-probed on the `YEPTRIS_D2S_JSON_MAX` macro.
+
 ## [0.6.106] - 2026-12-04
 
 ### Fixed
