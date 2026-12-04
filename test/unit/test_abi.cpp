@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <yeptris.h>
+#include <yeptris/json.h>
 
 /* ---- Handle sizes: opaque, pointer-sized — by construction and by test. */
 static_assert(sizeof(YeptrisDocument) == sizeof(void*), "YeptrisDocument must be pointer-sized");
@@ -92,6 +93,11 @@ static_assert(YEPTRIS_DIAG_UNEVALUATED_ITEM == 35, "pinned ABI value (annotation
 static_assert(sizeof(yeptris_diagnostic) == 400, "diagnostic layout pinned");
 static_assert(YEPTRIS_DIAG_PATH_MAX == 256, "diagnostic path slot pinned");
 static_assert(YEPTRIS_DIAG_DETAIL_MAX == 128, "diagnostic detail slot pinned");
+
+/* ---- The exported JSON float printer's buffer floor (#1821): bindings
+ * allocate the output buffer from this number, so it is ABI like an
+ * option struct's size — the printer may write less, never more. */
+static_assert(YEPTRIS_D2S_JSON_MAX == 32, "the yeptris_d2s_json buffer floor is pinned");
 
 TEST(Abi, VersionStringMatchesMacros) {
     const char* v = yeptris_version();

@@ -38,6 +38,7 @@ add_executable(test_unit
     unit/test_float.cpp
     unit/test_event_marks.cpp
     unit/test_float_limbs.cpp
+    unit/test_d2s_json_export.cpp
     unit/test_resolve.cpp
     unit/test_error.cpp
     unit/test_memory.cpp
