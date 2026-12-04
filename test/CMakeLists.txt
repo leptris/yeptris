@@ -12363,6 +12363,41 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-psrun-r423-artifact.bin
     )
 
+    # r424 (issue #1836, nightly run 47299685643, head a751d0e2): the
+    # anchor-charset x anchor-keymap-splice composition. The 16-byte unit
+    # ("- &g::=VA\"\n- &g:") has no LS/PS triple, so the r423
+    # composed-break leg declines by design; each line ALONE is an
+    # already-carried face (line 1 the charset truncation + the glued
+    # follower, line 2 the anchor-keymap splice + the glued follower) and
+    # only the two-line PAIR was unclaimed. The charset transform splits
+    # line 1 only (the split's residual opens a root-level plain that
+    # swallows line 2), libyaml is byte-invariant under the split, and
+    # the split copy "- &g ::=VA\"\n- &g:" is itself claimed by
+    # yd_anchor_keymap_splice (with the glued-follower twin verifying on
+    # it) — so the copy verify gains both as its own legs on the same
+    # copy. The floors are the two 1-minimal same-gate spellings: 12
+    # bytes "- &g:\"\n- &g:" and "- &g:A\n- &g:"; the artifact is the
+    # retained 16-byte unit. All anchor-charset-* named: the standing
+    # `anchor-charset-*` comparator glob keeps them out of the diff
+    # leg's snapshot.
+    add_test(
+        NAME fuzz-diff-r424-anchor-charset-keymapsplice-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-keymapsplice-r424-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r424-anchor-charset-keymapsplice-floor2
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-keymapsplice-r424-floor2.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r424-anchor-charset-keymapsplice-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-keymapsplice-r424-artifact.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
