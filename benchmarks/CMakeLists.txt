@@ -22,6 +22,13 @@ target_link_libraries(bench_batch PRIVATE yeptris_static)
 target_compile_features(bench_batch PRIVATE cxx_std_11)
 yeptris_set_warnings(bench_batch)
 
+# the JSON tape parse's charset referee (#1818): the ASCII users document
+# vs its non-ASCII / tab twins, interleaved pairs, median of per-pair ratios
+add_executable(bench_tape_charset tape/bench_tape_charset.cpp)
+target_link_libraries(bench_tape_charset PRIVATE yeptris_static)
+target_compile_features(bench_tape_charset PRIVATE cxx_std_11)
+yeptris_set_warnings(bench_tape_charset)
+
 target_link_libraries(bench_matrix PRIVATE yeptris_static)
 target_include_directories(bench_matrix PRIVATE ${CMAKE_SOURCE_DIR}/src/yeptris)
 target_compile_definitions(bench_matrix PRIVATE

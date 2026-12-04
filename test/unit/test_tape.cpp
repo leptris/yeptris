@@ -274,6 +274,123 @@ TEST(JsonTape, IllFormedUtf8IsAnEncodingError) {
     EXPECT_EQ(yeptris_parse_json_tape(bad, sizeof(bad), &tp.t), YEPTRIS_ERROR_ENCODING);
 }
 
+/* #1818: a byte >= 0x80 inside a string is CONTENT, never structure
+ * (JSON's structural set is ASCII) — the fused walk validates it in
+ * place instead of rejecting the whole document to the three-pass
+ * strict sequence. The records are the strict sequence's (kind, content
+ * offset, raw length); the offsets below are pinned by hand against the
+ * byte layout of the document. */
+TEST(JsonTape, NonAsciiContentStaysOnTheFusedWalk) {
+    /* ["é", {"汉": "😀"}, "\n<raw é>"] — 31 bytes */
+    const char* doc = "[\"\xc3\xa9\", {\"\xe6\xb1\x89\": \"\xf0\x9f\x98\x80\"}, \"\\n\xc3\xa9\"]";
+    TapeGuard tp;
+    ASSERT_EQ(tp.parse(doc), YEPTRIS_OK);
+    ASSERT_EQ(tp.t.count, 9u);
+    EXPECT_EQ(tp.t.kinds[2], YEP_T_STR); // "é": bytes 2-3
+    EXPECT_EQ(tp.t.offs[2], 2u);
+    EXPECT_EQ(tp.t.lens[2], 2u);
+    EXPECT_EQ(tp.t.kinds[3], YEP_T_MAP_OPEN);
+    EXPECT_EQ(tp.t.kinds[4], YEP_T_STR); // the key "汉": bytes 9-11
+    EXPECT_EQ(tp.t.offs[4], 9u);
+    EXPECT_EQ(tp.t.lens[4], 3u);
+    EXPECT_EQ(tp.t.kinds[5], YEP_T_STR); // "😀": bytes 16-19
+    EXPECT_EQ(tp.t.offs[5], 16u);
+    EXPECT_EQ(tp.t.lens[5], 4u);
+    EXPECT_EQ(tp.t.kinds[6], YEP_T_CLOSE);
+    EXPECT_EQ(tp.t.offs[6], 3u);         // links the MAP_OPEN
+    EXPECT_EQ(tp.t.kinds[7], YEP_T_STR); // "\n" + raw é: bytes 25-28, raw span kept
+    EXPECT_EQ(tp.t.offs[7], 25u);
+    EXPECT_EQ(tp.t.lens[7], 4u);
+    EXPECT_EQ(tp.t.kinds[8], YEP_T_CLOSE);
+    EXPECT_EQ(tp.t.offs[8], 1u); // links the SEQ_OPEN
+
+    /* the long-string arm (quote_scan + the content sweep) and the
+     * kernel arm (an escape inside the first SWAR word) carry the
+     * same validation: 40 raw é (80 bytes) / an escape then raw é */
+    std::string longdoc = "[\"";
+    for (int i = 0; i < 40; i++) {
+        longdoc += "\xc3\xa9";
+    }
+    longdoc += "\"]";
+    TapeGuard lg;
+    ASSERT_EQ(lg.parse(longdoc.c_str()), YEPTRIS_OK);
+    ASSERT_EQ(lg.t.count, 4u);
+    EXPECT_EQ(lg.t.offs[2], 2u);
+    EXPECT_EQ(lg.t.lens[2], 80u);
+
+    const char* esc = "[\"\\n\xc3\xa9\", \"a\\u00e9\xc3\xa9\", \"\xc3\xa9\\\\\"]";
+    TapeGuard eg;
+    ASSERT_EQ(eg.parse(esc), YEPTRIS_OK);
+    ASSERT_EQ(eg.t.count, 6u);   // DOC, SEQ_OPEN, 3 STR, CLOSE
+    EXPECT_EQ(eg.t.offs[2], 2u); // "\n" + é: 4 raw bytes
+    EXPECT_EQ(eg.t.lens[2], 4u);
+    EXPECT_EQ(eg.t.offs[3], 10u); // "aé" + é: 9 raw bytes
+    EXPECT_EQ(eg.t.lens[3], 9u);
+    EXPECT_EQ(eg.t.offs[4], 23u); // é + "\\": 4 raw bytes
+    EXPECT_EQ(eg.t.lens[4], 4u);
+}
+
+/* The walk never reports: ill-formed content REJECTS to the strict
+ * sequence, which owns the pinned verdict — ENCODING at the validator's
+ * byte, exactly where the three-pass route reported it before #1818. */
+TEST(JsonTape, IllFormedUtf8InsideStringsKeepsTheEncodingVerdict) {
+    struct {
+        std::string doc;
+        YeptrisStatus st;
+        size_t byte; // the ENCODING verdict's byte (unused when st is OK)
+    } ill[] = {
+        {"[\"\xff\"]", YEPTRIS_ERROR_ENCODING, 2},               // never a lead byte
+        {"[\"\xc3\"]", YEPTRIS_ERROR_ENCODING, 3},               // truncated after the lead
+        {"[\"\xe6\xb1\"]", YEPTRIS_ERROR_ENCODING, 4},           // truncated 3-byte sequence
+        {"[\"\xc0\x80\"]", YEPTRIS_ERROR_ENCODING, 2},           // overlong
+        {"[\"\xed\xa0\x80\"]", YEPTRIS_ERROR_ENCODING, 3},       // UTF-16 surrogate
+        {"[\"\xf4\x90\x80\x80\"]", YEPTRIS_ERROR_ENCODING, 3},   // above U+10FFFF
+        {"[\"\xc3\xa9\", \"\xff\"]", YEPTRIS_ERROR_ENCODING, 8}, // a later string
+        {"{\"k\": \"\xff\"}", YEPTRIS_ERROR_ENCODING, 7},        // behind a value
+        {"[\"" + std::string(40, 'a') + "\xff\"]", YEPTRIS_ERROR_ENCODING,
+         42},                                         // the quote_scan arm
+        {"[\"\\n\xff\"]", YEPTRIS_ERROR_ENCODING, 4}, // the kernel (escaped) arm
+        /* the same two arms with WELL-FORMED content: accepted, raw span kept */
+        {"[\"" + std::string(40, 'a') + "\xc3\xa9\"]", YEPTRIS_OK, 0},
+        {"[\"\\n\xc3\xa9\"]", YEPTRIS_OK, 0},
+    };
+    for (const auto& c : ill) {
+        TapeGuard tp;
+        ASSERT_EQ(yeptris_parse_json_tape(c.doc.data(), c.doc.size(), &tp.t), c.st) << c.doc;
+        if (c.st != YEPTRIS_OK) {
+            uint32_t line = 0, col = 0;
+            const char* msg = yeptris_last_error(&line, &col);
+            ASSERT_NE(msg, nullptr);
+            EXPECT_STREQ(msg, ("ill-formed UTF-8 at byte " + std::to_string(c.byte)).c_str())
+                << c.doc;
+            EXPECT_EQ(tp.t.count, 0u) << c.doc;
+            EXPECT_EQ(tp.t._block, nullptr) << c.doc;
+        } else {
+            EXPECT_EQ(tp.t.count, 4u) << c.doc;
+            EXPECT_EQ(tp.t.offs[2], 2u) << c.doc;
+            EXPECT_EQ(tp.t.lens[2], c.doc.size() - 4u) << c.doc; // minus [ " " ]
+        }
+    }
+    /* grammar keeps precedence over the encoding error (the strict
+     * sequence validates grammar first): the ill-formed byte is not
+     * reported when the document is not JSON anyway */
+    TapeGuard tp;
+    EXPECT_EQ(tp.parse("[\"\xff\", ]"), YEPTRIS_ERROR_PARSE);
+    EXPECT_EQ(tp.parse("[\"\xff\""), YEPTRIS_ERROR_PARSE);
+    /* a high byte OUTSIDE a string starts no token: a grammar reject
+     * at that byte, as before */
+    TapeGuard op;
+    EXPECT_EQ(op.parse("[\xc3\xa9]"), YEPTRIS_ERROR_PARSE);
+    uint32_t line = 0, col = 0;
+    EXPECT_STREQ(yeptris_last_error(&line, &col), "not strict JSON at byte 1");
+    /* tabs still take the strict sequence (the route's own law) */
+    TapeGuard tg;
+    EXPECT_EQ(tg.parse("[\t\"\xc3\xa9\"]"), YEPTRIS_OK);
+    ASSERT_EQ(tg.t.count, 4u);
+    EXPECT_EQ(tg.t.offs[2], 3u);
+    EXPECT_EQ(tg.t.lens[2], 2u);
+}
+
 TEST(JsonTape, DepthCapMatchesTheWalkers) {
     std::string deep(300, '[');
     deep.append(300, ']');
