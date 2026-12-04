@@ -4317,12 +4317,16 @@ The json generation gap to yyjson: 7.2-8.6x -> **3.0-3.2x**. (The yaml
 referee rows ran under +/-2x bursts on IDENTICAL code — ryml medium 17.3
 vs 5.3 ms base-vs-cut — and are not reportable; cut 4 re-measures them.)
 
-The matrix (`--json-emit-shape json-users`, ~6.6 MB out, best-of-400,
-LTO, 3 interleaved pairs): the `json gen` leg (parse -> serialize_json ->
-free) reads base 47.15 MB/s (140.07 ms) -> cut 254-294 MB/s (22.5-26.0
-ms), **5.4-6.2x** — the synthetic float-heavy document pays an even
-larger materialization share than `users`; the `json emit` leg (the tree
-walk, DOM built explicitly) is unchanged: base 533.08 vs cut 537.5-539.2
+The matrix (`--json-emit-shape`, best-of-400, LTO, 5 interleaved pairs
+per shape): the `json gen` leg (parse -> serialize_json -> free) reads
+json-doc base 123.4-124.3 MB/s (21.1-21.3 ms) -> cut 253.0-253.6 MB/s
+(10.36-10.38 ms), **2.05x**; json-users (~6.6 MB out) base 107.9-153.2
+MB/s (43.1-61.2 ms — the box's bursts reach even a best-of-400) -> cut
+253.8-298.7 MB/s (22.1-26.0 ms), **1.9-2.0x** at the best pair. (A first
+3-pair read of json-users quoted 5.4-6.2x off one load-polluted base run
+of 140 ms; the complete pair set above supersedes it.) The `json emit`
+leg (the tree walk, DOM built explicitly) is unchanged: json-doc
+454.8-457.2 vs 457.3-460.1 MB/s, json-users 533.1-548.8 vs 537.5-551.9
 MB/s. The HOT loop on a never-materialized document is the one trade —
 the harness before this change read base 532-541 MB/s (12.2-12.4 ms; its
 first iteration materialized, then the tree walk) vs cut 386-403 MB/s
@@ -4373,7 +4377,8 @@ stack in engine.c's recursion under Debug+ASan frames.
 ### Verdict
 
 KEPT. The generation lane is 2.54x (interleaved, both base pairs) /
-5.4-6.2x on the matrix's json-users / 2.4-2.7x (serialbench-c), the
+2.05x on the matrix's json-doc and 1.9-2.0x on json-users / 2.4-2.7x
+(serialbench-c), the
 issue's json generation row 773-918 -> 2072-2172 ips, yyjson gap
 6.9x -> ~3.1x. Remaining on this lane: the tape walk's own copies (the
 21% memcpy-call share — cut 3), `yep_scan_json_clean` as a byte loop (the
