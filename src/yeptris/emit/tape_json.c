@@ -100,12 +100,21 @@ typedef struct yep_tq {
 } yep_tq;
 
 /* A resolved JSON token: [quotes] tp[0..tl) [quotes] through one
- * reservation, or esc = the span rides emit_dq_json's escape loop. */
+ * reservation, or esc = the span rides emit_dq_json's escape loop.
+ * numbuf is the token's OWN storage for a re-spelled number (48 bytes,
+ * json_typed_token's scratch contract: the 39-byte strtod copy + NUL,
+ * then the spelling): the float arm prints into the caller's buffer and
+ * points tp at it, and the write happens in the CALLER's frame, after
+ * tq_resolve has returned — a buffer local to tq_resolve died there
+ * (stack-use-after-return: garbage digits on the Linux Debug builds;
+ * found by the #1829 byte-equality pin). tp points into numbuf, at
+ * the source span, or at a static word — whichever outlives the token. */
 typedef struct yep_tq_tok {
     const char* tp;
     uint32_t tl;
     int quoted;
     int esc;
+    char numbuf[48];
 } yep_tq_tok;
 
 /* Room for `total` more bytes. The growable route only (grow=1, no
@@ -225,11 +234,10 @@ static int tq_resolve(yep_tq* c, int slot, uint8_t kind, const char* p, uint32_t
         break;
     }
     if (tag != YEPTRIS_TAG_STR) {
-        char numbuf[48];
         const char* tp = NULL;
         uint32_t tl = 0;
         int quoted = 0;
-        if (json_typed_token(c->w, tag, p, len, numbuf, &tp, &tl, &quoted)) {
+        if (json_typed_token(c->w, tag, p, len, t->numbuf, &tp, &tl, &quoted)) {
             t->tp = tp;
             t->tl = tl;
             t->quoted = quoted;
@@ -467,7 +475,7 @@ size_t yep_emit_json_tape(yep_emitter* em, const yeptris_json_tape* t, int* decl
                  * which tq_resolve alone raises — a flow MSVC's C4701
                  * cannot follow (the windows CI leg builds /W4 /WX) */
                 int fused = 0;
-                yep_tq_tok v = {NULL, 0, 0, 0};
+                yep_tq_tok v = {NULL, 0, 0, 0, {0}};
                 if (i + 1 < t->count) {
                     yeptris_tape_rec rv = recs[i + 1];
                     uint8_t vkind = TQ_KIND(rv);

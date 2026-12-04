@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **engine: the flat-tape JSON route's re-spelled number token outlives the frame that produced it (a stack-use-after-return)** — `tq_resolve` (#1815's lazy JSON route) resolved a typed number through `json_typed_token`, which prints a float into the CALLER's 48-byte buffer and points the token at it; the tape route passed its LOCAL `numbuf[48]` and returned the token to a caller that writes it later (`tq_write_tok`) — every FLOAT token on a fresh parse + `yeptris_serialize_json` read tq_resolve's dead frame. Found by the exported-printer byte-equality pin (#1829): the Linux Debug builds wrote garbage digits inside otherwise-correct JSON (`[0.000000<E6><DC>]` for 1e-9 — length right, middle clobbered), Linux ASan named the read `stack-use-after-return` (`tq_write_tok` tape_json.c reading `tq_resolve`'s frame); Release and macOS Debug survived by frame luck, which is why every earlier tape test's small float vector stayed green. Fix: the token owns its storage — `yep_tq_tok` carries its own `numbuf[48]` (both token paths, the single-token walk and the fused pair's value), `tq_resolve` prints into the token's buffer; zero behavior change, the bytes are exactly what the dnode walk writes (the same resolver). The pin rides the route's own float vectors (`RespelledFloatTokensOutliveResolve`) — platform-honest: the symptom is frame-layout luck, so the Linux sanitizer legs stay the detector, and the local ASan run with `detect_stack_use_after_return=1` reproduces the read on the pre-fix tree and is clean post-fix.
+
 ## [0.6.105] - 2026-12-04
 
 ### Fixed

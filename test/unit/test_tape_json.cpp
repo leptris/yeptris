@@ -289,3 +289,35 @@ TEST(TapeJsonRoute, DepthBoundMatchesTheParseWalk) {
     EXPECT_EQ(json(e.h), want);
     ASSERT_NE(e.doc()->dom, nullptr); /* declined -> the tree was built */
 }
+
+/* A re-spelled float token must OUTLIVE tq_resolve (#1829's pin found
+ * it): json_typed_token prints the number into the caller's buffer and
+ * the tape route writes the token from the CALLER's frame — a buffer
+ * local to tq_resolve was dead by then, a stack-use-after-return whose
+ * symptom is garbage digits on the Linux Debug builds (Linux ASan
+ * reports it; Release and macOS survive by frame luck, so this vector
+ * is the symptom pin and the Linux sanitizer legs are the detector).
+ * Both token paths carry the storage: the single-token walk (TQ_SLOT_
+ * TOKEN) and the fused pair's value (TQ_SLOT_PAIR). */
+TEST(TapeJsonRoute, RespelledFloatTokensOutliveResolve) {
+    Lazy seq("[1e-9, 1e-7, 1.2345678901234566e-9, -1.2345678901234566e-9, 1e21, 1e15, 1e-10]");
+    seq.expect_lazy();
+    const std::string wide = "[0.000000001, 0.0000001, 0.0000000012345678901234566, "
+                             "-0.0000000012345678901234566, 1e+21, 1e+15, 1e-10]\n";
+    EXPECT_EQ(json(seq.h), wide);
+    EXPECT_EQ(json(seq.h, 1), "[0.000000001,0.0000001,0.0000000012345678901234566,"
+                              "-0.0000000012345678901234566,1e+21,1e+15,1e-10]\n");
+
+    /* the fused pair path: the value token resolves with the key */
+    Lazy pair("{\"a\": 1e-9, \"b c\": -1.2345678901234566e-9, \"d\": 1e21}");
+    pair.expect_lazy();
+    EXPECT_EQ(json(pair.h),
+              "{\"a\": 0.000000001, \"b c\": -0.0000000012345678901234566, \"d\": 1e+21}\n");
+    EXPECT_EQ(json(pair.h, 1),
+              "{\"a\":0.000000001,\"b c\":-0.0000000012345678901234566,\"d\":1e+21}\n");
+
+    /* and the tree walk over the same records writes the same bytes */
+    ASSERT_NE(yeptris_document_root(pair.h, 0), nullptr);
+    EXPECT_EQ(json(pair.h),
+              "{\"a\": 0.000000001, \"b c\": -0.0000000012345678901234566, \"d\": 1e+21}\n");
+}
