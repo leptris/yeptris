@@ -30,7 +30,7 @@ their own repos — see "The ecosystem" below.
 
 
 **Latest release: v0.6.106 — live across all five runtimes** (C +
-ruby `0.6.106.0` + py `0.6.106.0` + rs `0.6.104`/ts `0.6.106`, registry-checked
+ruby `0.6.106.0` + py `0.6.106.0` + rs `0.6.105`/ts `0.6.106`, registry-checked
 2026-12-04; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
 v0.6.106 engine, per ENGINE_REF). **v0.6.106** — the JSON emit walk: the
