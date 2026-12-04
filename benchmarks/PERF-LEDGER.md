@@ -4440,3 +4440,56 @@ this leg), `dom_set_value` 724, `dom_open_node` 646, memchr 245,
 template copy (`*n = k_init`) is inlined into `dom_open_node`'s self
 time, so the plan's "inline the template copy" item has nothing left to
 inline by hand.
+
+## 2026-12-04 (iii) — the tape walk's own bytes: inline token copies + the json_clean kernel goes SWAR (#1815, cut 3) (WIN, 1.17x on the generation lane over cut 1)
+
+### The profile (cut 1's hot tape walk, `--json-emit-shape json-users`, `sample`)
+
+Walk loop 26% | `tq_resolve` 19% (the per-string fact: `yep_scan_json_clean`
+was a byte-at-a-time loop, paid once per string per serialize) | memcpy
+CALLS for the token copies 21% (variable-length key/value spans — the
+DOM walk copies the same spans but had none of this lane's call
+overhead at this share) | the float spelling strtod+d2s 17% (shared with
+the tree walk) | `tq_write_tok` 6% | `tq_room` 3%.
+
+### The carve
+
+- `tape_json.c`: `tq_copy` — two overlapping 8-B moves cover up to 16 B,
+  two 4-B moves up to 8, byte stores below, memcpy beyond (every read
+  inside the span; source and destination never overlap); the separator
+  and colon are byte stores (`tq_sep`/`tq_colon`), their lengths staying
+  in the reservation arithmetic.
+- `scan/scan.c` — the SSOT kernel, so the materializer's per-node
+  `json_clean` fact speeds up with it: `yep_scan_json_clean` takes an
+  8-byte SWAR word loop (the idioms the tape's own string arm proved in
+  `tape.c`: haszero over the XOR with the byte sought for `"` and `\`,
+  the hasless form for the control bytes), the byte loop for the tail.
+
+### Measured (base = the cut-1 tree; medium.json; 20 interleaved pairs; LTO)
+
+| leg | base ms p10/med/p90 | cut ms p10/med/p90 | base/cut (ratio band) |
+|---|---|---|---|
+| lane parse + serialize_json + free (the tape walk) | 0.437/0.441/0.457 | 0.375/0.386/0.393 | **1.165x** (1.150-1.176) |
+| mat parse + materialize + free | 0.848/0.872/0.922 | 0.828/0.866/0.895 | 1.017x (0.986-1.050) — inside the band, not claimed |
+| ser hot tree walk (control) | 0.194/0.196/0.200 | 0.199/0.200/0.205 | 0.975x (0.970-0.990) — the tree walk's code is untouched; this leg swung +1.5..+7.3% on identical code across this drill's builds (layout under LTO), so neither sign is attributed |
+
+Cumulative on the generation lane vs main 35f3d1f9 (the medians of this
+drill's runs): 1.180 -> 0.386 ms, **3.06x**. The never-materialized hot
+re-serialize (cut 1's stated trade, 0.72-0.75x of the tree walk before
+this carve) was not re-measured: the corrected harness no longer exposes
+that loop.
+
+### Gates
+
+FNV over the 11 faces vs main 35f3d1f9: every corpus group identical
+(the SWAR kernel is byte-exact on the YAML faces too; parity-cut3/).
+Release ctest 842/842. ASan+UBSan ctest 841/842 (the `JsonHpp.Errors`
+toolchain case). `leaks --atExit` x3 on the lane: 0 leaks. clang-format
+clean.
+
+### Verdict
+
+KEPT. Remaining on the walk: the float spelling (strtod+d2s, 17%,
+shared with the tree walk) and the fact re-derivation itself (a
+parse-time clean bit per string record would need the tape record
+format — the owner of that format is TODO.max-perf/07).
