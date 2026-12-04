@@ -12413,8 +12413,9 @@ add_test(
     # sequence of single-entry lines is DUMP-LINEAR over its lines
     # (each engine's whole dump is the sequence frame around the
     # concatenation of the per-line-alone dumps), and when every line
-    # ALONE is a family member — EQUAL, or DIFFER claimed by the charset
-    # / keymap-splice / glued-follower arms — the whole document's
+    # ALONE is a family member — EQUAL, a zero-event line (blank, or a
+    # whole-line comment), or DIFFER claimed by the charset /
+    # keymap-splice / glued-follower arms — the whole document's
     # divergence IS the per-line divergences side by side. Any line not
     # claimed alone, any split, any non-linear whole declines (an
     # unrelated divergent line spliced into a family document stays

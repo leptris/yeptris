@@ -980,9 +980,10 @@ jobs:
         # a block sequence of single-entry lines is DUMP-LINEAR over
         # its lines (each engine's whole dump is the sequence frame
         # around the concatenation of the per-line-alone dumps) and
-        # every line ALONE is a family member — EQUAL, or DIFFER
-        # claimed by the charset / keymap-splice / glued-follower arms
-        # — so the whole divergence IS the per-line divergences side
+        # every line ALONE is a family member — EQUAL, a zero-event
+        # line (blank, or a whole-line comment), or DIFFER claimed by
+        # the charset / keymap-splice / glued-follower arms — so the
+        # whole divergence IS the per-line divergences side
         # by side; line count, order and line shape are free. Any
         # line not claimed alone (a red line, a split, an alias with
         # no lone reading), any non-linear whole declines — an
