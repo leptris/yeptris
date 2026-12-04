@@ -4578,3 +4578,108 @@ applies plus `lazy_input_ascii` must flip with it; (3) TABS 2.3x (the
 strict sequence accepts tabs; the walk rejects them by routing only);
 (4) the lenient face's entry gate (one SIMD pass before the strict walk
 on every gated document).
+
+## 2026-12-04 (iv) — the YAML write's byte work: the single-quoted flat arm, span probes and the shared copy (#1815, cut 4) (WIN, 1.25x on the hot YAML walk, 1.04x on the generation lane)
+
+The YAML half of #1815, measured before the cut on a quiet box (the
+earlier session's referee rows ran under +-2x load bursts and were not
+reportable):
+
+| referee (medium.yaml) | yeptris | rapidyaml | gap |
+|---|---|---|---|
+| serialbench-c generation (ryml v0.7.2, 5-run medians) | 2.2753 ms (439 ips) | 1.4530 ms (688 ips) | 1.57x |
+| serialbench-c parsing (control) | 1.2673 ms (789 ips) | 1.2396 ms (807 ips) | parity |
+| matrix emit h2h, trees pre-built (ryml v0.16.0) | serialize 538.33 MB/s (into 288.67) | emit 702.35 MB/s | 0.76x (0.41x into) |
+
+The whole generation gap is the write leg: yeptris 1.008 ms
+(materialize 0.578 + walk 0.361 + free) against ryml's 0.213 ms into a
+reused buffer.
+
+### The profile (hot walk: parse + materialize once, then `serialize` in a loop, `sample` over 6,164 samples)
+
+`emit_node` self ~30% (the block member's dispatch) | memcpy CALLS for
+the member spans 16% | `memchr` probes 13% (the fused member's
+fold-space probe and `sc_route`'s multiline probe) | `emit_sq_folded`
+12.5% — a byte-at-a-time loop over every quoted scalar, and medium.yaml
+carries 1,000 single-quoted timestamps | `wr_put` 8% |
+`key_written_over_limit` 3%. The materializer (`dom_from_ytape`,
+0.578 ms) spreads over dispatch ~38%, `yep_scan_plain_safe` ~21%,
+`dom_open_node` ~15%, `dom_set_value` ~18% — no single lever there.
+
+### The carve
+
+- `scan/` (the SSOT for bytes-to-facts, next to `yep_scan_json_clean`):
+  - `yep_scan_sq_flat` — no content break, no apostrophe, no space: the
+    single-quoted FLAT fact (the fold law fires only at a space, so a
+    flat span is fold-inert at any width) — SWAR word loop;
+  - `yep_span_has` — a byte-presence probe for the writer's short-span
+    checks: SWAR while short, memchr beyond (where its vector loop wins).
+- `writer.c`: both `emit_sq_folded` twins take the flat arm (one
+  `wr_put` between the quotes — the loop writes exactly one run for
+  such content); the fused block member's fold-space probe and
+  `sc_route`'s multiline probe ride `yep_span_has`; the member's key and
+  value copies ride the shared `wr_copy`.
+- `writer.h`: `wr_copy` promoted from the JSON tape walk's `tq_copy`
+  (#1815 cut 3) — ONE short-span copy primitive for both walks.
+
+### Measured (base = main 988e8dcf; medium.yaml; interleaved pairs; LTO)
+
+| leg | base | cut | ratio (band) |
+|---|---|---|---|
+| yser — a serialize on a materialized doc | 0.372 ms | 0.298 ms | **1.250x** (1.239-1.258) |
+| ylane — parse + serialize + free (the issue's row) | 2.116 ms | 2.042 ms | **1.039x** (1.022-1.053) |
+| yparse (control) | 1.114 ms | 1.112 ms | 1.001x (0.997-1.005) |
+| ymat (control, the materializer untouched) | 1.726 ms | 1.720 ms | 0.999x (0.950-1.019) |
+| json lane (control) | 0.380 ms | 0.376 ms | 1.003x (0.995-1.013) |
+| hot walk, best-of-3000, 7 pairs (hotab) | 0.347 ms | 0.289 ms | **1.195x** |
+
+The hot walk's profile after: `emit_sq_folded` 771 -> 157 samples;
+what remains is the per-member dispatch (`emit_node` self 47%), `wr_put`
+10%, `yep_span_has` 9%, `wr_copy` 6%.
+
+The referees after (the same harnesses):
+
+| referee | before | after |
+|---|---|---|
+| matrix emit h2h, serialize MB/s (ryml 690.98 in-run) | 538.33 (0.76x) | **638.73 (0.93x)** |
+| matrix emit h2h, into-buffer MB/s | 288.67 (0.41x) | 330.48 (0.47x) |
+| matrix main-table emit loop, best-of | 539.20 MB/s (0.36 ms) | **667.23 MB/s (0.29 ms)** |
+| serialbench-c generation, medium, yeptris | 2.2753 ms (439 ips) | 2.2550 ms (443 ips) — the cut's own effect in the interleaved harness pair 1.064x (2.4003 -> 2.2550) |
+| serialbench-c generation, medium, ryml (the referee) | 1.4530 ms (688 ips) | 1.5677-1.6814 ms (595-638 ips) |
+
+Referee caveat, stated: ryml's own column moved 1.45 -> 1.57-1.69 ms
+across today's runs and between the two harness binaries that link
+different (identical-code) ryml copies — the two harnesses' ryml emit
+loops differ ~7% for layout reasons — so the serialbench generation
+row's resolution is ~+-7%: its within-run reading is 1.34x behind ryml
+for the cut tree (2.255 vs 1.681 in the cut harness; 1.53x in the base
+harness at 2.400 vs 1.568), against 1.57x in the quiet before run. The
+same-process interleaved matrix h2h (0.76x -> 0.93x) and the ab.sh lane
+pair (1.039x) are the low-noise instruments; the harness pair's 1.064x
+agrees with them inside its band.
+
+### Gates
+
+FNV over the 11 serialize faces vs main 988e8dcf: every corpus group
+identical (the SWAR facts are byte-exact on all YAML faces; the
+non-ASCII single-quoted twin included). Release ctest 845/845.
+ASan+UBSan ctest 844/845 (the `JsonHpp.Errors` toolchain case the #1824
+row documents); the full corpus sweep under ASan+UBSan+LSan: zero
+reports. `leaks --atExit` x3 on the lane: 0 leaks. clang-format 18 and
+22 clean.
+
+### Verdict
+
+KEPT. The YAML write leg's walk is 1.25x faster (hot walk 1.195x), the
+issue's generation lane 2.116 -> 2.042 ms by the interleaved pair
+(1.039x); the matrix's emit h2h reads 0.76x -> 0.93x against ryml, and
+the cut tree's generation row reads ~1.34-1.4x behind ryml inside the
+serialbench harness against 1.57x in the quiet before run (the +-7%
+referee caveat above). What remains is NOT the walk: it is the lazy
+YAML materialization the serialize pays first (`dom_from_ytape`,
+0.578 ms = 28% of the lane) and the block parser (1.267 ms against
+ryml's 1.240 — at parity, the floor both share). The yyjson-shaped end
+state for this row is emitting straight from the YAML record tape (the
+#1815 cut-1 pattern), which needs the emitter's per-node facts
+(plain_ok, style, tag) derived at record time — a tape-format and
+emitter project, not a walk carve.
