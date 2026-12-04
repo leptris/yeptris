@@ -420,9 +420,12 @@ size_t yep_emit_json_tape(yep_emitter* em, const yeptris_json_tape* t, int* decl
                 }
                 /* the fused pair: a scalar value record follows — write
                  * [sep] "key": value as ONE token; a container value
-                 * writes the prefix and the next record takes over */
+                 * writes the prefix and the next record takes over.
+                 * The token starts zeroed: it is read only under `fused`,
+                 * which tq_resolve alone raises — a flow MSVC's C4701
+                 * cannot follow (the windows CI leg builds /W4 /WX) */
                 int fused = 0;
-                yep_tq_tok v;
+                yep_tq_tok v = {NULL, 0, 0, 0};
                 if (i + 1 < t->count) {
                     yeptris_tape_rec rv = recs[i + 1];
                     uint8_t vkind = TQ_KIND(rv);
