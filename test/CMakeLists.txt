@@ -12330,6 +12330,39 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-exposed-dash-r422.bin
     )
 
+    # r423 (issue #1832, nightly run 47284891526, head 5ef3d120): the
+    # anchor-charset x PS-run composition. The unit's three dump faces
+    # classify ALONE (the `&I:` colon glue is
+    # yd_anchor_name_charset_divergence's own truncation; each LS/PS site
+    # is the breaknorm/composed-break family) and only the composition was
+    # unclaimed: the charset verify's fold walk declines the split copy
+    # (the PS break RUN is not absorbable) while
+    # yd_composed_break_divergence claims the copy outright, so the copy
+    # verify gains the composed-break leg (has_triple gated). The floors
+    # are the two 1-minimal same-gate spellings: 14 bytes
+    # "&I:\<PS><PS><PS>\" (a backslash-led plain crossing a three-PS run)
+    # and 11 bytes "&I:e<PS><PS>\" (content plus a two-PS run); the
+    # artifact is the retained 154,733-byte tag-soup unit. All
+    # anchor-charset-* named: the standing `anchor-charset-*` comparator
+    # glob keeps them out of the diff leg's snapshot.
+    add_test(
+        NAME fuzz-diff-r423-anchor-charset-psrun-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-psrun-r423-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r423-anchor-charset-psrun-floor2
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-psrun-r423-floor2.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r423-anchor-charset-psrun-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-psrun-r423-artifact.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
