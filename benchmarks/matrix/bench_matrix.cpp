@@ -939,6 +939,161 @@ double h2h_gen_ratio(const Corpus& c, int rounds, double* yep_mb) {
     *yep_mb = best_yep < 1e9 ? mb * 1000.0 / best_yep : 0;
     return med;
 }
+
+/* item 11 (the emit front): the PURE EMIT referee — both sides'
+ * trees pre-built outside the timed rounds, the emit kernel races
+ * alone. yeptris pays both caller-facing routes (serialize: the
+ * fresh exact-sized allocation; serialize_into: the caller's
+ * buffer, reused) and ryml emits into its reused caller buffer
+ * (its harness's discipline — the allocation asymmetry is the
+ * generation table's subject, this table isolates the kernel).
+ * Order alternates per round (the h2h_ratio discipline); the
+ * referee is the median of per-round THROUGHPUT ratios — each
+ * side's own output bytes over its own time — because the two
+ * emitters make different style choices (the byte columns carry
+ * those shapes; normalize by them if you want bytes-neutral). */
+struct EmitH2h {
+    double alloc_mb;
+    double into_mb;
+    double ryml_mb;
+    double alloc_ratio; /* >1: yeptris faster */
+    double into_ratio;
+    size_t yep_bytes;
+    size_t ryml_bytes;
+};
+
+EmitH2h h2h_emit_ratio(const Corpus& c, int rounds) {
+    EmitH2h h = {0, 0, 0, 0, 0, 0, 0};
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(c.data.data(), c.data.size(), &st);
+    if (doc == NULL) {
+        return h;
+    }
+    size_t yep_need = yeptris_serialize_into(doc, NULL, 0);
+    if (yep_need == 0) {
+        yeptris_document_free(doc);
+        return h;
+    }
+    std::vector<char> ybuf(yep_need + 1);
+
+    ryml::Callbacks cb = ryml::get_callbacks();
+    cb.m_error_basic = [](ryml::csubstr, ryml::ErrorDataBasic const&, void*) {
+        throw RymlParseFailure();
+    };
+    cb.m_error_parse = [](ryml::csubstr, ryml::ErrorDataParse const&, void*) {
+        throw RymlParseFailure();
+    };
+    cb.m_error_visit = [](ryml::csubstr, ryml::ErrorDataVisit const&, void*) {
+        throw RymlParseFailure();
+    };
+    ryml::set_callbacks(cb);
+    std::string scratch;
+    scratch.resize(c.data.size());
+    memcpy(&scratch[0], c.data.data(), c.data.size());
+    ryml::Tree tree; /* built once; emit rounds reuse it */
+    std::string rout;
+    rout.resize(c.data.size() * 3 + 4096);
+    try {
+        ryml::parse_in_place(ryml::csubstr{}, ryml::to_substr(scratch), &tree);
+        if (tree.size() <= 1) {
+            throw RymlParseFailure();
+        }
+        /* deep-nesting's emit EXPANDS far past 3x input (every level
+         * re-indents), so the setup emit grows the buffer until it
+         * fits — sizing happens once, outside the timed rounds. */
+        ryml::csubstr yaml;
+        for (int g = 0; g < 4; g++) {
+            yaml = ryml::emit_yaml(tree, tree.root_id(), ryml::to_substr(rout), false);
+            if (yaml.len < rout.size()) {
+                break;
+            }
+            rout.resize(rout.size() * 2);
+        }
+        if (yaml.len == 0 || yaml.len == rout.size()) {
+            throw RymlParseFailure(); /* rejected corpus, or still didn't fit */
+        }
+        h.ryml_bytes = yaml.len;
+    } catch (RymlParseFailure&) {
+        ryml::reset_callbacks();
+        yeptris_document_free(doc);
+        return h;
+    }
+    double yep_mb = (double)yep_need / (1024.0 * 1024.0);
+    double r_mb = (double)h.ryml_bytes / (1024.0 * 1024.0);
+    std::vector<double> a_ms, i_ms, r_ms, ra, ri;
+    size_t ylen = 0; /* the serialize route writes the length here */
+    try {
+        for (int i = 0; i < rounds; i++) {
+            double ta, ti, tr;
+            if (i & 1) { /* ryml first: the order-alternation law */
+                auto t0 = clk::now();
+                ryml::csubstr y =
+                    ryml::emit_yaml(tree, tree.root_id(), ryml::to_substr(rout), false);
+                auto t1 = clk::now();
+                auto t2 = clk::now();
+                char* s = yeptris_serialize(doc, &ylen);
+                auto t3 = clk::now();
+                yeptris_free(s);
+                auto t4 = clk::now();
+                yeptris_serialize_into(doc, ybuf.data(), ybuf.size());
+                auto t5 = clk::now();
+                tr = ms_of(t0, t1);
+                ta = ms_of(t2, t3);
+                ti = ms_of(t4, t5);
+                (void)y;
+            } else {
+                auto t0 = clk::now();
+                char* s = yeptris_serialize(doc, &ylen);
+                auto t1 = clk::now();
+                yeptris_free(s);
+                auto t2 = clk::now();
+                yeptris_serialize_into(doc, ybuf.data(), ybuf.size());
+                auto t3 = clk::now();
+                auto t4 = clk::now();
+                ryml::csubstr y =
+                    ryml::emit_yaml(tree, tree.root_id(), ryml::to_substr(rout), false);
+                auto t5 = clk::now();
+                ta = ms_of(t0, t1);
+                ti = ms_of(t2, t3);
+                tr = ms_of(t4, t5);
+                (void)y;
+            }
+            a_ms.push_back(ta);
+            i_ms.push_back(ti);
+            r_ms.push_back(tr);
+            if (tr > 0 && ta > 0) {
+                ra.push_back((yep_mb * 1000.0 / ta) / (r_mb * 1000.0 / tr));
+            }
+            if (tr > 0 && ti > 0) {
+                ri.push_back((yep_mb * 1000.0 / ti) / (r_mb * 1000.0 / tr));
+            }
+        }
+    } catch (RymlParseFailure&) {
+        ryml::reset_callbacks();
+        yeptris_document_free(doc);
+        return h;
+    }
+    ryml::reset_callbacks();
+    yeptris_document_free(doc);
+    if (ra.empty() || ri.empty()) {
+        return h;
+    }
+    std::sort(a_ms.begin(), a_ms.end());
+    std::sort(i_ms.begin(), i_ms.end());
+    std::sort(r_ms.begin(), r_ms.end());
+    std::sort(ra.begin(), ra.end());
+    std::sort(ri.begin(), ri.end());
+    double am = a_ms[a_ms.size() / 2];
+    double im = i_ms[i_ms.size() / 2];
+    double rm = r_ms[r_ms.size() / 2];
+    h.alloc_mb = am > 0 ? yep_mb * 1000.0 / am : 0;
+    h.into_mb = im > 0 ? yep_mb * 1000.0 / im : 0;
+    h.ryml_mb = rm > 0 ? r_mb * 1000.0 / rm : 0;
+    h.alloc_ratio = ra[ra.size() / 2];
+    h.into_ratio = ri[ri.size() / 2];
+    h.yep_bytes = yep_need;
+    return h;
+}
 #endif
 
 #if defined(YEP_BENCH_SIMDJSON)
@@ -1233,6 +1388,7 @@ int main(int argc, char** argv) {
     int full = 0;
     const char* one_shape = NULL; /* --shape NAME: DOM loop only (profiling) */
     const char* one_emit = NULL;  /* --emit-shape NAME: serialize loop only (profiling) */
+    const char* one_file = NULL;  /* --file PATH: one real document as the whole corpus set */
     unsigned long seed = 0xC0FFEE;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--full") == 0) {
@@ -1245,6 +1401,8 @@ int main(int argc, char** argv) {
             one_shape = argv[++i];
         } else if (strcmp(argv[i], "--emit-shape") == 0 && i + 1 < argc) {
             one_emit = argv[++i];
+        } else if (strcmp(argv[i], "--file") == 0 && i + 1 < argc) {
+            one_file = argv[++i];
         } else {
             out_dir = argv[i];
         }
@@ -1304,6 +1462,27 @@ int main(int argc, char** argv) {
         if (!s.empty()) {
             corpora.push_back({"realworld-suite", s});
         }
+    }
+
+    if (one_file != NULL) {
+        /* --file PATH: a real document (the serialbench fixtures, a user's
+         * file) as the corpus set — every table below runs on it alone; the
+         * #1815 YAML row's referee (medium.yaml) is not a synthetic shape */
+        std::string data;
+        FILE* fp = fopen(one_file, "rb");
+        if (fp == NULL) {
+            fprintf(stderr, "cannot read %s\n", one_file);
+            return 2;
+        }
+        char buf[65536];
+        size_t got;
+        while ((got = fread(buf, 1, sizeof buf, fp)) > 0) {
+            data.append(buf, got);
+        }
+        fclose(fp);
+        const char* base = strrchr(one_file, '/');
+        corpora.clear();
+        corpora.push_back({base ? base + 1 : one_file, data});
     }
 
     /* YEP_BENCH_DUMP_DIR: persist corpora so any ledger number is
@@ -1461,6 +1640,35 @@ int main(int argc, char** argv) {
         printf("| %s | %.2f | %.2fx |\n", c.name.c_str(), yep_mb, med);
         char row[160];
         snprintf(row, sizeof(row), "| %s | %.2f | %.2fx |\n", c.name.c_str(), yep_mb, med);
+        md_h2h += row;
+    }
+    printf("\n");
+
+    /* item 11 (the emit front): the pure emit kernel race — both trees
+     * pre-built, the allocation routes separated (serialize vs the
+     * into-buffer; ryml's reused-buffer discipline). The ryml emit column
+     * the matrix lacked (#1815's YAML row): every shape, the same
+     * interleaved referee as the parse columns. */
+    printf("\n# emit head-to-head vs rapidyaml (item 11, trees pre-built, interleaved, median of "
+           "rounds)\n\n"
+           "| shape | yep serialize MB/s | yep into-buffer MB/s | ryml emit MB/s | alloc/ryml | "
+           "into/ryml | yep bytes out | ryml bytes out |\n|---|---|---|---|---|---|---|---|\n");
+    md_h2h +=
+        "\n# emit head-to-head vs rapidyaml (item 11, trees pre-built, interleaved, median of "
+        "rounds)\n\n"
+        "| shape | yep serialize MB/s | yep into-buffer MB/s | ryml emit MB/s | alloc/ryml | "
+        "into/ryml | yep bytes out | ryml bytes out |\n|---|---|---|---|---|---|---|---|\n";
+    for (const Corpus& c : corpora) {
+        EmitH2h h = h2h_emit_ratio(c, full ? 9 : 5);
+        if (h.ryml_mb == 0) {
+            printf("| %s | n/a | n/a | n/a | n/a | n/a | n/a | n/a |\n", c.name.c_str());
+            continue;
+        }
+        char row[256];
+        snprintf(row, sizeof(row), "| %s | %.2f | %.2f | %.2f | %.2fx | %.2fx | %zu | %zu |\n",
+                 c.name.c_str(), h.alloc_mb, h.into_mb, h.ryml_mb, h.alloc_ratio, h.into_ratio,
+                 h.yep_bytes, h.ryml_bytes);
+        printf("%s", row);
         md_h2h += row;
     }
     printf("\n");
