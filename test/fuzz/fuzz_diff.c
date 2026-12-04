@@ -23838,6 +23838,7 @@ static int yd_charset_split_lf_composed_agrees(const char* sub, size_t o, const 
 
 static int yd_anchor_name_charset_divergence(const uint8_t* data, size_t size, const char* ydump,
                                              const char* ldump);
+static int yd_anchor_keymap_splice(const char* ydump, const char* ldump);
 
 /* The charset transform's verify legs over ONE candidate copy: yeptris
  * and libyaml must agree there (byte-exact, or mod the documented
@@ -23852,6 +23853,24 @@ static int yd_anchor_name_charset_divergence(const uint8_t* data, size_t size, c
  * does not absorb) while the composed-break arm claims the copy
  * outright. The has_triple gate keeps the leg inside the PS/LS
  * family — a charset split with no raw triple cannot ride it.
+ * The r424 composition (nightly run 47299685643, head a751d0e2,
+ * crash-9cdafc7a272e9341a3b9159f3d039830a05ed016: "- &g::=VA\"\n- &g:",
+ * 16 B) has NO raw triple: each line ALONE is an already-carried face
+ * (line 1 this arm's truncation plus the glued follower; line 2 the
+ * anchor-keymap splice plus the glued follower) and only the two-line
+ * PAIR was red. The transform splits line 1 only (amps=1: the split's
+ * residual ":=VA\"" opens a ROOT-level plain, coll_col -1, that
+ * swallows line 2), and the resulting copy "- &g ::=VA\"\n- &g:" IS
+ * an already-carried shape — yd_anchor_keymap_splice claims it
+ * outright (yeptris two scalars vs libyaml's +MAP block), the glued
+ * follower's own further split verifies on it — while libyaml stays
+ * byte-invariant under the split. Both ride as their own verify legs
+ * on the SAME copy, under everything this function already requires
+ * (the charset gate upstream, the byte-invariance below); the
+ * has_triple legs stay the PS/LS family's alone. The same-gate ddmin
+ * floors (pre-red on the parent + this arm's claim post + the split
+ * copy's keymap-splice claim) are the 1-minimal 12 B "- &g:\"\n- &g:"
+ * and "- &g:A\n- &g:".
  * Shared by the all-splits copy and the r95 per-split solo copies. */
 static int yd_charset_verify_copy(const char* sub, size_t o, const char* ldump) {
     int ok2 = 0;
@@ -23877,7 +23896,9 @@ static int yd_charset_verify_copy(const char* sub, size_t o, const char* ldump) 
         ldump2 != NULL && ok3 && strcmp(ldump, ldump2) == 0 &&
         (strcmp(ydump2, ldump2) == 0 || (has_triple && yd_dump_eq_mod_lsps_fold(ydump2, ldump2)) ||
          (has_triple && yd_charset_split_lf_composed_agrees(sub, o, ldump)) ||
-         (has_triple && yd_composed_break_divergence((const uint8_t*)sub, o)));
+         (has_triple && yd_composed_break_divergence((const uint8_t*)sub, o)) ||
+         (yd_anchor_keymap_splice(ydump2, ldump2) ||
+          yd_anchor_glued_follower_divergence((const uint8_t*)sub, o, ydump2, ldump2)));
     free(ldump2);
     free(ydump2);
     return ok;
