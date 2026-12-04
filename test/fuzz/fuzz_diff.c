@@ -23841,9 +23841,18 @@ static int yd_anchor_name_charset_divergence(const uint8_t* data, size_t size, c
 
 /* The charset transform's verify legs over ONE candidate copy: yeptris
  * and libyaml must agree there (byte-exact, or mod the documented
- * LS/PS fold relation, or on the LF-substituted pivot) AND libyaml
- * must be byte-invariant between the original and the copy. Shared by
- * the all-splits copy and the r95 per-split solo copies. */
+ * LS/PS fold relation, or on the LF-substituted pivot, or — the r423
+ * composition, nightly run 47284891526, crash-f953b59a, head 5ef3d120 —
+ * the copy's residual is exactly yd_composed_break_divergence) AND
+ * libyaml must be byte-invariant between the original and the copy.
+ * The r423 unit is tag soup whose three dump faces classify ALONE
+ * (the `&I:` colon glue is this arm's own truncation; each PS site is
+ * the breaknorm/composed-break family) and only the composition was
+ * unclaimed: the fold walk declines the copy (a break RUN the walk
+ * does not absorb) while the composed-break arm claims the copy
+ * outright. The has_triple gate keeps the leg inside the PS/LS
+ * family — a charset split with no raw triple cannot ride it.
+ * Shared by the all-splits copy and the r95 per-split solo copies. */
 static int yd_charset_verify_copy(const char* sub, size_t o, const char* ldump) {
     int ok2 = 0;
     char* ydump2 = yd_sem_dump(sub, o, &ok2);
@@ -23867,7 +23876,8 @@ static int yd_charset_verify_copy(const char* sub, size_t o, const char* ldump) 
     int ok =
         ldump2 != NULL && ok3 && strcmp(ldump, ldump2) == 0 &&
         (strcmp(ydump2, ldump2) == 0 || (has_triple && yd_dump_eq_mod_lsps_fold(ydump2, ldump2)) ||
-         (has_triple && yd_charset_split_lf_composed_agrees(sub, o, ldump)));
+         (has_triple && yd_charset_split_lf_composed_agrees(sub, o, ldump)) ||
+         (has_triple && yd_composed_break_divergence((const uint8_t*)sub, o)));
     free(ldump2);
     free(ydump2);
     return ok;
