@@ -4683,3 +4683,32 @@ state for this row is emitting straight from the YAML record tape (the
 #1815 cut-1 pattern), which needs the emitter's per-node facts
 (plain_ok, style, tag) derived at record time — a tape-format and
 emitter project, not a walk carve.
+
+### The same-commit CI bench pair (the ledger's authoritative instrument)
+
+PR #1839's bench.yml run (47361993028, head 5414fd23) against main's
+immediately prior run (47307294486, ffdb7499), ubuntu-latest: a faster
+runner day — EVERY cell including the libyaml referee reads +26-64%
+(libyaml +42-52%, yeptris DOM +26-57%) — so the raw ratios are void and
+even the within-run "vs libyaml" normalization moved by the day's
+nonuniform lift (the untouched DOM column's ratio drops 2-17%). The
+first CI reading of the NEW emit head-to-head column (yeptris serialize
+vs ryml emit, trees pre-built; no main counterpart — the column lands
+here): block-heavy 0.90x, flow-json 0.58x, flow-single 0.44x, json-doc
+1.15x (ryml writes 2.5 MB where yeptris writes 10.2 — a style, not a
+speed), json-users 0.52x, scalar-heavy 0.33x, anchor-heavy 0.61x,
+deep-nesting 0.19x, wide-mapping 1.66x — the emit front's remaining
+headroom, shape by shape.
+
+Because the pair's emit-vs-libyaml cells dropped more than the DOM's on
+block-heavy/scalar-heavy/wide-mapping, the emit loop was re-measured
+locally on those shapes (same box, interleaved, 3 runs each,
+`--emit-shape`, LTO): block-heavy 424.96 -> 476.09 MB/s (+12.0%),
+wide-mapping 810.70 -> 987.32 (+21.8%), scalar-heavy 419.18 -> 418.73
+(flat). No shape loses; the CI asymmetry was the referee's day. The
+flat scalar-heavy cell is the carve's known limit: `yep_scan_sq_flat`
+is a PRE-check, so single-quoted content that carries a space (the
+synthetic sentences) pays the SWAR pass and then the byte loop — the
+follow-up is the restructure that scans for the next break/apostrophe/
+space INSIDE the loop and copies the runs between (one pass for every
+content; medium.yaml's quoted timestamps would keep today's win).
