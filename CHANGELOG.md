@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **fuzz_diff: the UTF-16 line-start-BOM arm composes the plain LS/PS fold** — the scheduled nightly's r421 catch (#1814, run 47012872970): a documented-comparator carry, not an engine divergence — libyaml strips a BOM that opens a line at mark column 0 and keeps LS/PS verbatim where yeptris renders the fold space (the catch-121 law; the EncodingTwin law measured byte-exact on the unit), so the UTF-16 detector's strip compare now drops the raw LS/PS triples from both skeletons, gated on an LS/PS unit in the input. Engine unchanged; four corpus pins and four ctest entries ride the standing comparator globs (#1816).
+
 ## [0.6.104] - 2026-12-02
 
 ### Fixed
