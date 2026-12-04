@@ -820,3 +820,211 @@ TEST(JsonTape, DigitRunSurvivesEveryWidth) {
     parse_ok("[1.2e+345678901]", true);
     parse_ok("[1.2e34567890]", true);
 }
+
+/* issue #1819: the record's 24-bit len field. A span at or past 16 MiB
+ * used to pack as `len << 8` anyway — the high bits spilled into off and
+ * every reader saw len & 0xFFFFFF: a 16 MiB string serialized as "", a
+ * 16 MiB + 5 one as 5 characters, a 16 MiB map KEY slipped past the
+ * >1024 simple-key law as "" — all with status OK. The record walk now
+ * REFUSES such a span and each caller's fallback carries the 32-bit
+ * span: parse_json's eager DOM build, the lenient face's hand-off to the
+ * strict face's columns walk. Pinned at the boundary — 16 MiB - 1 (the
+ * last span a record carries), 16 MiB (the first it refuses), 16 MiB + 5
+ * (the masked-length shape). Inputs are built in memory and every parse
+ * is freed before its assertion (the no-parse-in-EXPECT law). */
+#include "tape_in.h"
+
+namespace {
+
+/* the single STR record's (off, len) as a columns consumer sees them */
+static bool tape_str_span(const yeptris_json_tape* t, uint32_t* off, uint32_t* len) {
+    *off = 0;
+    *len = 0;
+    int found = 0;
+    for (uint32_t i = 0; i < t->count; i++) {
+        if (t->kinds[i] == YEP_T_STR) {
+            *off = t->offs[i];
+            *len = t->lens[i];
+            found++;
+        }
+    }
+    return found == 1;
+}
+
+} // namespace
+
+TEST(JsonTape, SixteenMiBSpanNeverMasks) {
+    const size_t MiB = 1u << 20;
+    const size_t sizes[] = {16 * MiB - 1, 16 * MiB, 16 * MiB + 5};
+    for (size_t sz : sizes) {
+        SCOPED_TRACE(sz);
+        std::string in;
+        in.reserve(sz + 4);
+        in += "[\"";
+        in.append(sz, 'a');
+        in += "\"]";
+
+        /* the record walk itself: the last span that fits is packed whole;
+         * the first that does not is refused with the cause reported —
+         * never a record carrying a masked length */
+        YeptrisStatus wrc = YEPTRIS_ERROR_INTERNAL;
+        int overflow = -1;
+        uint32_t packed_len = 0xFFFFFFFFu;
+        {
+            yeptris_json_tape t{};
+            wrc = yep_tape_walk_lenient_fused(in.data(), in.size(), 0, &t, 1, 1, 0, &overflow);
+            if (wrc == YEPTRIS_OK) {
+                packed_len = (uint32_t)((t.recs[2] >> 8) & 0xFFFFFFu); /* DOC, OPEN, STR */
+            }
+            yeptris_tape_free(&t);
+        }
+        if (sz < 16 * MiB) {
+            EXPECT_EQ(wrc, YEPTRIS_OK);
+            EXPECT_EQ(overflow, 0);
+            EXPECT_EQ(packed_len, (uint32_t)sz);
+        } else {
+            EXPECT_EQ(wrc, YEPTRIS_ERROR_PARSE);
+            EXPECT_EQ(overflow, 1);
+        }
+
+        /* both public faces carry the TRUE 32-bit span (the lenient face
+         * hands off to the strict face's columns walk) */
+        for (int lenient = 0; lenient <= 1; lenient++) {
+            SCOPED_TRACE(lenient ? "lenient" : "strict");
+            YeptrisStatus rc = YEPTRIS_ERROR_INTERNAL;
+            uint32_t off = 0, len = 0;
+            int found = 0;
+            {
+                yeptris_json_tape t{};
+                rc = lenient ? yeptris_parse_json_tape_lenient(in.data(), in.size(), &t)
+                             : yeptris_parse_json_tape(in.data(), in.size(), &t);
+                if (rc == YEPTRIS_OK) {
+                    yeptris_tape_columns(&t);
+                    found = tape_str_span(&t, &off, &len) ? 1 : 0;
+                }
+                yeptris_tape_free(&t);
+            }
+            ASSERT_EQ(rc, YEPTRIS_OK);
+            EXPECT_EQ(found, 1);
+            EXPECT_EQ(off, 2u);
+            EXPECT_EQ(len, (uint32_t)sz);
+        }
+
+        /* the DOM route: byte-identical through serialize (the eager build
+         * the clean-walk refusal falls to) */
+        YeptrisStatus st = YEPTRIS_ERROR_INTERNAL;
+        YeptrisDocument d = yeptris_parse_json(in.data(), in.size(), &st);
+        size_t n = 0;
+        char* out = d ? yeptris_serialize_json_ex(d, &n, 1) : nullptr;
+        int same = out != nullptr && memcmp(out, in.data(), in.size()) == 0 &&
+                   (n == in.size() || (n == in.size() + 1 && out[in.size()] == '\n'));
+        free(out);
+        yeptris_document_free(d);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        EXPECT_TRUE(same) << "serialized " << n << " bytes";
+    }
+}
+
+TEST(JsonTape, SixteenMiBNumberNeverMasks) {
+    /* a 16 MiB digit run is a valid integer's grammar — the number arms
+     * pack spans too, and masked the same way */
+    const size_t sz = 16u << 20;
+    std::string in;
+    in.reserve(sz + 2);
+    in += '[';
+    in.append(sz, '7');
+    in += ']';
+    YeptrisStatus rc = YEPTRIS_ERROR_INTERNAL;
+    uint32_t len = 0;
+    uint8_t kind = 0;
+    {
+        yeptris_json_tape t{};
+        rc = yeptris_parse_json_tape_lenient(in.data(), in.size(), &t);
+        if (rc == YEPTRIS_OK) {
+            yeptris_tape_columns(&t);
+            for (uint32_t i = 0; i < t.count; i++) {
+                if (t.kinds[i] == YEP_T_INT || t.kinds[i] == YEP_T_FLOAT ||
+                    t.kinds[i] == YEP_T_NUM) {
+                    kind = t.kinds[i];
+                    len = t.lens[i];
+                }
+            }
+        }
+        yeptris_tape_free(&t);
+    }
+    ASSERT_EQ(rc, YEPTRIS_OK);
+    EXPECT_TRUE(kind == YEP_T_INT || kind == YEP_T_FLOAT) << (int)kind;
+    EXPECT_EQ(len, (uint32_t)sz);
+
+    YeptrisStatus st = YEPTRIS_ERROR_INTERNAL;
+    YeptrisDocument d = yeptris_parse_json(in.data(), in.size(), &st);
+    size_t n = 0;
+    char* out = d ? yeptris_serialize_json_ex(d, &n, 1) : nullptr;
+    int same = out != nullptr && memcmp(out, in.data(), in.size()) == 0 &&
+               (n == in.size() || (n == in.size() + 1 && out[in.size()] == '\n'));
+    free(out);
+    yeptris_document_free(d);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    EXPECT_TRUE(same) << "serialized " << n << " bytes";
+}
+
+TEST(JsonTape, SixteenMiBKeyMeetsTheSimpleKeyLaw) {
+    /* the masked length also HID a 16 MiB key from the >1024 simple-key
+     * verdict ({"": 1}, status OK). The refusal hands the document to the
+     * eager route, where the law answers exactly as it does for a 2000-byte
+     * key; the tape API keeps accepting both (it carries the span) */
+    const size_t MiB = 1u << 20;
+    const size_t sizes[] = {(size_t)2000, 16 * MiB};
+    for (size_t sz : sizes) {
+        SCOPED_TRACE(sz);
+        std::string in;
+        in.reserve(sz + 8);
+        in += "{\"";
+        in.append(sz, 'k');
+        in += "\": 1}";
+        YeptrisStatus st = YEPTRIS_ERROR_INTERNAL;
+        YeptrisDocument d = yeptris_parse_json(in.data(), in.size(), &st);
+        uint32_t line = 0, col = 0;
+        const char* msg = d == nullptr ? yeptris_last_error(&line, &col) : "";
+        std::string why = msg;
+        int got_doc = d != nullptr;
+        yeptris_document_free(d);
+        ASSERT_EQ(got_doc, 0);
+        ASSERT_EQ(st, YEPTRIS_ERROR_PARSE);
+        EXPECT_NE(why.find("simple key"), std::string::npos) << why;
+
+        /* the strict face carries the whole span (the tape API has no key
+         * law); the lenient face answers the law on BOTH sizes — a 16 MiB
+         * key used to slip past it as "" */
+        YeptrisStatus src = YEPTRIS_ERROR_INTERNAL;
+        uint32_t slen = 0;
+        {
+            yeptris_json_tape t{};
+            src = yeptris_parse_json_tape(in.data(), in.size(), &t);
+            if (src == YEPTRIS_OK) {
+                yeptris_tape_columns(&t);
+                uint32_t off = 0;
+                if (!tape_str_span(&t, &off, &slen)) {
+                    slen = 0;
+                }
+            }
+            yeptris_tape_free(&t);
+        }
+        ASSERT_EQ(src, YEPTRIS_OK);
+        EXPECT_EQ(slen, (uint32_t)sz);
+
+        YeptrisStatus lrc = YEPTRIS_ERROR_INTERNAL;
+        uint32_t lline = 0, lcol = 0;
+        std::string lwhy;
+        {
+            yeptris_json_tape t{};
+            lrc = yeptris_parse_json_tape_lenient(in.data(), in.size(), &t);
+            if (lrc != YEPTRIS_OK) {
+                lwhy = yeptris_last_error(&lline, &lcol);
+            }
+            yeptris_tape_free(&t);
+        }
+        EXPECT_EQ(lrc, YEPTRIS_ERROR_PARSE);
+        EXPECT_NE(lwhy.find("simple key"), std::string::npos) << lwhy;
+    }
+}
