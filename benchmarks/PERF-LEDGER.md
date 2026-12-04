@@ -4240,3 +4240,133 @@ parse/roundtrip/feed/transcode/cbor/marshal/validate/batch/schema rc 0;
 diff rc-77 on `[*L,&m:x }` — base-vs-carve A/A on the IDENTICAL input
 returns rc-77 on origin/main too (the `[*L,&m:` flow-seq merge-key
 comparator waiver family, the flow-json row's pre-existing verdict).
+
+## 2026-12-04 — the flat-tape JSON write: serialize_json on an un-materialized lazy document never builds the tree (#1815, cut 1) (WIN, 2.54x on the generation lane)
+
+Issue #1815: json generation yeptris 845 ips vs yyjson 5871 (6.9x), yaml
+generation 415 vs rapidyaml 721 (1.74x). The generation row is
+parse -> serialize -> free per iteration on serialbench's `medium`
+(= `users`, 1000 records; json 185,757 B -> 203,758 B out).
+
+### The profile (before)
+
+`ab_1815.c` probe on main 78755b85 (medians under load): parse 0.133 |
+mat (parse + materialize) 0.888 | ser (hot serialize_json) 0.197 | lane
+1.095 ms. The lazy JSON route (#342) hands the document a TAPE; the JSON
+serializers WERE the first tree access — every serialize on a fresh parse
+paid `dom_from_tape` (0.69 ms = 63-69% of the lane) only to walk the
+nodes back out. `sample` on the materialization: `dom_from_tape` self 53%,
+`yep_scan_plain_safe` 19% (a YAML plain_ok fact per scalar),
+`_platform_memmove` 18% (the 48-B node template copy + the node array's
+nine doublings from 64), memchr 4%. The walk itself: 1,034 MB/s out.
+
+### The carve (src/yeptris/emit/tape_json.c, #1815 cut 1)
+
+When the document is an un-materialized lazy JSON tape (`dom == NULL`,
+`lazy_tape`, `lazy_kind == 0`), the non-pretty serialize_json faces
+(`serialize_json`, `_ex`, the json-c compact form — ONE init site now,
+`yep_json_emitter_init/bind`) walk the 8-B records directly under
+`doc->lazy_mu`: one linear pass, a per-level flag stack, no recursion,
+no node built. Byte contract = the dnode walk over the DOM the
+materializer would build, BY CONSTRUCTION: typed tokens ride
+`json_typed_token` (the #739 resolver both walks share — factored out of
+`json_pair_value_token`), strings take the raw write when
+`yep_scan_json_clean` proves the span (the materializer's own fact) and
+the escape loop otherwise (an escaped source span decodes first, the
+materializer's arena arm). Declines fall to the tree walk, never a third
+byte stream: no records (the strict walk's column-primary tape), a record
+outside the token set (ONE predicate `tq_rec_ok` for the loop head AND the
+fused pair's lookahead), a container/non-string at key position, a map's
+odd child, a scalar root with records after it, an unbalanced tape, a
+depth past the parse walk's own 256 bound. Pretty output never reaches it.
+
+Two real bugs the gates caught before any number counted:
+- the fused pair resolves BOTH spans before writing the key (one
+  reservation) — a shared decode scratch wrote the VALUE's bytes as the
+  KEY (`{"dé":"eé"}` came out `{"eé": ...}`): two slots;
+- the pair's lookahead fused a non-scalar value record (kind DOC/NUM) and
+  skipped the head guard: the unit test's decline vectors caught it; the
+  odd-child arm wrote `null` where the materializer's node spells `""` —
+  that arm now declines instead of hand-mirroring.
+
+### Measured
+
+`ab.sh`: 20 interleaved base/cut process pairs, order alternated, LTO
+Release libs, median of per-pair ratios; medium.json; box load 40-140
+(other sessions) — the interleaving carries the ratio:
+
+| leg | base ms p10/med/p90 | cut ms p10/med/p90 | base/cut (ratio band) |
+|---|---|---|---|
+| lane parse+serialize_json+free | 1.141/1.182/1.384 | 0.462/0.471/0.497 | **2.542x** (2.41-2.83) |
+| ser hot DOM walk (materialized first) | 0.214/0.216/0.220 | 0.205/0.208/0.212 | 1.038x (1.024-1.063) — not claimed |
+| parse (control) | 0.133/0.134/0.137 | 0.133/0.134/0.137 | 1.000x (0.971-1.029) |
+| mat parse+materialize+free (control) | 0.924/0.943/0.987 | 0.917/0.943/0.979 | 1.006x (0.977-1.039) |
+
+serialbench-c (the issue's harness; ryml v0.7.2 / yyjson 0.13.0 pins;
+non-LTO libs both sides — Apple ld's libLTO cannot read LLVM 22 bitcode;
+5 interleaved runs each; the load bursts show as the max of each range):
+
+| row (medium = users) | base | cut | referee |
+|---|---|---|---|
+| json generation | 1.089-1.293 ms (773-918 ips) | **0.460-0.483 ms (2072-2172 ips)** | yyjson 0.151 ms (6623 ips) |
+| json parsing | 0.134-0.161 ms | 0.134-0.142 ms | yyjson 0.091 ms (10989 ips) |
+
+The json generation gap to yyjson: 7.2-8.6x -> **3.0-3.2x**. (The yaml
+referee rows ran under +/-2x bursts on IDENTICAL code — ryml medium 17.3
+vs 5.3 ms base-vs-cut — and are not reportable; cut 4 re-measures them.)
+
+The matrix (`--json-emit-shape json-users`, ~6.6 MB out, best-of-400,
+LTO): the HOT loop on a never-materialized document is the one trade —
+base 532-541 MB/s (12.2-12.4 ms; its first iteration materialized, then
+the tree walk) vs cut 386-403 MB/s (16.4-17.1 ms): the tape walk
+RE-DERIVES the per-string facts on every call (`sample`: walk loop 26%,
+`tq_resolve` 19% — `yep_scan_json_clean` is a byte loop — memcpy calls
+for the token copies 21%, the float spelling strtod+d2s 17% shared with
+the tree walk). A consumer that re-serializes without touching the tree
+pays 0.72-0.75x per call past the first; a consumer that touches the tree
+gets the unchanged tree walk (the `ser` row). The harness now measures
+what its comment always claimed — `bench_json_emit` builds the DOM
+explicitly — and carries the generation lane as its own leg
+(`json gen`: parse -> serialize_json -> free), where the route acts.
+
+### Parity and gates
+
+FNV-1a64 + length over 11 serialize faces, base vs cut, byte-identical on
+every corpus: 224 synthetic files (depth 1..1001, keys 1000..5000, every
+JSON escape in four positions, the number edges, 1 MB escaped spans, a
+16 MiB token), JSONTestSuite (318), yaml-test-suite (351), psych-pure
+(67), the libyaml snapshots (1089), jsonschema (52), the fuzz corpora
+(1016), ruby-json's fixtures + minefield (669), libfyaml's emitter
+examples (185), simdjson's (4), the serialbench fixtures; the in-process
+route differential (tape-route bytes == DOM-route bytes per document) is
+0 everywhere; a doc-shape probe counted every lazy document answered,
+none declined. The same sweep under Debug+ASan+UBSan+LSan: zero reports.
+Release ctest 838/838; ASan ctest 837/838 — the one red is
+`JsonHpp.Errors`, a local toolchain case (a bare throw/catch against the
+BASELINE lib aborts identically under Homebrew LLVM 22's
+`-fsanitize=address,undefined` and catches under ASan-only; CI's
+macos-15 job is green on the base SHA). `leaks --atExit` x3 on the lane:
+0 leaks. clang-format clean. New unit suite `TapeJsonRoute` (6 cases):
+the route's reach, the pair scratch, pretty = generic path, the
+column-primary decline, nine decline shapes (routed bytes == the tree
+walk's, NULL on both sides where the materializer rejects), the depth
+bound (256 rides the route, 300 declines).
+
+Pre-existing, both builds identical, NOT this cut's: a JSON key > 1022
+source bytes is a parse error (the simple-key law); lone surrogates
+reject; a >= 16 MiB string token serializes as a 1-char string (the
+24-bit len field — `YEP_T_CONT` is defined in tape.h but emitted nowhere,
+and its value collides with `YEP_T_MAP_OPEN`); the materializer's string
+arm reads `lens[]` unchecked; `test/fuzz/corpus/parse/deep-value-chain.bin`
+overflows the 8 MB main stack in engine.c's recursion under Debug+ASan
+frames.
+
+### Verdict
+
+KEPT. The generation lane is 2.54x (interleaved) / 2.4-2.7x (serialbench-c),
+the issue's json generation row 773-918 -> 2072-2172 ips, yyjson gap
+6.9x -> ~3.1x. Remaining on this lane: the tape walk's own copies (the
+21% memcpy-call share — cut 3), `yep_scan_json_clean` as a byte loop (the
+SSOT kernel; helps the materializer too), and `dom_from_tape`'s missing
+pre-size (cut 2: every tree consumer still pays nine doublings). The
+YAML row (cut 4) is untouched here and needs a quiet box to measure.

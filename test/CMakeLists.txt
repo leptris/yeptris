@@ -65,6 +65,7 @@ add_executable(test_unit
     unit/test_validate_output.cpp
     unit/test_tape.cpp
     unit/test_ytape.cpp
+    unit/test_tape_json.cpp
     unit/test_plan.cpp
     unit/test_cbor.cpp
     unit/test_cbor_marshal.cpp

@@ -629,6 +629,16 @@ Result bench_json_emit(const Corpus& c, int iters) {
     if (d == NULL) {
         return {c.name + " (json emit)", 0, 0, c.data.size()};
     }
+    /* the pre-built DOM the contract names: build it here. #1815's
+     * flat-tape route answers serialize_json from the records while the
+     * document is un-materialized (and re-derives the per-string facts
+     * every call), so an implicit first-iteration materialization would
+     * measure that lane on the first call and the tree walk after — the
+     * generation leg below carries the un-materialized lane instead */
+    if (yeptris_document_root(d, 0) == NULL) {
+        yeptris_document_free(d);
+        return {c.name + " (json emit)", 0, 0, c.data.size()};
+    }
     double best_ms = 1e9;
     size_t len = 0;
     for (int i = 0; i < iters; i++) {
@@ -649,6 +659,36 @@ Result bench_json_emit(const Corpus& c, int iters) {
     yeptris_document_free(d);
     double mb = (double)len / (1024.0 * 1024.0);
     return {c.name + " (json emit)", best_ms > 0 ? mb * 1000.0 / best_ms : 0, best_ms, len};
+}
+
+/* The JSON GENERATION leg (#1815): parse_json -> serialize_json -> free
+ * per iteration, the serialbench generation row's shape. On a lazy JSON
+ * document this is the flat-tape route's lane — the tree is never
+ * built — against the materialization the tree walk paid before it.
+ * MB/s rides the OUTPUT length (the write lane's expansion is part of
+ * its job). JSON corpora only. */
+Result bench_json_generate(const Corpus& c, int iters) {
+    double best_ms = 1e9;
+    size_t len = 0;
+    for (int i = 0; i < iters; i++) {
+        auto t0 = clk::now();
+        YeptrisStatus st;
+        YeptrisDocument d = yeptris_parse_json(c.data.data(), c.data.size(), &st);
+        char* s = (d != NULL && st == YEPTRIS_OK) ? yeptris_serialize_json(d, &len) : NULL;
+        auto t1 = clk::now();
+        if (s == NULL) {
+            yeptris_document_free(d);
+            return {c.name + " (json gen)", 0, 0, c.data.size()};
+        }
+        free(s);
+        yeptris_document_free(d);
+        double m = ms_of(t0, t1);
+        if (m < best_ms) {
+            best_ms = m;
+        }
+    }
+    double mb = (double)len / (1024.0 * 1024.0);
+    return {c.name + " (json gen)", best_ms > 0 ? mb * 1000.0 / best_ms : 0, best_ms, len};
 }
 
 #if defined(YEP_BENCH_LIBYAML)
@@ -1319,6 +1359,8 @@ int main(int argc, char** argv) {
             if (c.name == argv[i + 1]) {
                 Result r = bench_json_emit(c, 400);
                 printf("%s: json emit %.2f MB/s (%.2f ms)\n", c.name.c_str(), r.mb_s, r.ms);
+                Result g = bench_json_generate(c, 400);
+                printf("%s: json gen %.2f MB/s (%.2f ms)\n", c.name.c_str(), g.mb_s, g.ms);
                 return 0;
             }
         }
@@ -1476,6 +1518,24 @@ int main(int argc, char** argv) {
             continue;
         }
         Result r = bench_json_emit(c, full ? 9 : 5);
+        char row[128];
+        snprintf(row, sizeof(row), "| %s | %.2f |\n", c.name.c_str(), r.mb_s);
+        printf("%s", row);
+        md_h2h += row;
+    }
+
+    /* #1815: the json generation leg — the lane the flat-tape route
+     * owns (parse -> serialize_json -> free on a lazy document). */
+    printf(
+        "\n# json generation leg: parse -> serialize_json -> free (#1815, output MB/s, best-of)\n\n"
+        "| shape | json gen MB/s |\n|---|---|\n");
+    md_h2h += "\n# json generation leg: parse -> serialize_json -> free (#1815, output MB/s, "
+              "best-of)\n\n| shape | json gen MB/s |\n|---|---|\n";
+    for (const Corpus& c : corpora) {
+        if (c.name != "json-doc" && c.name != "json-users") {
+            continue;
+        }
+        Result r = bench_json_generate(c, full ? 9 : 5);
         char row[128];
         snprintf(row, sizeof(row), "| %s | %.2f |\n", c.name.c_str(), r.mb_s);
         printf("%s", row);
