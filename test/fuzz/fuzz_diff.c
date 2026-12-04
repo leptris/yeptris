@@ -25333,6 +25333,175 @@ static int yd_anchor_keymap_splice(const char* ydump, const char* ldump) {
     return yi >= ylen && li >= llen;
 }
 
+/* ---- the anchor-family composition verifier (the r425 nightly, run
+ * 47370060464, head d278332a, crash-386de6e5a4c5b22ed91d52832bbfe3ebbe4ffada,
+ * 18 bytes: "- ::\"\n- &g:\"\n- &g:", MS 1 CopyPart-) ---------------------
+ *
+ * THE FAMILY, NOT THE UNIT. The chain r419 -> r422 -> r423 -> r424 -> r425 is
+ * ONE family filled a line shape per round while the fuzzer permutes the
+ * lines: a block-sequence entry whose anchor name glues a colon ("&g:",
+ * "&g::=VA\"", "&I:e") -- libyaml's 1.1 anchor set truncates the name at the
+ * ':' (yd_anchor_name_charset_divergence's law), its column-0 anchor eat
+ * turns the remainder into a KEY (yd_anchor_keymap_splice's law), and the
+ * truncation's residual glues a follower quote (the
+ * yd_anchor_glued_follower_divergence law). Each arm verifies ONE site
+ * through its own split copy, so a document carrying two sites of different
+ * shapes defeats every arm at once: the charset gate's plain-continuation
+ * model lets line 1's "::\"" plain ride over line 2 (measured this round:
+ * the gate declines, amps=0, no copy is ever built) and the glued follower
+ * splits the FIRST '&' only (its copy leaves line 3's "&g:" riding). The
+ * r424 leg -- the split copy verified by the sibling arms -- is the TWO-line
+ * case of the general law:
+ *
+ *   A block sequence of single-entry lines is DUMP-LINEAR over its lines:
+ *   each engine's whole-document dump is exactly the sequence frame around
+ *   the concatenation of the per-line event blocks (line i parsed ALONE,
+ *   as its own document, with the line break it carried). When that holds
+ *   AND every line ALONE is a family member -- EQUAL (an inert line: "::\""
+ *   alone diverges nowhere), a zero-event line (a blank line, or one both
+ *   engines read alone as an empty document: a whole-line comment), or DIFFER
+ *   claimed by the charset / keymap-splice / glued-follower arms -- the
+ *   whole document's divergence IS the per-line divergences side by side,
+ *   each already carried, and the composition is claimed; line count, order
+ *   and which family line shape appears are irrelevant by construction.
+ *
+ * THE DECLINE DISCIPLINE (the firewall): any line whose lone reading is not
+ * a family member -- a DIFFER no family arm claims, a split (one engine
+ * rejecting; an alias to an anchor an earlier line defined has no lone
+ * reading), a both-error, a scalar/mapping root -- declines the document;
+ * any document whose whole dump is not the concatenation -- a line whose
+ * reading depends on its neighbours (a fold, a plain continuation, a block
+ * scalar, a multi-document stream) -- declines; the per-line claimants are
+ * the three family arms ONLY (another arm's line is another family's
+ * composition). So an unrelated divergent line spliced into a family
+ * document stays RED (the control waiver-neg-anchor-family-r425.bin), and so
+ * does a mutant that breaks a line's lone classification (the r425 battery).
+ * A unit-specific arm would only buy the next round; this law covers the
+ * family. Comparator carry only, no engine change. */
+#define YD_AF_MAX_LINES 64
+#define YD_AF_MAX_BYTES 8192
+
+/* The one-sequence document frame "+STR\n+SEQ\n" ... "-SEQ\n-STR\n": the
+ * span between is the entry events. 0 when the dump is not a sequence
+ * document (a scalar/mapping root, an empty stream, several documents, a
+ * parse failure). */
+static int yd_af_seq_frame(const char* dump, size_t* entry_off, size_t* entry_len) {
+    static const char open_[] = "+STR\n+SEQ\n";
+    static const char close_[] = "-SEQ\n-STR\n";
+    if (dump == NULL) {
+        return 0;
+    }
+    size_t n = strlen(dump);
+    size_t ol = sizeof(open_) - 1;
+    size_t cl = sizeof(close_) - 1;
+    if (n <= ol + cl || memcmp(dump, open_, ol) != 0 || memcmp(dump + n - cl, close_, cl) != 0) {
+        return 0;
+    }
+    *entry_off = ol;
+    *entry_len = n - ol - cl;
+    return 1;
+}
+
+static int yd_anchor_family_composition_divergence(const uint8_t* data, size_t size,
+                                                   const char* ydump, const char* ldump) {
+    if (ydump == NULL || ldump == NULL || size > YD_AF_MAX_BYTES) {
+        return 0;
+    }
+    /* gate: both engines read ONE block sequence (the family's document
+     * shape) -- a cheap frame check before any per-line parse */
+    size_t yo = 0;
+    size_t yl = 0;
+    size_t lo = 0;
+    size_t ll = 0;
+    if (!yd_af_seq_frame(ydump, &yo, &yl) || !yd_af_seq_frame(ldump, &lo, &ll)) {
+        return 0;
+    }
+    /* the per-line walk: each line is the bytes through its line break (a
+     * final line without one is read at EOF exactly as in the document; a
+     * trailing break after the last line opens no empty extra line) */
+    size_t ypos = yo;
+    size_t lpos = lo;
+    int lines = 0;
+    int differing = 0;
+    size_t start = 0;
+    for (size_t i = 0; i <= size; i++) {
+        if (i < size && data[i] != '\n') {
+            continue;
+        }
+        if (i == size && start == size) {
+            break;
+        }
+        const uint8_t* ln = data + start;
+        size_t ln_len = (i - start) + ((i < size) ? 1u : 0u);
+        start = i + 1;
+        lines++;
+        if (lines > YD_AF_MAX_LINES || ln_len == 0) {
+            return 0;
+        }
+        /* a blank line (blanks/tabs and its break only) is a zero-event
+         * member -- the linearity check below still requires the whole span
+         * to be exactly the other lines' events, so a blank line one engine
+         * reads as content keeps the document red (libyaml alone rejects a
+         * whitespace-only DOCUMENT, so this is a byte test, not a parse) */
+        int blank = 1;
+        for (size_t b = 0; b < ln_len; b++) {
+            if (ln[b] != ' ' && ln[b] != '\t' && ln[b] != '\r' && ln[b] != '\n') {
+                blank = 0;
+                break;
+            }
+        }
+        if (blank) {
+            continue;
+        }
+        char* yd = NULL;
+        char* ld = NULL;
+        yd_verdict v = yd_diff_classify((const char*)ln, ln_len, &yd, &ld);
+        if (yd != NULL && ld != NULL && strcmp(yd, "+STR\n-STR\n") == 0 &&
+            strcmp(ld, "+STR\n-STR\n") == 0) {
+            /* a line both engines read ALONE as an EMPTY document (a
+             * whole-line comment) is a zero-event member by the same
+             * linearity law as the blank line above */
+            free(yd);
+            free(ld);
+            continue;
+        }
+        int member = 0;
+        if (v == YD_EQUAL) {
+            member = 1; /* the inert family line */
+        } else if (v == YD_DIFFER) {
+            /* the family's per-line claimants, each on the line ALONE */
+            member = yd_anchor_name_charset_divergence(ln, ln_len, yd, ld) ||
+                     yd_anchor_keymap_splice(yd, ld) ||
+                     yd_anchor_glued_follower_divergence(ln, ln_len, yd, ld);
+            differing += member;
+        }
+        int linear = 0;
+        size_t yen = 0;
+        size_t len_ = 0;
+        if (member) {
+            /* the line's lone entry events must be the document's next
+             * entry events on BOTH engines (dump-linearity) */
+            size_t ye = 0;
+            size_t le = 0;
+            if (yd_af_seq_frame(yd, &ye, &yen) && yd_af_seq_frame(ld, &le, &len_) && yen > 0 &&
+                len_ > 0 && ypos + yen <= yo + yl && lpos + len_ <= lo + ll) {
+                linear = memcmp(ydump + ypos, yd + ye, yen) == 0 &&
+                         memcmp(ldump + lpos, ld + le, len_) == 0;
+            }
+            ypos += yen;
+            lpos += len_;
+        }
+        free(yd);
+        free(ld);
+        if (!member || !linear) {
+            return 0;
+        }
+    }
+    /* the whole span consumed on both engines, at least two lines, and at
+     * least one diverging member (an all-inert document never DIFFERs) */
+    return lines >= 2 && differing >= 1 && ypos == yo + yl && lpos == lo + ll;
+}
+
 /* ---- the r361 tag-soup composition gray (the nightly's run
  * 45066041954, main d90ffbc4, crash-1f709c41ac13d656c4c6a641201adc458d0
  * a4892) -------------------------------------------------------------
@@ -26110,7 +26279,8 @@ static void probe_one(const uint8_t* data, size_t size) {
          yd_header_glued_comment_divergence(data, size, ydump, ldump) ||
          yd_nonspecific_tag_divergence(data, size, ydump) ||
          yd_r361_tag_soup_gray(data, size, ydump, ldump) ||
-         yd_r384_quoted_ps_blank_divergence(data, size, ydump, ldump));
+         yd_r384_quoted_ps_blank_divergence(data, size, ydump, ldump) ||
+         yd_anchor_family_composition_divergence(data, size, ydump, ldump));
     /* the glued-comment x flow-'?' split ("{?#}", the PR #894 session's
      * second candidate): libyaml's KEY-token-plus-comment-glue reading
      * REJECTS what yeptris's suite-pinned plain-'?' law accepts — a

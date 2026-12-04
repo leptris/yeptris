@@ -12399,6 +12399,182 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-charset-keymapsplice-r424-artifact.bin
     )
 
+    # r425 (issue #1841, nightly run 47370060464, head d278332a): the
+    # anchor-family COMPOSITION — carry the family, not the unit. The
+    # 18-byte three-line unit "- ::\"\n- &g:\"\n- &g:" is the r424 pair
+    # behind one more line: each line ALONE is an already-carried face
+    # (line 1 inert; lines 2 and 3 the charset truncation / the
+    # keymap splice plus the glued follower) and only the composition
+    # was red — the charset gate's plain-continuation model lets line
+    # 1's plain ride over line 2 (no split copy is ever built) and the
+    # glued follower splits the first '&' only. The r424 leg (a split
+    # copy verified by the sibling arms) is the two-line case of the
+    # general law, yd_anchor_family_composition_divergence: a block
+    # sequence of single-entry lines is DUMP-LINEAR over its lines
+    # (each engine's whole dump is the sequence frame around the
+    # concatenation of the per-line-alone dumps), and when every line
+    # ALONE is a family member — EQUAL, or DIFFER claimed by the charset
+    # / keymap-splice / glued-follower arms — the whole document's
+    # divergence IS the per-line divergences side by side. Any line not
+    # claimed alone, any split, any non-linear whole declines (an
+    # unrelated divergent line spliced into a family document stays
+    # red: waiver-neg-anchor-family-r425.bin, carried by the
+    # family-classify N-phase and kept out of the comparator snapshot
+    # by its own glob). Pins: the artifact plus 23 synthetic
+    # permutations of the family's line shapes (2–6 lines: pairs,
+    # triples, quads, quins, sixes; one shape repeated; the artifact's
+    # order permutations; the r424 unit behind an inert line; the
+    # keymap-only and trailing-LF spellings) — 18 were red on the
+    # parent, 6 were already carried and stay claimed. The generator
+    # (seed 425) measured 1139 shapes: 50 red -> claimed, 1065 already
+    # carried, 24 agreeing, none newly red. All anchor-family-r425-*
+    # named: they ride their own `anchor-family-r425-*` glob out of the
+    # diff leg's snapshot (the chain grows by the family glob and the
+    # control's).
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-001.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-pair-alias
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-002.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-pair-eq-alias
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-003.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-pair-tag
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-004.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-pair-qmark
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-005.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-pair-tag-keymap
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-006.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-triple-names
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-007.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-triple-mixed
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-008.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-quad-mixed
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-009.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-quad-inert
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-010.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-quint
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-011.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-quint-alias
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-012.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-six-shuffle
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-013.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-six-extend
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-014.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-six-names
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-015.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-repeat-quote
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-016.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-repeat-keymap
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-017.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-repeat-alt
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-018.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-order-132
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-019.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-order-231
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-020.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-order-321
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-021.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-r424-plus-lead
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-022.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-keymap-only
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-023.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r425-anchor-family-trailing-lf
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-024.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
