@@ -60,7 +60,26 @@ static const char* probe_id = NULL;
  * implicit root-map key, and the removal twin splits on both engines
  * (the anchored empty key on libyaml, the colon-riding plain on
  * yeptris), so both earlier bars miss and the arm derives the root-map
- * spelling instead. */
+ * spelling instead. The r421 drill's proactive find (issue #1817, the
+ * r421 round's instruments on main 78755b85) measured this arm's own
+ * UTF-8 COMPOSITION red on both sides of the r421 patch: the r226
+ * line-start law COMPOSED with the plain LS/PS fold (r56) or with a
+ * MID-PLAIN-FOLD mark -- the 16-byte "BOM BOM <NEL> BOM a<PS>a"
+ * (yeptris "=VAL : <BOM> <BOM>a a", libyaml "=VAL : a<PS>a") and its
+ * 97-byte grown form, the exact UTF-8 re-spelling of the r421 artifact.
+ * MEASURED at the gate: the removal is PURE on libyaml for the floor
+ * (both marks were line-start eats) but yeptris's dump of the removal
+ * folds the PS to a space where libyaml's original keeps the raw triple
+ * (the r56 law) -- ydump2 != ldump; on the grown form the removal is
+ * IMPURE as well (it deletes the mid-fold mark libyaml KEEPS --
+ * scan_to_next_token never re-enters mid-token), and the r364/r365
+ * spellings and the indent twin decline on the extra events. The
+ * relation that holds on every measured face is the r421 arm's own
+ * skeleton law: libyaml's dump equals yeptris's with STRICTLY FEWER
+ * marks once the marks, the spaces, and -- when the input carries one --
+ * the raw LS/PS triples drop from both (the fold-space <-> raw-triple
+ * site is the r56 law on both sides). The SKELETON twin below rides it
+ * as the last fallback, gated on the same line-start feature. */
 static int yd_bom_line_start_divergence(const uint8_t* data, size_t size, const char* ydump,
                                         const char* ldump) {
     /* the 3-byte BOM + one follower byte is a legal member (the
@@ -71,6 +90,7 @@ static int yd_bom_line_start_divergence(const uint8_t* data, size_t size, const 
         return 0;
     }
     int feature = 0;
+    int lsps_data = 0; /* the input carries an LS/PS triple (the r421 gate) */
     unsigned char* sub = malloc(size + 1);
     if (sub == NULL) {
         return 0;
@@ -103,6 +123,7 @@ static int yd_bom_line_start_divergence(const uint8_t* data, size_t size, const 
                    (data[i + 2] == 0xA8 || data[i + 2] == 0xA9)) {
             sub[o++] = data[++i]; /* LS/PS: line starts too */
             sub[o++] = data[++i];
+            lsps_data = 1;
             line_start = 1;
         } else {
             line_start = 0;
@@ -329,6 +350,76 @@ static int yd_bom_line_start_divergence(const uint8_t* data, size_t size, const 
     free(ydump2);
     free(ldump2);
     free(sub2);
+    if (known) {
+        return 1;
+    }
+    /* the SKELETON twin (the r421 drill's proactive find, issue #1817): the
+     * r421 arm's skeleton relation in its UTF-8 spelling -- the removal
+     * twin cannot carry a COMPOSED face (a PS fold site the removal
+     * leaves raw on libyaml's side, a mid-fold mark libyaml keeps), but
+     * the two carried laws add up to exactly one relation on the dumps:
+     * libyaml's dump is yeptris's with STRICTLY FEWER marks once every
+     * mark, every space (the fold spaces adjacent to the eaten marks),
+     * and -- when the input carries an LS/PS triple -- every raw LS/PS
+     * triple (the r56 plain law's site: yeptris's fold space against
+     * libyaml's raw triple) drop from both. Nothing else may differ: a
+     * structural eat (a mark-exposed indicator), a different fold
+     * count, or any content byte still length- or byte-mismatches. The
+     * measured floors: 16 bytes "BOM BOM <NEL> BOM a<PS>a" (yeptris
+     * "=VAL : <BOM> <BOM>a a", libyaml "=VAL : a<PS>a", 2 vs 0 marks)
+     * and the 97-byte re-spelling of the r421 artifact (5 vs 3 marks);
+     * the NEL-only mid-fold spelling rides the same relation with no
+     * LS/PS triple to strip. Comparator carry only, no engine change
+     * (the r226/r421 precedent). */
+    {
+        size_t yn = strlen(ydump);
+        size_t ln = strlen(ldump);
+        char* ys = malloc(yn + 1);
+        char* ls = malloc(ln + 1);
+        if (ys != NULL && ls != NULL) {
+            size_t yo = 0;
+            int yb = 0;
+            for (const char* q = ydump; *q != '\0'; q++) {
+                if ((unsigned char)q[0] == 0xEF && (unsigned char)q[1] == 0xBB &&
+                    (unsigned char)q[2] == 0xBF) {
+                    q += 2;
+                    yb++;
+                    continue;
+                }
+                if (lsps_data && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+                    ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
+                    q += 2; /* the r56 site drops like the space (the r421 strip) */
+                    continue;
+                }
+                if (*q != ' ') {
+                    ys[yo++] = *q;
+                }
+            }
+            ys[yo] = '\0';
+            size_t lo2 = 0;
+            int lb = 0;
+            for (const char* q = ldump; *q != '\0'; q++) {
+                if ((unsigned char)q[0] == 0xEF && (unsigned char)q[1] == 0xBB &&
+                    (unsigned char)q[2] == 0xBF) {
+                    q += 2;
+                    lb++;
+                    continue;
+                }
+                if (lsps_data && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+                    ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
+                    q += 2; /* the r421 strip, libyaml's side */
+                    continue;
+                }
+                if (*q != ' ') {
+                    ls[lo2++] = *q;
+                }
+            }
+            ls[lo2] = '\0';
+            known = (yb > lb && yo == lo2 && memcmp(ys, ls, lo2) == 0);
+        }
+        free(ys);
+        free(ls);
+    }
     return known;
 }
 
@@ -1513,6 +1604,114 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
                     }
                 }
             }
+        }
+    }
+    /* the EXPOSED-TOKEN twin (the r421 drill's proactive find, issue
+     * #1817, the `!`-tag face measured RED on main 78755b85 on both
+     * sides of the r421 patch): "mark<BOM><NEL><BOM>!<PS>a" (yeptris
+     * "=VAL : <BOM> <BOM>! a", libyaml "=VAL : a") and its glued form
+     * "mark<BOM><NEL><BOM>!a" (libyaml "=VAL : <!a> "). Both marks are
+     * column-0 eats (the first after the mark, the second behind the
+     * NEL) and the EncodingTwin equality HOLDS, so libyaml's scanner
+     * starts its FIRST token at the `!` -- the tag indicator takes
+     * power, the non-specific `!` (a break or a blank follows) drops
+     * from the dump, and a glued suffix renders as the `<!a>` prop on
+     * an empty scalar. yeptris keeps the marks as content, so the `!`
+     * loses its indicator power and rides the plain -- the skeletons
+     * differ by exactly the indicator (`!a` against `a`), which the
+     * strip compare cannot reach, and the r243 family arm's r300
+     * structural-tail pass models only `-`/`?` AT EOF (here the `!`
+     * has a follower). The UTF-8 spelling is the removal arm's (its
+     * removal is pure and both engines read `!<PS>a` alike); this is
+     * that relation in the catch-121 form this arm's header states:
+     * rewrite the input to the stream libyaml's SCANNER consumed --
+     * drop every mark of the LEADING RUN that sits at column 0 (the
+     * first unit after the mark is column 0, a break resets it, a kept
+     * mark advances it; the run is marks, breaks and blanks only, so
+     * the scanner is between tokens throughout) -- and require yeptris's
+     * reading of that to equal libyaml's original dump byte for byte.
+     * The run ends at the first token unit (a kept mark included, from
+     * where the scanner is mid-token and libyaml keeps its own marks),
+     * so every later unit rides verbatim: any other divergence in the
+     * input (a fold the engines spell differently, a mark libyaml kept
+     * and the run dropped) still mismatches and declines. MEASURED on
+     * the family (the r422 matrix): every `!` face (BE and LE; PS,
+     * blank, glued, LF, EOF, a quoted value, a suffix, verbatim
+     * `!!str`), the spaced `- a` / `? a` wrappers (the r300 law's
+     * non-EOF spelling) and the plain-content controls ride it; the
+     * break-led `-`/`?`/`&`/`*`/quotes/brackets stay SPLIT (never
+     * red). THE A/B: libfyaml 04e0b58 reads the UTF-8 spelling of
+     * both tag faces the YEPTRIS way on its 1.2 AND 1.1 passes (the
+     * one plain "<BOM> <BOM>!<PS>a" / "<BOM> <BOM>!a" -- the marks
+     * as content, the `!` as plain text; the r318 dual-consensus
+     * face), so libyaml's column-0 strip stays its own ledgered r226
+     * deviation; the suite is silent (no BOM tests at the da267a5c
+     * pin, the r364/r421 precedent). Comparator carry only, no engine
+     * change (the r226/r421 precedent). */
+    if (!known && yok2 && ydump2 != NULL && strcmp(ydump2, ydump) == 0) {
+        size_t nunits = size / 2;
+        unsigned char* sub3 = malloc(size * 3);
+        if (sub3 != NULL) {
+            size_t o3 = 0;
+            size_t u3;
+            int col = 0;   /* libyaml's mark.column inside the leading run */
+            int eaten = 0; /* at least one column-0 mark dropped */
+            sub3[o3++] = 0xEF;
+            sub3[o3++] = 0xBB;
+            sub3[o3++] = 0xBF;
+            for (u3 = 1; u3 < nunits; u3++) {
+                unsigned char hi = be ? data[u3 * 2] : data[u3 * 2 + 1];
+                unsigned char lo = be ? data[u3 * 2 + 1] : data[u3 * 2];
+                unsigned cp = (unsigned)hi << 8 | lo;
+                if (cp == 0xFEFF) {
+                    if (col == 0) {
+                        eaten = 1;
+                        col = 1; /* the column-0 skip (the r226 law) */
+                        continue;
+                    }
+                    break; /* a kept mark opens the token: the run ends */
+                }
+                if ((hi == 0x00 && (lo == 0x0A || lo == 0x0D || lo == 0x85)) ||
+                    (hi == 0x20 && (lo == 0x28 || lo == 0x29))) {
+                    col = 0; /* the break resets the column */
+                } else if (cp == 0x20) {
+                    col++; /* a blank advances the column */
+                } else {
+                    break; /* the first token unit */
+                }
+                if (cp < 0x80) {
+                    sub3[o3++] = (unsigned char)cp;
+                } else if (cp < 0x800) {
+                    sub3[o3++] = (unsigned char)(0xC0 | (cp >> 6));
+                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
+                } else {
+                    sub3[o3++] = (unsigned char)(0xE0 | (cp >> 12));
+                    sub3[o3++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
+                }
+            }
+            for (; u3 < nunits; u3++) {
+                unsigned char hi = be ? data[u3 * 2] : data[u3 * 2 + 1];
+                unsigned char lo = be ? data[u3 * 2 + 1] : data[u3 * 2];
+                unsigned cp = (unsigned)hi << 8 | lo;
+                if (cp < 0x80) {
+                    sub3[o3++] = (unsigned char)cp;
+                } else if (cp < 0x800) {
+                    sub3[o3++] = (unsigned char)(0xC0 | (cp >> 6));
+                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
+                } else {
+                    sub3[o3++] = (unsigned char)(0xE0 | (cp >> 12));
+                    sub3[o3++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
+                }
+            }
+            if (eaten) {
+                int yok3 = 0;
+                char* ydump3 = yd_sem_dump((const char*)sub3, o3, &yok3);
+                known = (yok3 && ydump3 != NULL && strcmp(ydump3, ldump) == 0);
+                free(ydump3);
+            }
+            free(sub3);
         }
     }
     free(ydump2);

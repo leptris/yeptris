@@ -12227,6 +12227,108 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-lsps-fold-r421-nolsps.bin
     )
 
+    # r422 (issue #1817, the r421 drill's proactive find: three latent
+    # siblings of the r421 composition measured RED under the standalone
+    # harness on main 78755b85 and on 35f3d1f9, pre and post the r421
+    # patch). Two BOM arms carry; the r243 r359 eaten rule's conservative
+    # decline (sibling 2) is left as measured -- no red by itself.
+    # (1) The UTF-8 spelling of the r421 composition, owner
+    # yd_bom_line_start_divergence. MEASURED at the gate: the 16-byte
+    # floor "BOM BOM <NEL> BOM a<PS>a" (yeptris "=VAL : <BOM> <BOM>a a",
+    # libyaml "=VAL : a<PS>a") has a PURE removal on libyaml but
+    # yeptris's removal dump folds the PS where libyaml's original keeps
+    # the raw triple (the r56 law); the 97-byte re-spelling of the r421
+    # artifact's removal is IMPURE too (it deletes the mid-fold mark
+    # libyaml keeps); the NEL-only mid-fold spelling rides the impurity
+    # alone. The r364/r365 spellings and the indent twin decline. The
+    # arm's SKELETON twin now rides the r421 relation as its last
+    # fallback: libyaml's dump equals yeptris's with strictly fewer marks
+    # once the marks, the spaces, and -- when the input carries one --
+    # the raw LS/PS triples drop from both. Pins: the floor, its LS twin,
+    # the artifact, the 26-byte NEL mid-fold spelling, and the 15-byte
+    # NEL floor (claimed by the removal arm on both sides -- the gate's
+    # scope control).
+    # (2)+(3) The `!`-tag face in UTF-16 (the UTF-16 BOM arm, extended):
+    # "mark<BOM><NEL><BOM>!<PS>a" (yeptris "=VAL : <BOM> <BOM>! a",
+    # libyaml "=VAL : a") and "mark<BOM><NEL><BOM>!a" (libyaml "<!a> ").
+    # MEASURED: feature=1, the EncodingTwin equality HOLDS, the strip
+    # compare differs by exactly the indicator (`!a` against `a`), r243's
+    # walk declines and its r300 structural-tail pass models `-`/`?` at
+    # EOF only. The arm's EXPOSED-TOKEN twin rewrites the input to the
+    # stream libyaml's scanner consumed (the leading run's column-0 marks
+    # dropped) and requires yeptris's reading of that to equal libyaml's
+    # original dump. Pins: the 8-byte floor "mark<NEL><BOM>!" (BE) and
+    # its LE twin, the 10-byte glued floor "mark<NEL><BOM>!a", both
+    # filed artifact shapes, and the 10-byte exposed-seq wrapper
+    # "mark<NEL><BOM>- SP" (the r300 law's non-EOF spelling, red in
+    # UTF-16 before this round). All BOM-named: the standing `bom-*` /
+    # `*utf16*` comparator globs keep them out of the diff leg's snapshot.
+    add_test(
+        NAME fuzz-diff-r422-bomu8-lsps-fold-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-u8-lsps-fold-r422-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomu8-lsps-fold-ls-twin
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-u8-lsps-fold-r422-ls-twin.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomu8-lsps-fold-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-u8-lsps-fold-r422-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomu8-nel-midfold
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-u8-nel-midfold-r422.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomu8-lsps-fold-nolsps
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-u8-lsps-fold-r422-nolsps.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomutf16-bangtag-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-bangtag-r422-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomutf16-bangtag-le-twin
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-bangtag-r422-le-twin.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomutf16-bangtag-glued
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-bangtag-r422-glued.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomutf16-bangtag-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-bangtag-r422-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomutf16-bangtag-glued-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-bangtag-r422-glued-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r422-bomutf16-exposed-dash
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-exposed-dash-r422.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
