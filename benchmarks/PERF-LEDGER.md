@@ -4493,3 +4493,88 @@ KEPT. Remaining on the walk: the float spelling (strtod+d2s, 17%,
 shared with the tree walk) and the fact re-derivation itself (a
 parse-time clean bit per string record would need the tape record
 format — the owner of that format is TODO.max-perf/07).
+### 2026-12-04 — the JSON tape's non-ASCII content: content, not a route (#1818)
+
+WIN: WIDE 4.3x -> 1.14x, ALLWIDE 4.9x -> 2.1x, ASCII inside the band.
+Front: the strict tape entry's fused columns walk was ASCII-only by
+contract — one byte >= 0x80 anywhere rejected the WHOLE document to the
+strict sequence (`gate_scan` -> `yep_json_document` ->
+`yep_utf8_validate` -> the general `tape_walk`), the yeptris-ts#78
+drill's 3.3x wasm cliff, paid by every tape consumer.
+
+Profile (`prof_parts`: each pass alone, users document, HB clang 22,
+Release+LTO, min of 40; us):
+
+| pass | ASCII | WIDE | ALLWIDE |
+|---|---|---|---|
+| yeptris_parse_json_tape (whole) | 125.8 | 536.2 | 608.4 |
+| yep_json_document (the grammar pass) | 216.8 | 223.0 | 239.3 |
+| gate_scan | 11.5 | 0.0 | 0.0 |
+| yep_utf8_validate | 11.5 | 30.5 | 69.3 |
+| the general tape_walk (derived) | — | ~283 | ~300 |
+
+Four passes where the ASCII document pays one; the general walk alone is
+2.2x the fused columns walk for the SAME records (the fused walk rejects
+at byte ~30 on WIDE, so its share is ~0). What the fused walk needed
+from "clean" on the string path: only the strict sequence's UTF-8
+guarantee for borrowed spans — JSON's structural set is ASCII, so a high
+byte inside a string is content and the records (kind, offset, raw
+length) are charset-blind.
+
+Cuts (referee: `benchmarks/tape/bench_tape_charset`, the synthetic users
+document (186,583 B) and its WIDE / ALLWIDE / TABS twins, interleaved
+pairs, median of per-pair ratios; two rounds on a quiet box):
+
+| design | ASCII | WIDE/ASCII | ALLWIDE/ASCII | verdict |
+|---|---|---|---|---|
+| baseline (origin/main) | BAR | 4.1-4.3x | 4.7-5.5x | — |
+| A: hi mask off the reject, inline validate + a live first-hi variable | +21% | 1.07x | 1.19x | DEAD: the ASCII lane pays |
+| A + YEP_NOINLINE on the validator | +21% | 1.05x | 1.17x | DEAD: not an inlining cost |
+| E: ASCII test first, an inline "only hi before the quote" 2nd chance | +5..8% | 1.13x | 1.29x | DEAD: the 2nd chance's test costs ASCII |
+| **B (LANDED): rounds byte-identical, the quote_scan block validates** | +1.1-1.4% | **1.14x** | **2.10-2.12x** | kept |
+| H: B's settle out of line + SWAR rounds before the kernel | inside the band | 1.28x | 2.25x | DEAD: 3 masks/word lose to one vector call |
+| H'/H3: B's settle out of line (noinline / LTO's choice) | inside the band | 1.16-1.19x | 2.29-2.35x | DEAD: the call costs ALLWIDE ~0.2x for nothing on ASCII |
+
+B's ASCII read +1.5% in one loaded round and -2.6% in another (the
+within-binary WIDE/ASCII ratio is the load-robust verdict; the quiet-box
+referee above is the headline). The file-based referee (the serialbench
+users.json, the ts#78 document) agrees: WIDE 4.03-4.31x -> 1.14-1.21x,
+ALLWIDE 4.40-5.50x -> 1.98-2.15x across interleaved rounds.
+
+Landed: LSTR_SCAN's SWAR rounds keep their exact ASCII tests (a hi byte
+is still a reason for a round not to settle); everything they cannot
+settle — a span past 32 bytes, an escape or C0 in the window, non-ASCII
+content — settles in the quote_scan block: the close scan, the c0 sweep
+(now locating the content's first high byte) and ONE
+`yep_utf8_validate_span` from that byte to the close (encoding/ is the
+charset SSOT; the #742 DFA). Ill-formed content still REJECTS to the
+strict sequence, which re-derives the pinned verdict byte for byte
+(grammar first, then ENCODING at `yep_utf8_validate`'s byte) — only the
+fast route's acceptance grows.
+
+Parity: the records oracle (status + last-error text + FNV over
+kinds/offs/lens, the lenient face and the DOM tree hash beside it) over
+JSONTestSuite test_parsing + the fuzz parse corpus + the twins + 19 hand
+pins: BYTE-IDENTICAL before/after (1133 lines x 3 faces, rebased tree).
+The pinned encoding verdicts are unchanged (`["\xff"]` ENCODING at byte
+2, truncations at 3/4, overlongs at 2, surrogates at 3, > U+10FFFF at 3,
+the long-string and escaped arms the same); grammar keeps precedence;
+a high byte outside a string is still a grammar reject; TABS 2.3x (not
+this cut). Gates: Release ctest 844/844; Debug+ASan+UBSan 843/844 (the
+one failure is JsonHpp.Errors, the known local Homebrew-LLVM-22
+unwinding artifact — CI's Linux ASan/UBSan is the referee); zero
+sanitizer reports; leaks --atExit x3 = 0; clang-format LLVM 18 and 22
+clean; bench_matrix --quick before/after shows the YAML faces within the
+run noise (the cut touches only the JSON tape walk; the YAML engine's
+gate is shared code, untouched).
+
+What remains: (1) ALLWIDE at 2.1x — every non-ASCII string pays the
+settle's kernel call + sweep (~4 ns/string); the inline same-word settle
+(design E) fixes it and costs the ASCII lane — the lever is a
+layout-safe placement, not found in this round; (2) the DOM face
+(`yeptris_parse_json`'s lazy route runs the record walk with the same
+clean contract: 682 us vs 136 on WIDE, 5.0x) — the same validation
+applies plus `lazy_input_ascii` must flip with it; (3) TABS 2.3x (the
+strict sequence accepts tabs; the walk rejects them by routing only);
+(4) the lenient face's entry gate (one SIMD pass before the strict walk
+on every gated document).
