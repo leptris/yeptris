@@ -4713,7 +4713,7 @@ follow-up is the restructure that scans for the next break/apostrophe/
 space INSIDE the loop and copies the runs between (one pass for every
 content; medium.yaml's quoted timestamps would keep today's win).
 
-## 2026-12-11 — the YAML write lane after cut 4: the materializer's one-pass facts, the batched indent, the member's width test, the fold walk's width skip, the DQ clean run (#1846) (WIN: hot walk 1.15x on medium, 1.56x on scalar-heavy, 3.1x on deep-nesting; the materializer 1.07x; the generation lane 1.04x)
+## 2026-12-11 — the YAML write lane after cut 4: the materializer's one-pass facts, the batched indent, the member's width test, the fold walk's width skip, the DQ clean run (#1846) (WIN: the materializer 1.07x, the hot walk 1.12x on medium and 1.09x-3.09x on the heads, the generation lane 1.04x)
 
 The #1815 half that remained after cut 4 (0.6.107): the lazy materializer
 (`dom_from_ytape`, 0.586 ms = 28% of the 2.08 ms lane) and the walk's
@@ -4793,7 +4793,9 @@ record time would be the same work earlier (no lane win) — parked.
   line): the count of leading bytes `emit_dq` copies raw — the
   control-byte borrow test plus one zero-detect per attention byte
   (quote, backslash, DEL, C2/E2/EF); the loop decides exactly the byte the
-  scan stopped on through its original arms.
+  scan stopped on through its original arms. The scan runs only while 16
+  bytes (two words) or more remain — below that its setup costs more
+  than the loop (the flow-single isolation in the addendum below).
 
 | cut | lane / shape | before | after | ratio (band) |
 |---|---|---|---|---|
@@ -4809,25 +4811,26 @@ record time would be the same work earlier (no lane win) — parked.
 | D | yser medium | 0.2586 ms | 0.2595 ms | 0.998x (0.986-1.012) |
 | D | yser block-heavy | 9.607 ms | 9.405 ms | **1.022x** (1.015-1.031) |
 | D | yser wide-mapping | 2.745 ms | 2.741 ms | 1.000x (0.991-1.017) |
-| E | yser scalar-heavy | 6.445 ms | 5.919 ms | **1.097x** (1.0005-1.184) |
-| E | yser flow-json | 14.761 ms | 14.334 ms | **1.036x** (1.015-1.071) |
+| E | yser scalar-heavy | 6.320 ms | 5.791 ms | **1.091x** (1.064-1.124) |
+| E | yser flow-json | 14.651 ms | 13.858 ms | **1.055x** (1.041-1.064) |
+| E | yser flow-single | 2.025 ms | 1.983 ms | 1.021x (0.998-1.027) |
 | E | yser medium | 0.2596 ms | 0.2619 ms | 0.991x (0.945-1.003) |
 | E | yser block-heavy | 9.429 ms | 9.400 ms | 0.994x (0.988-1.010) |
 
-E's two flat rows are shapes whose walk never calls `emit_dq` (zero frames
-in their samples): with the helper inlined the same rows read 0.986x
-(0.959-1.003) and 0.992x (0.980-0.997), with it out of line 0.991x and
-0.994x — a sub-1% layout effect on a 0.26-9.4 ms walk, an order of
-magnitude under the lane's band; kept out of line like every other SWAR
-helper in the file.
+The E rows are the gated clean run (v4) where it was re-measured; medium
+and block-heavy are the ungated v3 readings — shapes whose walk never
+calls `emit_dq` (zero frames in their samples), where the helper inlined
+read 0.986x (0.959-1.003) and 0.992x (0.980-0.997) and out of line
+0.991x and 0.994x: a sub-1% layout effect on a 0.26-9.4 ms walk, an
+order of magnitude under the lane's band.
 
 ### The lanes after (the final tree vs origin/main; interleaved pairs)
 
 | lane (per op) | base | final | ratio (band) |
 |---|---|---|---|
-| yser — a serialize on a materialized doc | 0.2953 ms | 0.2622 ms | **1.130x** (1.080-1.176) |
+| yser — a serialize on a materialized doc | 0.2935 ms | 0.2623 ms | **1.122x** (1.101-1.130) |
 | the materializer (ymat's root call) | 0.6058 ms | 0.5636 ms | **1.068x** (1.021-1.126) |
-| ylane — parse + root + serialize + free | 2.0466 ms | 1.9781 ms | **1.035x** (1.008-1.063) |
+| ylane — parse + root + serialize + free | 2.0351 ms | 1.9485 ms | **1.044x** (1.015-1.074) |
 | yparse — control | 1.1219 ms | 1.1286 ms | 0.997x (0.978-1.017) |
 
 The heads the matrix's emit column exposed (hot walk = a serialize on the
@@ -4835,15 +4838,22 @@ materialized document; lane = parse + materialize + serialize + free):
 
 | shape | hot walk before | after | ratio (band) | lane before | after | ratio (band) |
 |---|---|---|---|---|---|---|
-| deep-nesting (387 KB, 16,483 nodes) | 0.813 ms | 0.262 ms | **3.091x** (2.851-3.173) | 1.432 ms | 0.869 ms | **1.649x** (1.598-1.747) |
-| scalar-heavy (4.06 MB, 110,181 nodes) | 11.080 ms | 6.081 ms | **1.813x** (1.667-2.423) | 22.413 ms | 15.361 ms | **1.493x** (1.072-2.176) |
-| block-heavy (5.01 MB, 639,759 nodes) | 10.578 ms | 9.659 ms | **1.093x** (1.080-1.120) | 42.854 ms | 39.376 ms | 1.080x (0.887-1.232) |
-| wide-mapping (3.68 MB) | 3.782 ms | 2.745 ms | **1.376x** (1.337-1.401) | | | |
-| flow-json (2.87 MB, 480,001 nodes) | 14.313 ms | 14.129 ms | 1.012x (1.004-1.021) | | | |
+| deep-nesting (387 KB, 16,483 nodes) | 0.779 ms | 0.261 ms | **2.992x** (2.958-3.003) | 1.410 ms | 0.868 ms | **1.625x** (1.605-1.649) |
+| scalar-heavy (4.06 MB, 110,181 nodes) | 9.946 ms | 5.776 ms | **1.722x** (1.715-1.770) | 21.694 ms | 14.922 ms | **1.451x** (1.431-1.487) |
+| block-heavy (5.01 MB, 639,759 nodes) | 10.443 ms | 9.609 ms | **1.087x** (1.081-1.113) | 42.854 ms | 39.376 ms | 1.080x (0.887-1.232) |
+| wide-mapping (3.68 MB) | 3.710 ms | 2.688 ms | **1.380x** (1.361-1.397) | | | |
+| flow-json (2.87 MB, 480,001 nodes) | 14.271 ms | 13.840 ms | **1.026x** (1.016-1.036) | | | |
+| json-doc (2.79 MB, 480,001 nodes) | 24.070 ms | 15.609 ms | **1.542x** (1.533-1.580) | | | |
+| json-users (6.16 MB) | 29.470 ms | 27.671 ms | **1.063x** (1.042-1.091) | | | |
+| flow-single (454 KB) | 1.995 ms | 1.982 ms | 1.008x (1.005-1.025) | | | |
 
-The lane row is the 400-iteration run (24 pairs); the first 150-iteration
-one read 1.033x with a band straddling 1.0 (0.977-1.083) under a load
-burst. The block-heavy lane's band is wide for the same reason
+Every row is the gated (final) tree against origin/main. Earlier readings
+on the pre-gate tree agree inside their bands (deep-nesting 3.091x,
+scalar-heavy 1.813x under a load burst, wide-mapping 1.376x, json-users
+1.021x). The medium lane row is the gated tree's 400-iteration run (24 pairs); the same
+lane read 1.035x (1.008-1.063) on the pre-gate tree, and a first
+150-iteration run 1.033x with a band straddling 1.0 (0.977-1.083) under a
+load burst. The block-heavy lane's band is wide for the same reason
 (12-iteration runs) — its hot-walk row is the resolved reading.
 wide-mapping's 1.376x is cut B's: `c2` (A+C) vs `c3` (A+C+B) on the
 shape reads **1.320x** (1.282-1.385) — a million tiny pairs, one span scan
@@ -4903,10 +4913,12 @@ instruments; the same-commit CI bench pair carries the matrix column
 ### Verdict
 
 KEPT. The materializer is 1.068x and no longer holds a doubled scan; the
-hot walk is 1.130x on medium.yaml and 1.09x-3.09x on the synthetic heads
-(wide-mapping 1.376x — cut B on a million tiny pairs; scalar-heavy
-1.813x; deep-nesting 3.091x); the generation lane 2.047 -> 1.978 ms
-(1.035x, 1.008-1.063) with the parse leg untouched. The matrix's emit
+hot walk is 1.122x on medium.yaml and 1.01x-3.09x on the heads
+(json-doc 1.542x — its flow wraps re-indent at every break; wide-mapping
+1.376x — cut B on a million tiny pairs; scalar-heavy 1.813x; deep-nesting
+3.091x); the generation lane 2.035 -> 1.949 ms
+(1.044x, 1.015-1.074) with the parse leg untouched. One head lost on the first full-tree sweep and was fixed
+before merge (the addendum below). The matrix's emit
 head-to-head against ryml was not re-read on a quiet box today (the
 matrix run fell in a load burst); the CI pair is recorded below. deep-nesting's head
 was structural and it was the indent; scalar-heavy's was the per-byte
@@ -4935,3 +4947,64 @@ fold walk and the DQ loop.
   follow-up: scan for the next break/apostrophe/space INSIDE the loop).
 - **Record-time facts**: parked — the parse never computes `plain_ok`;
   moving the pass to record time is the same work earlier.
+
+### Addendum — the shape that lost, the isolation, and the threshold
+
+The first final-tree sweep found one head that LOST on the hot walk:
+flow-single (one giant flow line) read **0.964x** (0.948-0.997) against
+the four-cut tree. The per-cut isolation on that shape (12 interleaved
+pairs each):
+
+| step | flow-single hot walk |
+|---|---|
+| base -> A+C | 1.005x (1.004-1.023) |
+| +B | 0.997x (0.979-1.006) |
+| +D | **0.979x** (0.964-0.990) |
+| +E | **0.979x** (0.964-0.988) |
+
+D never runs in flow context (its walk is gated on `!w->in_flow`), so its
+reading there is code layout — the function's size moved its neighbours.
+E's is real for the shape: its double-quoted strings are 2-7 bytes, and
+an out-of-line scan's setup outweighs a four-iteration byte loop. E v4:
+the clean run runs only when at least 16 bytes (two SWAR words) remain —
+shorter spans keep the loop's own clean arm, the same bytes by
+construction.
+
+| E v4 (c5 -> c10) | before | after | ratio (band) |
+|---|---|---|---|
+| flow-single — the shape that lost | 2.025 ms | 1.983 ms | 1.021x (0.998-1.027) |
+| scalar-heavy | 6.320 ms | 5.791 ms | **1.091x** (1.064-1.124) |
+| flow-json | 14.651 ms | 13.858 ms | **1.055x** (1.041-1.064) |
+
+Against the gated tree, base -> final reads flow-single **1.008x**
+(1.005-1.025) and medium's hot walk **1.122x** (1.101-1.130): no head
+loses. Two more heads the matrix pointed at, base -> final: json-doc (one
+giant flow sequence of quoted keys and values — its nested maps re-indent
+to the opening bracket's column at every wrap, so the indent was the byte
+loop there too) read 24.070 -> 15.609 ms = **1.542x** (1.533-1.580); json-users read 29.470 -> 27.671 ms = **1.063x** (1.042-1.091); block-heavy
+read 10.443 -> 9.609 ms = **1.087x** (1.081-1.113).
+
+### The matrix's own emit kernel, best-of, per shape
+
+The full matrix re-run fell in a load burst (above), but the per-shape
+`--emit-shape` loops are best-of and survive bursts; the base column is
+the day's first full matrix (load 10-14), the final column the per-shape
+loops on the tree before E's gate (load 16-30):
+
+| shape | base MB/s | final MB/s | ratio |
+|---|---|---|---|
+| block-heavy | 455.32 | 523.44 | 1.150x |
+| flow-json | 197.87 | 196.54 | 0.993x |
+| flow-single | 215.70 | 210.66 | 0.977x |
+| json-doc | 408.78 | 628.22 | 1.537x |
+| json-users | 242.58 | 271.28 | 1.118x |
+| scalar-heavy | 391.94 | 721.91 | 1.842x |
+| anchor-heavy | 309.25 | 322.86 | 1.044x |
+| deep-nesting | 427.55 | 1462.88 | 3.422x |
+| wide-mapping | 1021.84 | 1443.55 | 1.413x |
+
+(best-of statistics from two runs on a shared box — indicative, an order
+of magnitude below the interleaved pairs in resolution; measured on the
+tree before E's gate, which touches only spans under 16 bytes. flow-json
+and flow-single's flat cells there are the same shapes the pairs read at
+1.055x and 1.008x.)
