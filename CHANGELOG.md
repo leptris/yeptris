@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Performance
+
+- **the YAML write lane's materializer and walk — five byte-identical cuts** — the one-pass emit facts in the materializer (the `plain_ok`/`dq_forced` facts were derived inside `dom_set_value` per scalar; one fused `yep_scan_scalar_facts` pass now), the fused member's width test before its space probe, the batched indent (deep-nesting's structural lever), the plain fold walk's width skip, and the DQ clean run gated at 16 B (#1846, #1847). Measured on medium.yaml with interleaved pairs: the materializer **1.068×** (0.606 → 0.564 ms), the hot walk **1.122×** (0.294 → 0.262 ms), the generation lane **1.044×** (2.035 → 1.949 ms), the parse control 0.997×. The shapes that had never been profiled moved the most — deep-nesting **2.99×** (lane 1.63×), scalar-heavy **1.72×** (lane 1.45×), json-doc **1.54×**, wide-mapping **1.38×** — and the CI emit head-to-head vs rapidyaml now reads deep-nesting 0.16 → **0.67×**, scalar-heavy 0.33 → **0.50×**, json-doc 0.64 → **1.56×**, wide-mapping 1.55 → **2.01×**; the serialbench-c generation pair 1.035×. Parity: 1,849 corpus files × (the DOM dump + 13 serialize faces) byte-identical in Release and through an ASan+UBSan-built tool; flow-single's 3.6% regression was isolated per cut and gated away.
+
 ## [0.6.107] - 2026-12-04
 
 ### Added
