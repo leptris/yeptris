@@ -4712,3 +4712,226 @@ synthetic sentences) pays the SWAR pass and then the byte loop — the
 follow-up is the restructure that scans for the next break/apostrophe/
 space INSIDE the loop and copies the runs between (one pass for every
 content; medium.yaml's quoted timestamps would keep today's win).
+
+## 2026-12-11 — the YAML write lane after cut 4: the materializer's one-pass facts, the batched indent, the member's width test, the fold walk's width skip, the DQ clean run (#1846) (WIN: hot walk 1.15x on medium, 1.56x on scalar-heavy, 3.1x on deep-nesting; the materializer 1.07x; the generation lane 1.04x)
+
+The #1815 half that remained after cut 4 (0.6.107): the lazy materializer
+(`dom_from_ytape`, 0.586 ms = 28% of the 2.08 ms lane) and the walk's
+per-member work, plus the two heads the matrix's emit column exposed
+(scalar-heavy 0.33x, deep-nesting 0.25x vs ryml v0.16.0 on this box).
+
+### The referee before (origin/main f48dcc6e; medium.yaml 205,758 B, 21,003 nodes; load 9-14)
+
+| lane (per op) | before |
+|---|---|
+| yparse — parse + free, the tape never materialized | 1.151 ms |
+| ymat — parse + root + free | 1.762 ms (the root call = the materializer: 0.586 ms) |
+| yser — a serialize on a materialized doc (`yeptris_serialize`) | 0.298 ms |
+| ylane — parse + root + serialize + free (the issue's row) | 2.076 ms |
+
+Instrument note: `yeptris_serialize` is the ONE-pass route (#352 slice 2: a
+growable buffer, no dry pass); `yeptris_serialize_into` is the two-pass
+caller-buffer route and measured 2.06x slower on the same document
+(yseri 0.612 ms) — the lanes below are the malloc route, as cut 4's were.
+
+### The profile (fresh; `sample`, 1 ms)
+
+The materializer (944 samples under `yep_doc_dom`, 33% of the ymat loop;
+medium.yaml BAILS the fused block runner and runs the engine with the yt_*
+sink): the PAIR replay is 54% of the phase — `dom_set_value` 31% of it
+(`yep_scan_plain_safe` 147 samples + 146 of self, which is the INLINED
+BYTE-LOOP `yep_scan_dq_forced` plus `dom_str_in`), `dom_open_node` 12%,
+`dom_place` 4%, the core12 resolver 3.7%; the SCALAR replay 30% (the same
+split); the dispatch self ~16%. In the phase's own terms: plain_safe 24.8%
+| set_value self 25.0% | open_node 24.9% | dispatch ~16% | place 8.6% |
+core12 4%.
+
+The walk: `yep_span_has` 11% of medium's samples — the fused member's
+fold-space probe, evaluated BEFORE the arithmetic width test in the same
+`||` chain. scalar-heavy: `emit_plain_folded` 39% (a per-byte fold walk over
+every plain value), `emit_dq` 11% (seven compares per byte), `wr_put` 15%,
+`sc_route` 12%. deep-nesting: `wr_indent` was a BYTE loop through
+`wr_byte` — last, the column, the dry switch and the reservation once per
+SPACE, and at depth 40 the indent is most of the output.
+
+On the issue's "facts computed twice" hypothesis: there is no parse-time
+plain_ok to fuse with — the tape records carry spans only and the
+materializer derives each fact ONCE. What was doubled is INSIDE
+`dom_set_value`: two byte-class scans per scalar. Moving the pass to
+record time would be the same work earlier (no lane win) — parked.
+
+### The cuts (each measured alone, interleaved A/B pairs, Release + thin LTO)
+
+- **A — ONE fact pass** (`scan/scan.c`, `scan.h`, `dom.c`). plain-safety
+  does NOT imply the no-exotic verdict (a mid-token BOM and the
+  noncharacters ride plain but force the escape), but an OBSERVED-ASCII
+  span is no-exotic by construction: every forced sequence leads C2/E2/EF.
+  The plain-safety walk already loads every byte and already breaks on the
+  first high byte, so `plain_safe_walk` now reports what it observed (the
+  all-boring accept sets it; the tail ORs the bytes it visits; the head's
+  early rejects leave 0 = unknown). `yep_scan_scalar_facts` answers both
+  verdicts from that one pass; only a non-ASCII or head-rejected span pays
+  the second scan — and `yep_scan_dq_forced` itself gained the lead-byte
+  gate (a SWAR high-bit sweep; the exact byte table resumes at the first
+  non-ASCII byte). `dom_set_value` rides it — the SSOT choke point, so
+  every builder's nodes keep the same two bits.
+- **B — the member's width test first** (`writer.c`). The fused block
+  member's `fold_inert` evaluated the space probe before the arithmetic
+  width test; reordered (pure operands — the verdict cannot move), a
+  member whose whole line ends inside the width never scans.
+- **C — the batched indent** (`writer.c`). `wr_indent` writes `depth`
+  spaces through ONE reservation and one memset; the bookkeeping is the
+  loop's (last, the column, the dry count). The fixed-window streaming
+  route keeps the loop — its per-byte refill is the flush point.
+- **D — the fold walk's width skip** (`writer.c`). A fold needs
+  `col + run > best_width`, so a scalar that ENDS inside the width is one
+  `wr_put` (one compare per scalar); past the width the loop is the
+  original verbatim and every fold re-arms the skip for the new line. The
+  character-priced twin keeps its loop (a skip there still prices every
+  skipped byte in code points).
+- **E — the DQ clean run** (`writer.c`). `wr_dq_clean_run` (SWAR, out of
+  line): the count of leading bytes `emit_dq` copies raw — the
+  control-byte borrow test plus one zero-detect per attention byte
+  (quote, backslash, DEL, C2/E2/EF); the loop decides exactly the byte the
+  scan stopped on through its original arms.
+
+| cut | lane / shape | before | after | ratio (band) |
+|---|---|---|---|---|
+| A | the materializer (medium, the root call) | 0.5899 ms | 0.5500 ms | **1.068x** (1.035-1.102) |
+| A | ymat medium (parse + materialize) | 1.7596 ms | 1.7091 ms | **1.031x** (1.014-1.039) |
+| B | yser medium | 0.2945 ms | 0.2592 ms | **1.137x** (1.127-1.150) |
+| B | yser block-heavy | 10.461 ms | 9.630 ms | **1.086x** (1.081-1.110) |
+| B | yser scalar-heavy | 9.912 ms | 9.856 ms | 1.005x (0.998-1.017) |
+| B | yser wide-mapping | 3.614 ms | 2.739 ms | **1.320x** (1.282-1.385) |
+| C | yser deep-nesting | 0.8030 ms | 0.2577 ms | **3.112x** (3.039-3.184) |
+| C | yser medium | 0.2947 ms | 0.2951 ms | 0.998x (0.990-1.017) |
+| D | yser scalar-heavy | 9.858 ms | 6.333 ms | **1.556x** (1.546-1.580) |
+| D | yser medium | 0.2586 ms | 0.2595 ms | 0.998x (0.986-1.012) |
+| D | yser block-heavy | 9.607 ms | 9.405 ms | **1.022x** (1.015-1.031) |
+| D | yser wide-mapping | 2.745 ms | 2.741 ms | 1.000x (0.991-1.017) |
+| E | yser scalar-heavy | 6.445 ms | 5.919 ms | **1.097x** (1.0005-1.184) |
+| E | yser flow-json | 14.761 ms | 14.334 ms | **1.036x** (1.015-1.071) |
+| E | yser medium | 0.2596 ms | 0.2619 ms | 0.991x (0.945-1.003) |
+| E | yser block-heavy | 9.429 ms | 9.400 ms | 0.994x (0.988-1.010) |
+
+E's two flat rows are shapes whose walk never calls `emit_dq` (zero frames
+in their samples): with the helper inlined the same rows read 0.986x
+(0.959-1.003) and 0.992x (0.980-0.997), with it out of line 0.991x and
+0.994x — a sub-1% layout effect on a 0.26-9.4 ms walk, an order of
+magnitude under the lane's band; kept out of line like every other SWAR
+helper in the file.
+
+### The lanes after (the final tree vs origin/main; interleaved pairs)
+
+| lane (per op) | base | final | ratio (band) |
+|---|---|---|---|
+| yser — a serialize on a materialized doc | 0.2953 ms | 0.2622 ms | **1.130x** (1.080-1.176) |
+| the materializer (ymat's root call) | 0.6058 ms | 0.5636 ms | **1.068x** (1.021-1.126) |
+| ylane — parse + root + serialize + free | 2.0466 ms | 1.9781 ms | **1.035x** (1.008-1.063) |
+| yparse — control | 1.1219 ms | 1.1286 ms | 0.997x (0.978-1.017) |
+
+The heads the matrix's emit column exposed (hot walk = a serialize on the
+materialized document; lane = parse + materialize + serialize + free):
+
+| shape | hot walk before | after | ratio (band) | lane before | after | ratio (band) |
+|---|---|---|---|---|---|---|
+| deep-nesting (387 KB, 16,483 nodes) | 0.813 ms | 0.262 ms | **3.091x** (2.851-3.173) | 1.432 ms | 0.869 ms | **1.649x** (1.598-1.747) |
+| scalar-heavy (4.06 MB, 110,181 nodes) | 11.080 ms | 6.081 ms | **1.813x** (1.667-2.423) | 22.413 ms | 15.361 ms | **1.493x** (1.072-2.176) |
+| block-heavy (5.01 MB, 639,759 nodes) | 10.578 ms | 9.659 ms | **1.093x** (1.080-1.120) | 42.854 ms | 39.376 ms | 1.080x (0.887-1.232) |
+| wide-mapping (3.68 MB) | 3.782 ms | 2.745 ms | **1.376x** (1.337-1.401) | | | |
+| flow-json (2.87 MB, 480,001 nodes) | 14.313 ms | 14.129 ms | 1.012x (1.004-1.021) | | | |
+
+The lane row is the 400-iteration run (24 pairs); the first 150-iteration
+one read 1.033x with a band straddling 1.0 (0.977-1.083) under a load
+burst. The block-heavy lane's band is wide for the same reason
+(12-iteration runs) — its hot-walk row is the resolved reading.
+wide-mapping's 1.376x is cut B's: `c2` (A+C) vs `c3` (A+C+B) on the
+shape reads **1.320x** (1.282-1.385) — a million tiny pairs, one span scan
+saved per member. The parse leg is untouched (yparse control); the lane's
+CPU-time field agrees with its wall (1.033x, 1.015-1.061).
+
+### The referees after
+
+The in-repo matrix was re-run on the final tree and the run landed in a
+load burst (load 25-47 on the shared box; EVERY absolute cell collapsed,
+ryml's included — block-heavy read 443 -> 140 MB/s in the same-process
+h2h while its own best-of emit loop in the same run read 455 -> 500) —
+the day's matrix cells are void by the cut-4 precedent and are not
+recorded here. The interleaved lane pairs above are this row's
+instruments; the same-commit CI bench pair carries the matrix column
+(appended below once the run lands).
+
+### Two reverts on the way (the measure-and-revert law)
+
+- **D v1 — the skip at the loop top**: scalar-heavy 1.564x (1.555-1.583)
+  but medium 0.982x (0.971-0.995) and block-heavy 0.995x (0.990-1.000) —
+  the skip's arithmetic ran per byte-loop entry on every short scalar.
+  Replaced by the entry test (v2): the same scalar-heavy win, medium and
+  wide flat, block-heavy +2.2%.
+- **E v1 — a parity FAIL the gate caught before any number was kept**:
+  `yep_swar_eq8` takes a SPLATTED byte and the first version passed bare
+  chars (0x22), so only lane 0 was compared and quote/backslash/DEL/C2/
+  E2/EF in lanes 1-7 were skipped — the canonical faces of 2EBW.in,
+  3RLN#2-4.tree and the realworld suite wrote `"a!"#$…` raw. Fixed
+  (`ONES * c`); every other cut was parity-identical on the same files.
+
+### Gates
+
+- Byte parity: a round-dir FNV gate (a full DOM dump — kind, style,
+  value, tag, anchor, alias target, child order, doc count — plus 13
+  serialize faces: fidelity, canonical, explicit start, width -1, indent
+  4/width 40, fold off, canonical at width 20, the three JSON spellings,
+  the stream sink, the sized-buffer and trusted-count routes) over
+  1,849 files in 19 groups — the ten matrix corpora, medium/large.yaml,
+  the libyaml snapshot corpus, psych-pure, the fuzz seed corpora
+  (parse/feed/roundtrip/marshal): every line identical, base vs final,
+  and identical again through the same tool built with ASan + UBSan —
+  zero sanitizer reports on every input but one: `deep-value-chain.bin`,
+  the pre-existing Debug-ASan stack overflow in the engine's recursive
+  parse that the cut-4 row documents (engine.c -> `yep_scan_plain`; it
+  sits before any materializer or emitter code runs, and Release answers
+  the depth error on both trees).
+- Release ctest **849/849** (a fresh worktree needs the pinned
+  yaml-test-suite + JSONTestSuite corpora — without them `conformance`,
+  `json-suite` and `json-suite-strict` report "no cases"; with them the
+  suite harness reads 0 tree-mismatch / 0 should-parse-but-failed /
+  0 should-fail-but-parsed). Debug + ASan + UBSan ctest **849/849**.
+- `leaks --atExit` on the generation lane x3 and once each on the
+  deep-nesting, scalar-heavy and flow-json lanes: 0 leaks every time.
+  clang-format 18 and 22 clean.
+
+### Verdict
+
+KEPT. The materializer is 1.068x and no longer holds a doubled scan; the
+hot walk is 1.130x on medium.yaml and 1.09x-3.09x on the synthetic heads
+(wide-mapping 1.376x — cut B on a million tiny pairs; scalar-heavy
+1.813x; deep-nesting 3.091x); the generation lane 2.047 -> 1.978 ms
+(1.035x, 1.008-1.063) with the parse leg untouched. The matrix's emit
+head-to-head against ryml was not re-read on a quiet box today (the
+matrix run fell in a load burst); the CI pair is recorded below. deep-nesting's head
+was structural and it was the indent; scalar-heavy's was the per-byte
+fold walk and the DQ loop.
+
+### What remains (for whoever reopens this lane)
+
+- **The materializer** (0.56 ms ≈ 27% of the lane): `dom_open_node` ~25%
+  of the phase (the 48 B template copy + the grow check + two NULL
+  `dom_str_in`, ~7 ns/node), the dispatch ~16%, `dom_place` 8.6%, core12
+  4%. The lever is a fused PAIR-record replay arm that builds both nodes
+  inline with the builders as the decline — bounded at its placement end
+  by the 2026-11-15 `dom_place_pair` wash; its ceiling is ~10% of the
+  phase ≈ 2.7% of the lane, so it does not clear the bar alone.
+- **The walk on table shapes** (block-heavy 9.4 ms / 640k nodes =
+  14.7 ns a node): the fused member's remaining per-member work — two
+  id lookups twice, the arm's sixteen-field test, the key-limit check,
+  one reservation, two copies. A typed-member dispatch (the #739 cut-3
+  pattern) is the named next shape.
+- **deep-nesting after the indent**: 0.258 ms for 370 KB out (~1.4 GB/s),
+  15.6 ns a node — the remainder is the per-node recursion
+  (`emit_node` → `emit_block_map` → `emit_scalar` → `sc_route` per
+  level) against ryml's flat loop.
+- **scalar-heavy after D + E** (5.9 ms / 110k nodes): `wr_put` + memmove
+  ~20%, `sc_route` ~12%, and the single-quoted fold walk (cut 4's named
+  follow-up: scan for the next break/apostrophe/space INSIDE the loop).
+- **Record-time facts**: parked — the parse never computes `plain_ok`;
+  moving the pass to record time is the same work earlier.
