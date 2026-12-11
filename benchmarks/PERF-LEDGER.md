@@ -4869,7 +4869,7 @@ h2h while its own best-of emit loop in the same run read 455 -> 500) —
 the day's matrix cells are void by the cut-4 precedent and are not
 recorded here. The interleaved lane pairs above are this row's
 instruments; the same-commit CI bench pair carries the matrix column
-(appended below once the run lands).
+(the addendum below).
 
 ### Two reverts on the way (the measure-and-revert law)
 
@@ -5008,3 +5008,39 @@ of magnitude below the interleaved pairs in resolution; measured on the
 tree before E's gate, which touches only spans under 16 bytes. flow-json
 and flow-single's flat cells there are the same shapes the pairs read at
 1.055x and 1.008x.)
+
+### The same-commit CI bench pair, and the serialbench-c harness pair
+
+The local matrix never got its quiet box today (above), so the matrix's
+emit head-to-head column is the CI pair: PR #1847's Benchmark run
+(48813990155, head 8d83c12b) against main's immediately prior run
+(47390270260, a3d34ea3), both `Matrix on ubuntu-latest`, ryml v0.16.0,
+trees pre-built, the interleaved median. Unlike the cut-4 row's pair, the
+ryml column HELD across the seven days (431 -> 434, 355 -> 359, 1055 ->
+1064, 1626 -> 1625 MB/s — within 1.7%), so these ratios compare:
+
+| shape | before: serialize MB/s (x ryml) | after | before: into-buffer (x) | after: into-buffer (x) |
+|---|---|---|---|---|
+| block-heavy | 358.03 (0.83x) | **405.32 (0.94x)** | 198.06 (0.46x) | 212.62 (0.49x) |
+| flow-json | 150.18 (0.42x) | 158.85 (0.44x) | 82.52 (0.23x) | 77.93 (0.22x) |
+| flow-single | 154.29 (0.40x) | 162.37 (0.43x) | 83.60 (0.22x) | 79.59 (0.21x) |
+| json-doc | 224.03 (0.64x) | **554.83 (1.56x)** | 110.87 (0.32x) | **261.36 (0.74x)** |
+| json-users | 181.18 (0.40x) | 220.02 (0.47x) | 99.66 (0.22x) | 106.99 (0.23x) |
+| scalar-heavy | 350.28 (0.33x) | **531.67 (0.50x)** | 188.03 (0.18x) | 270.48 (0.25x) |
+| anchor-heavy | 201.93 (0.48x) | 240.40 (0.57x) | 109.70 (0.26x) | 109.58 (0.26x) |
+| deep-nesting | 254.04 (0.16x) | **1080.71 (0.67x)** | 120.53 (0.07x) | **519.07 (0.32x)** |
+| wide-mapping | 820.15 (1.55x) | **1086.53 (2.01x)** | 473.82 (0.89x) | 648.25 (1.20x) |
+
+The emit front's remaining heads after this row: the flow shapes
+(flow-json 0.44x, flow-single 0.43x, json-users 0.47x, anchor-heavy
+0.57x) and the caller-buffer route, which pays the dry pass everywhere
+(into-buffer 0.21-0.49x) — the one-pass route is the malloc one.
+
+The serialbench-c harness pair (ryml v0.7.2; two harness binaries that
+differ only in the engine archive; 15 alternating rounds on medium.yaml,
+load 7-10): yeptris generation 2.013 ms (496.7 ips) -> **1.945 ms (514.1
+ips) = 1.035x**, parsing 1.135 -> 1.128 ms (control, 1.006x); ryml's own
+generation column read 1.476 ms (677 ips) in the base harness and 1.458
+ms (686 ips) in the cut harness — the cut tree reads 1.33x behind ryml
+in-pair against 1.36x before, the remainder being the parse leg the two
+libraries share at parity and the lazy materialization.
