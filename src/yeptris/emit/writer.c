@@ -374,6 +374,10 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
         unsigned char c = (unsigned char)p[i];
         if (c >= 0x20 && c != '"' && c != '\\' && c != 0x7f && c != 0xc2 && c != 0xe2 &&
             c != 0xef) {
+            if (n - i < 16) {
+                run++; /* under two words the scan's setup costs more than its loop */
+                continue;
+            }
             /* the clean run: a plain sentence paid seven compares per
              * byte (11% of the scalar-heavy hot write's samples) */
             uint32_t k = wr_dq_clean_run(p + i, n - i);
