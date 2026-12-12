@@ -127,6 +127,52 @@ TEST(MarshalJson, WLong128RejectsAndLegalNegativeSizeFormsSurvive) {
     expect_marshal_json("040869fbfffffffffb", "-17179869185");
 }
 
+TEST(MarshalJson, BignumStaysInTheInt64Range) {
+    // r432 (issue #1863): the four-limb magnitude was OR-ed into an
+    // int64_t and printed as is -- 2**63 came out as -2**63, 2**63 + 1
+    // as INT64_MIN + 1, -(2**63) - 1 as INT64_MAX, 2**64 - 1 as -1 --
+    // and the '-' arm negated INT64_MIN (UB, UBSan-flagged on the
+    // nightly). The bar is the signed range itself (the CBOR twin's
+    // shape): past it UNSUPPORTED, the binding's fallback contract.
+    // Ruby 3.4 Marshal.dump bytes; Ruby emits 'l' only from 2**62 up.
+    // the i64 edges: INT64_MAX, INT64_MIN + 1, INT64_MIN by name
+    expect_marshal_json("04086c2b09ffffffffffffff7f", "9223372036854775807");
+    expect_marshal_json("04086c2d09ffffffffffffff7f", "-9223372036854775807");
+    expect_marshal_json("04086c2d090000000000000080", "-9223372036854775808");
+    // one past each edge and the limb ceiling: the wrapped seats
+    expect_unsupported("04086c2b090000000000000080"); // 2**63
+    expect_unsupported("04086c2b090100000000000080"); // 2**63 + 1
+    expect_unsupported("04086c2d090100000000000080"); // -(2**63) - 1
+    expect_unsupported("04086c2b09ffffffffffffffff"); // 2**64 - 1
+    expect_unsupported("04086c2d09ffffffffffffffff"); // -(2**64) + 1
+    // five limbs: past 64 bits, unchanged
+    expect_unsupported("04086c2b0a00000000000000000100"); // 2**64
+    expect_unsupported("04086c2d0a00000000000000000100"); // -(2**64)
+}
+
+TEST(MarshalJson, BignumShortLimbsDecodeInBothSigns) {
+    // Ruby never emits a one- to three-limb bignum, so those wires are
+    // hostile-bytes-only: each must still decode its magnitude (the
+    // unsigned accumulation's floor, limb by limb) and the first
+    // four-limb magnitudes keep their value across the new range gate
+    expect_marshal_json("04086c2b06ffff", "65535");
+    expect_marshal_json("04086c2d06ffff", "-65535");
+    expect_marshal_json("04086c2b0700010000", "256");
+    expect_marshal_json("04086c2d0700010000", "-256");
+    expect_marshal_json("04086c2b08000000010000", "16777216");
+    expect_marshal_json("04086c2d08000000010000", "-16777216");
+    expect_marshal_json("04086c2b08ffffffffffff", "281474976710655");
+    expect_marshal_json("04086c2d08ffffffffffff", "-281474976710655");
+    expect_marshal_json("04086c2b090000000000000100", "281474976710656");
+    expect_marshal_json("04086c2d090000000000000100", "-281474976710656");
+    // Ruby's first bignum (2**62), both signs
+    expect_marshal_json("04086c2b090000000000000040", "4611686018427387904");
+    expect_marshal_json("04086c2d090000000000000040", "-4611686018427387904");
+    // a zero magnitude under either sign prints 0 (the CBOR twin's rule)
+    expect_marshal_json("04086c2b060000", "0");
+    expect_marshal_json("04086c2d060000", "0");
+}
+
 TEST(MarshalJson, NestingRejectsBeyondTheDepthBudget) {
     // hostile bytes nest '[' without bound; the reader walks bytes, not
     // Ruby's heap, so nesting shares the parser's max_depth=1000 law.
