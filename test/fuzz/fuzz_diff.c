@@ -1318,6 +1318,173 @@ static int yd_qc_quote_dash_run(uint8_t* sub, size_t* subn, const uint8_t* data,
     return 1;
 }
 
+/* The BOM/UTF-16 skeleton matcher (this arm's ONE strip law, factored out
+ * by r431 so the rewrite seat can share it): both dumps reduced to their
+ * non-mark, non-blank skeleton, the raw LS/PS triple dropped on BOTH sides
+ * alike (the r158 lesson / the r56 plain law's site: yeptris folds the
+ * break, libyaml joins the raw triple verbatim -- a triple both engines
+ * keep raw is quoted content and drops on both sides alike). `fewer` asks
+ * for the r100 relation -- yeptris's side carried STRICTLY MORE marks,
+ * libyaml's reader having eaten the line-start ones; the r431 rewrite form
+ * passes 0, because the rewrite already dropped exactly the eaten marks and
+ * both sides must keep the SAME count. Returns 1 only on the full skeleton
+ * equality; every other divergence (a fold count, a byte the engines read
+ * differently, a length split) still mismatches and declines. */
+static int yd_bomutf16_strip_match(const char* yd, const char* ld, int lsps_unit, int fewer) {
+    size_t yn = strlen(yd);
+    size_t ln = strlen(ld);
+    char* ys = malloc(yn + 1);
+    char* ls = malloc(ln + 1);
+    int known = 0;
+    if (ys != NULL && ls != NULL) {
+        size_t yo = 0;
+        int yb = 0;
+        for (const char* q = yd; *q != '\0'; q++) {
+            if ((unsigned char)q[0] == 0xEF && (unsigned char)q[1] == 0xBB &&
+                (unsigned char)q[2] == 0xBF) {
+                q += 2;
+                yb++;
+                continue;
+            }
+            if (lsps_unit && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+                ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
+                q += 2; /* the r421 strip: the raw LS/PS triple drops like the
+                         * space (the r56 plain law's site) */
+                continue;
+            }
+            if (*q != ' ') {
+                ys[yo++] = *q;
+            }
+        }
+        ys[yo] = '\0';
+        size_t lo2 = 0;
+        int lb = 0;
+        for (const char* q = ld; *q != '\0'; q++) {
+            if ((unsigned char)q[0] == 0xEF && (unsigned char)q[1] == 0xBB &&
+                (unsigned char)q[2] == 0xBF) {
+                q += 2;
+                lb++;
+                continue;
+            }
+            if (lsps_unit && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
+                ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
+                q += 2; /* the r421 strip, libyaml's side */
+                continue;
+            }
+            if (*q != ' ') {
+                ls[lo2++] = *q;
+            }
+        }
+        ls[lo2] = '\0';
+        known = (!fewer || yb > lb) && yo == lo2 && memcmp(ys, ls, lo2) == 0;
+    }
+    free(ys);
+    free(ls);
+    return known;
+}
+
+/* The BOM/UTF-16 READER-CONSUMED REWRITE, factored out of the arm by r431 so
+ * the composition orchestrator can apply it as a plan (the
+ * yd_breaknorm_build precedent: the arm keeps owning its transform, the
+ * orchestrator only ever applies it). Re-encodes the UTF-16 input to the
+ * UTF-8 stream libyaml's READER AND SCANNER consumed: the encoding mark
+ * kept, then every mark of the LEADING RUN that sits at column 0 dropped
+ * (the first unit after the mark is column 0, a break resets it, a kept mark
+ * advances it; the run is marks, breaks and blanks only, so libyaml's scanner
+ * is between tokens throughout and its column-0 BOM skip fires -- the r226
+ * law). The run ends at the first token unit, a kept mark included, from
+ * where the scanner is mid-token and libyaml keeps its own marks; every later
+ * unit rides verbatim. Returns 1 and sets `*out`/`*outn` only when at least
+ * one mark was dropped (an identity rewrite is the input and carries
+ * nothing); returns 0 with `*out` NULL otherwise. The transform is PURE to
+ * libyaml by construction -- its dump of the rewrite equals its dump of the
+ * original -- which is the leg the orchestrator verifies, never assumes. */
+static int yd_bomutf16_build(const uint8_t* data, size_t size, unsigned char** out, size_t* outn,
+                             int everywhere) {
+    *out = NULL;
+    *outn = 0;
+    if (size < 6 || (size % 2) != 0) {
+        return 0;
+    }
+    int be = data[0] == 0xFE && data[1] == 0xFF;
+    int le = data[0] == 0xFF && data[1] == 0xFE;
+    if (!be && !le) {
+        return 0;
+    }
+    size_t nunits = size / 2;
+    unsigned char* sub = malloc(size * 3);
+    if (sub == NULL) {
+        return 0;
+    }
+    size_t o = 0;
+    size_t u;
+    int col = 0;   /* libyaml's mark.column: inside the leading run at degree 0,
+                    * across the whole input at degree 1 */
+    int eaten = 0; /* at least one column-0 mark dropped */
+    sub[o++] = 0xEF;
+    sub[o++] = 0xBB;
+    sub[o++] = 0xBF;
+    for (u = 1; u < nunits; u++) {
+        unsigned char hi = be ? data[u * 2] : data[u * 2 + 1];
+        unsigned char lo = be ? data[u * 2 + 1] : data[u * 2];
+        unsigned cp = (unsigned)hi << 8 | lo;
+        if (cp == 0xFEFF) {
+            if (col == 0) {
+                eaten = 1;
+                col = 1; /* the column-0 skip (the r226 law) */
+                continue;
+            }
+            if (!everywhere) {
+                break; /* a kept mark opens the token: the leading run ends */
+            }
+            /* EVERYWHERE has no run model -- the column model is the whole
+             * model, so a kept mark is content and advances the column */
+            col++;
+        } else if ((hi == 0x00 && (lo == 0x0A || lo == 0x0D || lo == 0x85)) ||
+                   (hi == 0x20 && (lo == 0x28 || lo == 0x29))) {
+            col = 0; /* the break resets the column */
+        } else if (cp == 0x20) {
+            col++; /* a blank advances the column */
+        } else if (!everywhere) {
+            break; /* the first token unit: the leading run ends */
+        } else {
+            col++; /* EVERYWHERE: the column model runs on */
+        }
+        if (cp < 0x80) {
+            sub[o++] = (unsigned char)cp;
+        } else if (cp < 0x800) {
+            sub[o++] = (unsigned char)(0xC0 | (cp >> 6));
+            sub[o++] = (unsigned char)(0x80 | (cp & 0x3F));
+        } else {
+            sub[o++] = (unsigned char)(0xE0 | (cp >> 12));
+            sub[o++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+            sub[o++] = (unsigned char)(0x80 | (cp & 0x3F));
+        }
+    }
+    for (; u < nunits; u++) {
+        unsigned char hi = be ? data[u * 2] : data[u * 2 + 1];
+        unsigned char lo = be ? data[u * 2 + 1] : data[u * 2];
+        unsigned cp = (unsigned)hi << 8 | lo;
+        if (cp < 0x80) {
+            sub[o++] = (unsigned char)cp;
+        } else if (cp < 0x800) {
+            sub[o++] = (unsigned char)(0xC0 | (cp >> 6));
+            sub[o++] = (unsigned char)(0x80 | (cp & 0x3F));
+        } else {
+            sub[o++] = (unsigned char)(0xE0 | (cp >> 12));
+            sub[o++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+            sub[o++] = (unsigned char)(0x80 | (cp & 0x3F));
+        }
+    }
+    if (!eaten) {
+        free(sub);
+        return 0;
+    }
+    *out = sub;
+    *outn = o;
+    return 1;
+}
+
 /* The UTF-16 BOM-quirk carry (the r100 nightly, crash-b09d2b15: "FE
  * FF FE FF 00 0A FE FF FE FF 00 0A"). The input sniffs UTF-16 with a
  * FEFF mark, and libyaml's reader strips MORE FEFF units than the
@@ -1339,7 +1506,21 @@ static int yd_qc_quote_dash_run(uint8_t* sub, size_t* subn, const uint8_t* data,
  * every content BOM (the catch-121 law). */
 static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, const char* ydump,
                                               const char* ldump) {
-    if (ydump == NULL || ldump == NULL || size < 6 || size > 8192 || (size % 2) != 0) {
+    /* the size gate is this arm's OWN (the r431 lift, the r186 precedent in
+     * yd_qflow_glued_hash_differ: the family's shared 8192 stays where the
+     * other arms' transforms allocate). The r431 nightly's replay3 unit is
+     * 58,740 bytes of THIS family -- "mark<NEL><BOM>" + a 29,368-unit root
+     * plain -- and the 8192 cap declined it on its first line, so the unit
+     * rode red at every arm count while its own <=8192 truncation was
+     * already this arm's claim (measured: 8192 B -> CLAIM, 8194 B -> red).
+     * The fuzzer's len_control grows inputs past the fixed caps (no
+     * -max_len on the nightly legs; the seed corpus's own largest file pins
+     * libFuzzer's default -max_len at ~205k), so the bound rides above the
+     * corpus maximum. The gate binds nothing but the unit walk: the BOM
+     * sniff below is the real filter, so the two size*3 buffers and the two
+     * extra parses land on UTF-16-mark-led inputs only (measured 0.13 s at
+     * the 58 KB unit under Debug+ASan+UBSan). */
+    if (ydump == NULL || ldump == NULL || size < 6 || size > 262144 || (size % 2) != 0) {
         return 0;
     }
     int be = data[0] == 0xFE && data[1] == 0xFF;
@@ -1445,54 +1626,7 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
     char* ydump2 = yd_sem_dump((const char*)sub, o, &yok2);
     int known = 0;
     if (yok2 && ydump2 != NULL && strcmp(ydump2, ydump) == 0) {
-        size_t yn = strlen(ydump);
-        size_t ln = strlen(ldump);
-        char* ys = malloc(yn + 1);
-        char* ls = malloc(ln + 1);
-        if (ys != NULL && ls != NULL) {
-            size_t yo = 0;
-            int yb = 0;
-            for (const char* q = ydump; *q != '\0'; q++) {
-                if ((unsigned char)q[0] == 0xEF && (unsigned char)q[1] == 0xBB &&
-                    (unsigned char)q[2] == 0xBF) {
-                    q += 2;
-                    yb++;
-                    continue;
-                }
-                if (lsps_unit && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
-                    ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
-                    q += 2; /* the r421 strip: the raw LS/PS triple drops like
-                             * the space (the r56 plain law's site) */
-                    continue;
-                }
-                if (*q != ' ') {
-                    ys[yo++] = *q;
-                }
-            }
-            ys[yo] = '\0';
-            size_t lo2 = 0;
-            int lb = 0;
-            for (const char* q = ldump; *q != '\0'; q++) {
-                if ((unsigned char)q[0] == 0xEF && (unsigned char)q[1] == 0xBB &&
-                    (unsigned char)q[2] == 0xBF) {
-                    q += 2;
-                    lb++;
-                    continue;
-                }
-                if (lsps_unit && (unsigned char)q[0] == 0xE2 && (unsigned char)q[1] == 0x80 &&
-                    ((unsigned char)q[2] == 0xA8 || (unsigned char)q[2] == 0xA9)) {
-                    q += 2; /* the r421 strip, libyaml's side */
-                    continue;
-                }
-                if (*q != ' ') {
-                    ls[lo2++] = *q;
-                }
-            }
-            ls[lo2] = '\0';
-            known = (yb > lb && yo == lo2 && memcmp(ys, ls, lo2) == 0);
-        }
-        free(ys);
-        free(ls);
+        known = yd_bomutf16_strip_match(ydump, ldump, lsps_unit, 1);
         if (!known) {
             /* the r383 CAP-CUT arm (the r382 soak's proactive find,
              * issue #1645, artifact crash-e8479c97d512d617f13c7f1d75e
@@ -1649,63 +1783,24 @@ static int yd_bom_utf16_line_start_divergence(const uint8_t* data, size_t size, 
      * pin, the r364/r421 precedent). Comparator carry only, no engine
      * change (the r226/r421 precedent). */
     if (!known && yok2 && ydump2 != NULL && strcmp(ydump2, ydump) == 0) {
-        size_t nunits = size / 2;
-        unsigned char* sub3 = malloc(size * 3);
-        if (sub3 != NULL) {
+        /* the two degrees, the byte-exact certificate arbitrating each: the
+         * leading run (the provable between-tokens subset, this arm's own
+         * original form) and EVERYWHERE -- every mark that sits at column 0
+         * behind a break, all through the input. libyaml's column-0 skip is
+         * a scan_to_next_token law and fires wherever its scanner sits
+         * between tokens; the leading run is the part of that a byte model
+         * can prove, and the rest needs a scanner this comparator does not
+         * have -- so the wider degree is OFFERED and the certificate decides
+         * (a mark libyaml actually kept makes yeptris's reading of the
+         * rewrite differ from libyaml's original dump, and the compare
+         * declines; measured on the round's battery: the trailing mark of
+         * "mark<BOM><NEL><BOM>- <SP>U+2120<LS><LF><BOM>" -- libyaml eats it
+         * with the scanner between tokens after the document's node ended,
+         * and the leading-run degree leaves it, so the seat stayed red). */
+        for (int deg = 0; deg < 2 && !known; deg++) {
+            unsigned char* sub3 = NULL;
             size_t o3 = 0;
-            size_t u3;
-            int col = 0;   /* libyaml's mark.column inside the leading run */
-            int eaten = 0; /* at least one column-0 mark dropped */
-            sub3[o3++] = 0xEF;
-            sub3[o3++] = 0xBB;
-            sub3[o3++] = 0xBF;
-            for (u3 = 1; u3 < nunits; u3++) {
-                unsigned char hi = be ? data[u3 * 2] : data[u3 * 2 + 1];
-                unsigned char lo = be ? data[u3 * 2 + 1] : data[u3 * 2];
-                unsigned cp = (unsigned)hi << 8 | lo;
-                if (cp == 0xFEFF) {
-                    if (col == 0) {
-                        eaten = 1;
-                        col = 1; /* the column-0 skip (the r226 law) */
-                        continue;
-                    }
-                    break; /* a kept mark opens the token: the run ends */
-                }
-                if ((hi == 0x00 && (lo == 0x0A || lo == 0x0D || lo == 0x85)) ||
-                    (hi == 0x20 && (lo == 0x28 || lo == 0x29))) {
-                    col = 0; /* the break resets the column */
-                } else if (cp == 0x20) {
-                    col++; /* a blank advances the column */
-                } else {
-                    break; /* the first token unit */
-                }
-                if (cp < 0x80) {
-                    sub3[o3++] = (unsigned char)cp;
-                } else if (cp < 0x800) {
-                    sub3[o3++] = (unsigned char)(0xC0 | (cp >> 6));
-                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
-                } else {
-                    sub3[o3++] = (unsigned char)(0xE0 | (cp >> 12));
-                    sub3[o3++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
-                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
-                }
-            }
-            for (; u3 < nunits; u3++) {
-                unsigned char hi = be ? data[u3 * 2] : data[u3 * 2 + 1];
-                unsigned char lo = be ? data[u3 * 2 + 1] : data[u3 * 2];
-                unsigned cp = (unsigned)hi << 8 | lo;
-                if (cp < 0x80) {
-                    sub3[o3++] = (unsigned char)cp;
-                } else if (cp < 0x800) {
-                    sub3[o3++] = (unsigned char)(0xC0 | (cp >> 6));
-                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
-                } else {
-                    sub3[o3++] = (unsigned char)(0xE0 | (cp >> 12));
-                    sub3[o3++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
-                    sub3[o3++] = (unsigned char)(0x80 | (cp & 0x3F));
-                }
-            }
-            if (eaten) {
+            if (yd_bomutf16_build(data, size, &sub3, &o3, deg)) {
                 int yok3 = 0;
                 char* ydump3 = yd_sem_dump((const char*)sub3, o3, &yok3);
                 known = (yok3 && ydump3 != NULL && strcmp(ydump3, ldump) == 0);
@@ -28433,6 +28528,42 @@ static int yd_r430_scope_plans(const uint8_t* data, size_t size, const char* ydu
     return 0;
 }
 
+/* ONE ATTEMPT: the BOM/UTF-16 reader-consumed rewrite (the libyaml-pure
+ * transform) over the whole input -- the plan that carries a UTF-16 input's
+ * composition side (issue #1861; the r431 round). The r430 handoff measured
+ * this gap and named it: "the breaknorm plan is UTF-8 only -- the UTF-16
+ * decode paths are not builders yet, so a UTF-16 input's plain-fold side has
+ * no plan". yd_bomutf16_build is that builder: it hands the orchestrator the
+ * UTF-8 stream libyaml consumed, so the fold side of the composition rides
+ * the UTF-8 arms that own it (the r56 plain fold, the breaknorm rebuild, the
+ * quoted-LS/PS family) instead of being re-modelled here. LEG 1 is libyaml's
+ * own reading -- the transform IS what its reader consumed -- and leg 2 is
+ * the rewrite's pair, carried by the chain or by this orchestrator one level
+ * down. Measured on the round's seats: the replay5 floor (20 B, "mark<BOM>
+ * <NEL><BOM><NEL><NEL>U+2120<LS><LF><BOM>") whose rewrite the breaknorm arm
+ * carries, and its PS-RUN face ("...<PS><PS><BOM>", yeptris folding the
+ * two-break run to one line feed where libyaml joins both raw triples), which
+ * no strip can reach and the breaknorm arm carries outright. */
+static int yd_r430_bomutf16_plan(const uint8_t* data, size_t size, const char* ydump,
+                                 const char* ldump, yd_r430_run* run) {
+    if (run->budget <= 0) {
+        return 0; /* the budget: a decline, never a claim */
+    }
+    run->budget--;
+    int known = 0;
+    for (int deg = 0; deg < 2 && !known && run->budget > 0; deg++) {
+        if (deg > 0) {
+            run->budget--; /* the second degree is its own plan attempt */
+        }
+        unsigned char* sub = NULL;
+        size_t subn = 0;
+        int built = yd_bomutf16_build(data, size, &sub, &subn, deg);
+        known = built && yd_r430_plan(data, size, ydump, ldump, (const char*)sub, subn, 0, run);
+        free(sub);
+    }
+    return known;
+}
+
 /* THE ORCHESTRATOR. Scope order: the whole input first (the arms' own
  * view), then one document at a time when the stream has several. The
  * nested level drops the per-site cuts, so a composition of a composition
@@ -28448,13 +28579,37 @@ static int yd_r430_orchestrate(const uint8_t* data, size_t size, const char* ydu
         }
     }
     if (!has) {
+        /* the same precondition in the UTF-16 lane (the r431 round): a raw
+         * LS/PS UNIT -- 20 28 / 20 29 in either byte order -- is the triple's
+         * encoding there, and the lane's own arm is the only other plan that
+         * can use it. The BOM sniff keeps this narrower than it looks: a
+         * UTF-16 mark must open the input, so no UTF-8 input reaches the
+         * bomutf16 plan. */
+        if (size >= 6 && (size % 2) == 0 &&
+            ((data[0] == 0xFE && data[1] == 0xFF) || (data[0] == 0xFF && data[1] == 0xFE))) {
+            for (size_t i = 2; i + 1 < size; i += 2) {
+                unsigned cp = (unsigned)data[i] << 8 | data[i + 1];
+                if (cp == 0x2028 || cp == 0x2029) {
+                    has = 1;
+                    break;
+                }
+                cp = (unsigned)data[i + 1] << 8 | data[i];
+                if (cp == 0x2028 || cp == 0x2029) {
+                    has = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (!has) {
         return 0;
     }
     int per_site = run->depth == 0;
     /* the whole input: the family's whole-input cuts, the breaknorm rebuild,
-     * then the per-site cuts */
+     * the BOM/UTF-16 reader-consumed rewrite, then the per-site cuts */
     if (yd_r430_scope_plans(data, size, ydump, ldump, 0, size, 1, 0, run) ||
         yd_r430_breaknorm_plan(data, size, ydump, ldump, run) ||
+        yd_r430_bomutf16_plan(data, size, ydump, ldump, run) ||
         (per_site && yd_r430_scope_plans(data, size, ydump, ldump, 0, size, 0, 1, run))) {
         return 1;
     }
