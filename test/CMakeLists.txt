@@ -12633,10 +12633,13 @@ add_test(
     # yeptris's col-0 rejection), its double-quoted escaped-break twin
     # (the escape hop eats the break) and a PS-led head composition
     # `a:<PS> 'x<LF>SP SP<LS>\t'` (the tracker never opens the quote).
-    # The multi-break face pins as the NEGATIVE control
-    # waiver-neg-quoted-lsps-emptyline-r426-multibreak.bin: red pre and
-    # post, zero claimants -- the family-classify N-phase carries it
-    # (the waiver must decline it forever).
+    # The multi-break face pinned as the NEGATIVE control
+    # waiver-neg-quoted-lsps-emptyline-r426-multibreak.bin (red pre and
+    # post, zero claimants; the family-classify N-phase carried it).
+    # r427 CARRIES all three staged classes behind its own family arm
+    # (consulted after this one), so that unit now rides the corpus as
+    # quoted-lsps-family-r427-multibreak-artifact.bin -- the r427 block
+    # below carries the measurements.
     #
     # THE BREEDER: the nightly's base unit 6d4741a973ab... is our own
     # r332 pin dotted-key-exotic-tab-r332-artifact.bin (`...:
@@ -12667,6 +12670,103 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-run.bin
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-run-blank.bin
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-tail-blank.bin
+    )
+
+    # r427 (issue #1853, nightly run 48966378752, head 11acd295 — the
+    # r426 verification nightly, MS 1 CopyPart-): the QUOTED LS/PS
+    # FAMILY, one arm. Comparator carry, no engine change (the
+    # r384/r426 precedent, the same spec verdict: 1.2.2 5.4 [26] makes
+    # LS/PS non-break, so yeptris keeps the triple and its trailing
+    # s-white as content; libyaml's 1.1 class reads a break and strips
+    # the continuation line's blanks).
+    #
+    # THE RED AND THE ROOT CAUSE: the 13-byte unit `M! '@: '<PS><TAB>'`
+    # is the r384 MID-LINE seat with ZERO claims from all 80 arms — the
+    # r145 quote-span tracker ends the plain run at `!` + blank MID-KEY,
+    # so the key's own `'` becomes a fake opener and the value's real
+    # opener its closer. THE CORRECTED TRACKER (carried by the new arm
+    # only; no earlier arm's copy is touched): an indicator byte INSIDE
+    # an open plain run is content (only the separated `:` ends it), a
+    # quote byte glued to an open run is content and the run stays open,
+    # flow punctuation terminates only inside a flow collection (the
+    # tracker carries the depth), a raw LS/PS or NEL ends the plain run
+    # (the r56 fold site), and a blank-led comment eats to the next break
+    # of libyaml's whole IS_BREAK class (LF/CR, LS/PS, NEL) — the
+    # comment-led composition was swallowing the whole input.
+    #
+    # THE TWO-RUNG LADDER behind one byte-exact firewall (ldump(orig) ==
+    # ydump(rewrite) == ldump(rewrite)): rung A deletes the break run
+    # heading the seat's line + the line-initial run (the r426 rewrite;
+    # a mid-line triple takes the r384 both-runs form, stopping at an
+    # escaped blank); rung B keeps the breaks and normalizes the
+    # line-initial run to EXACTLY ONE space (the one-space floor — the
+    # multi-break and escaped-break spellings need it, because deleting
+    # their breaks lands yeptris's suite-pinned col-0 rejection QB6E/
+    # JKF3).
+    #
+    # THE CARRIED CLASSES, each ddmin'd to its own same-gate floor:
+    #  - the plain-key quote gap `M! ': '<PS><TAB>'` (12 B) + the
+    #    artifact + the depth-0-comma and glued-quote spellings;
+    #  - the comment-led composition `#<PS>.: '<PS><TAB>'` (13 B) + the
+    #    20-byte soak artifact + the NEL terminator twin;
+    #  - (a) the multi-break spelling, floor `a: '<LF><LF>SP<LS><TAB>'`
+    #    (12 B, rung B) + the r426 artifact unit + the double-quoted twin
+    #    — the r426 NEGATIVE CONTROL is hereby CARRIED and renamed
+    #    (quoted-lsps-family-r427-multibreak-artifact.bin);
+    #  - (b) the escaped-break twin `a: "x\<LF>SP SP<LS><TAB>"` and its
+    #    floor `a: "\ <LS><TAB>"` (11 B, rung B), which is also the
+    #    escaped-BLANK seat the battery found;
+    #  - (c) the PS-led head `a:<PS> 'x<LF>SP SP<LS><TAB>'` (16 B, rung
+    #    A) + its mid-line floor `a:<PS> '<LS><TAB>'` (12 B);
+    #  - the value-position property head `a: &anc 'x<LS><TAB>'` (the
+    #    r427 hunt measured 216 live DIFFERs of that one shape at 80
+    #    arms, zero claimants), floor `a: &a '<LS><TAB>'` (12 B) — the
+    #    tracker's property-name law.
+    #
+    # THE MEASUREMENTS: battery seed 427, 2461 shapes — 1193 claimed (368
+    # by this arm), 112 agreeing, 741 splits (the col-0 indent law and
+    # one-sided rejects — never a diff-leg abort), ZERO live DIFFERs.
+    # compare-corpus: 0 regressions. libfyaml 04e0b58 strict-1.2 reads
+    # yeptris's bytes on the nightly unit, (a), its twin and (b); its
+    # 1.1 pass rejects the TAB members (the r318 dual-consensus).
+    #
+    # THE CHAIN grows by `*lsps-family-r427*` (the fifteen pins — the
+    # family is mutation-dense and the pins are the mutation source, the
+    # r370/r403/r412 law).
+    add_test(
+        NAME fuzz-diff-r427-quoted-lsps-family-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r427-quoted-lsps-family-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-comment-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r427-quoted-lsps-family-tracker
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-comma.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-gluedquote.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-comment-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-comment-nel.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-pshead.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-pshead-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-prophead.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r427-quoted-lsps-family-rungs
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-multibreak.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-multibreak-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-multibreak-dq.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-escbreak.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-escbreak-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-escblank.bin
     )
 
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)

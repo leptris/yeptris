@@ -26093,10 +26093,14 @@ static int yd_r384_quoted_ps_blank_divergence(const uint8_t* data, size_t size, 
  * the battery's three staged classes): the multi-break spelling
  * `x<LF><LF>SP SP<LS>\t` (both engines keep a line feed; the second
  * break fails the gate -- and r384's rewrite of it lands yeptris's
- * col-0 rejection, so r384's "multi-site body" note over-claims it;
- * pinned as waiver-neg-quoted-lsps-emptyline-r426-multibreak.bin), the
- * double-quoted escaped-break twin (the escape hop eats the break) and
- * a PS-led head composition (the tracker never opens the quote).
+ * col-0 rejection, so r384's "multi-site body" note over-claims it),
+ * the double-quoted escaped-break twin (the escape hop eats the break) and
+ * a PS-led head composition (the tracker never opens the quote). ALL
+ * THREE ARE CARRIED NOW by the r427 family arm below (its rung B, the
+ * one-space floor, and its corrected tracker), which is consulted after
+ * this arm -- so this arm's gate is unchanged and the seats keep their
+ * earlier precedence; the multi-break unit rides the corpus as
+ * quoted-lsps-family-r427-multibreak-artifact.bin.
  * Bounded: one allocation, one pass. */
 static int yd_r426_quoted_lsps_empty_line_divergence(const uint8_t* data, size_t size,
                                                      const char* ydump, const char* ldump) {
@@ -26221,6 +26225,498 @@ static int yd_r426_quoted_lsps_empty_line_divergence(const uint8_t* data, size_t
     free(ldump2);
     free(sub);
     return known;
+}
+
+/* The QUOTED LS/PS FAMILY arm (r427, issue #1853: the r426 verification
+ * nightly run 48966378752, headSha 11acd295, step fuzz_diff, MS 1
+ * CopyPart- off the base unit dabb1b1db6fe48ed198391412f454014b3972aac
+ * -- bred during the run, not a seed -- crash-36720a05059d757ff204ae2
+ * 018590ad45c9370ae, 13 bytes `M! '@: '<PS><TAB>'`; the r426 battery's
+ * three staged neighbour classes; the r426 soak's proactive find
+ * `#R#R.: '<PS>.: '<PS><TAB>'`). All five are the SAME documented delta
+ * as r384/r426 -- the quoted-body LS/PS seat: 1.2.2 5.4 [26] makes LS/PS
+ * NON-BREAK characters, so yeptris keeps the triple and its trailing
+ * s-white as content cells on one logical line, while libyaml's 1.1
+ * class reads the triple as a break and strips the continuation line's
+ * blanks -- and all five sat at ZERO claims from all 80 arms because the
+ * r145 quote-span tracker never opened the quoted value.
+ *
+ * THE TRACKER VERDICT (the measured root cause, three gaps; this arm
+ * carries a corrected tracker and the earlier arms' copies are untouched
+ * -- the narrow-rider decision, the blast radius measured at 0 on the
+ * 2523-file compare corpus either way):
+ *  1. THE MID-RUN INDICATOR LAW. The r145 tracker set the plain-run state
+ *     from the indicator byte ALONE, so `!` + blank cleared the run even
+ *     with a plain scalar already open. In `M! '@: '…` the key's own `'`
+ *     (plain content in BOTH engines -- the dumps agree on the key
+ *     `M! '@`) became a fake opener and the value's real opener its
+ *     closer; the in-quote PS then sat in the PLAIN state. THE LAW: an
+ *     indicator byte INSIDE an open plain run is CONTENT; only the
+ *     separated `:` (the value indicator) ends the run -- ns-plain-char's
+ *     own reading (`-`, `?`, `!`, `&`, `*` mid-run are plain text). The
+ *     SAME gap has two more spellings, both carried by the same law: a
+ *     quote byte glued to an open run is content too (the catch-85
+ *     word-start law the old tracker wrote down and then broke -- it
+ *     cleared the run on ANY quote byte: `M"! '@: '…`), and a flow
+ *     punctuation byte is a terminator only INSIDE a flow collection
+ *     (`,[]{}`; the tracker now carries the flow depth) -- at depth 0 a
+ *     comma is plain text (`M!,'@: '…`, both engines' key `M!,'@`) --
+ *     and a NODE PROPERTY's name is not a plain scalar either: at a
+ *     node start `&anc`/`!foo`/`*al` open a property and the blank that
+ *     ends the name returns to the node-start state, so the quote behind
+ *     it opens (`a: &anc 'x<LS><TAB>'`: the r427 hunt measured 216 live
+ *     DIFFERs of that one shape at 80 arms, zero claimants).
+ *  2. THE PLAIN LS/PS BREAK. A raw LS/PS in the plain state ends the run
+ *     too (the r56 fold law's site -- both engines fold the plain scalar
+ *     there), so the quote of the `a:<PS> 'x…'` head opens: class (c).
+ *  3. THE COMMENT BREAK CLASS. A blank-led comment eats to the next break
+ *     -- LF/CR, a raw LS/PS or a NEL (libyaml's IS_BREAK class, the whole
+ *     set). The old loops stopped at LF/CR only, so a comment that a raw
+ *     PS terminates swallowed the WHOLE input and the seat behind it was
+ *     never visited (the soak find; r426 measured the real-LF twin
+ *     claimed). The NEL terminator is the same gap one byte-class over,
+ *     measured on this arm: `#<NEL>.: '<PS><TAB>'` is a live DIFFER with
+ *     zero claimants on the parent (both engines end the comment at the
+ *     NEL) and rides the identical rewrite.
+ *
+ * THE TWO-RUNG LADDER -- one arm, two rewrites, the SAME byte-exact
+ * firewall on both (ldump(original) == ydump(rewrite) == ldump(rewrite):
+ * libyaml's own reading must not move, yeptris's must lose exactly the
+ * documented blanks):
+ *  RUNG A (the r426 break-deleting rewrite): at every in-quote triple
+ *     whose line is blank up to it, delete the break run heading the line
+ *     (pre-break trailing s-white included) and the line-initial run;
+ *     keep the triple; delete the run after it and the blanks between a
+ *     triple RUN's cells. A MID-LINE triple (no break head, s-white
+ *     adjacent) takes the r384 transform instead: both adjacent runs die
+ *     -- except that an ESCAPED blank in the pre-triple run is content
+ *     and stops the cut (odd backslash parity inside a '"' span; the
+ *     battery's `a: "x!\  <LS><TAB>"` rides it as `a: "x!\ <LS>"`, both
+ *     engines `x! <LS>` -- the naive both-runs rewrite leaves a dangling
+ *     escape behind and declines).
+ *  RUNG B (the ONE-SPACE FLOOR): the same sites, but the break run
+ *     SURVIVES and the line-initial run is normalized to EXACTLY ONE
+ *     space; the post-triple runs still die. The multi-break spellings
+ *     need it: deleting their breaks lands the triple at column 0, which
+ *     yeptris REJECTS (the suite-pinned col-0 continuation law, QB6E
+ *     "Wrong indented multiline quoted scalar" + JKF3, both fail:true).
+ *
+ * PER-CLASS EVIDENCE (each claimed by this arm on the ASan claims build;
+ * the floors are pinned under test/fuzz/corpus/parse/):
+ *  - the nightly unit `M! '@: '<PS><TAB>'` -- RUNG A, the mid-line form
+ *    (the r384 seat): both engines `M! '@` -> `<PS>` once the run dies;
+ *  - the soak find `#R#R.: '<PS>.: '<PS><TAB>'` -- RUNG A: the comment
+ *    ends at the raw PS on BOTH engines, so line 2 is the same seat;
+ *  - (c) the PS-led head `a:<PS> 'x<LF>SP SP<LS><TAB>'` -- RUNG A
+ *    (`a:<PS> 'x<LS>'`, both engines `x<LS>`);
+ *  - (a) the multi-break spelling `a: 'x<LF><LF>SP SP<LS><TAB>'` -- RUNG
+ *    B (`a: 'x<LF><LF>SP<LS>'`, both engines `x\n<LS>`);
+ *  - (b) the escaped-break twin `a: "x\<LF>SP SP<LS><TAB>"` -- RUNG B
+ *    (`a: "x\<LF>SP<LS>"`, both engines `x<LS>`).
+ * libfyaml 04e0b58 strict-1.2 reads yeptris's bytes on the nightly unit,
+ * (a) (and its double-quoted twin) and (b); its 1.1 pass REJECTS the TAB
+ * members ("invalid tab used as indentation") -- the r318 dual-consensus.
+ * On (c) it reads the head as ONE plain scalar (the 1.2 letter), siding
+ * with neither engine's structure; the plain-context fold is yeptris's
+ * own documented r56 law (yd_plain_lsps_fold_divergence). Comparator
+ * carry, no engine change.
+ * Bounded: one 64-slot site array, at most one allocation per rung, one
+ * pass to find plus one pass per rung to rewrite; a tampered dump or a
+ * face outside the family loses the triple byte-equality. */
+#define YD_R427_SITES 64
+
+typedef struct {
+    size_t k;  /* the raw triple's index */
+    size_t h;  /* rung A's cut start: the break run's first byte (mid: k) */
+    size_t hl; /* rung B's cut start: the line-initial run (mid: k) */
+    int mid;   /* 1: the mid-line form -- no break heads the triple's line */
+} yd_r427_site;
+
+static int yd_r427_triple(const uint8_t* d, size_t i, size_t n) {
+    return i + 2 < n && d[i] == 0xE2 && d[i + 1] == 0x80 && (d[i + 2] == 0xA8 || d[i + 2] == 0xA9);
+}
+
+static int yd_r427_nel(const uint8_t* d, size_t i, size_t n) {
+    return i + 1 < n && d[i] == 0xC2 && d[i + 1] == 0x85;
+}
+
+static int yd_r427_blank(unsigned char c) {
+    return c == ' ' || c == '\t';
+}
+
+static int yd_r427_indicator(unsigned char c) {
+    return c == ':' || c == '?' || c == '-' || c == '&' || c == '*' || c == '!' || c == '|' ||
+           c == '>' || c == '%' || c == '@' || c == '`';
+}
+
+/* the r145 plain-run state update, corrected: an indicator byte INSIDE an
+ * open plain run is content (only the separated ':' ends it) */
+static int yd_r427_plain_after(unsigned char c, unsigned char f, int plain) {
+    if (c == ':' && (yd_r427_blank(f) || f == '\n' || f == '\r' || f == ',' || f == '[' ||
+                     f == ']' || f == '{' || f == '}')) {
+        return 0; /* the value indicator ends the run */
+    }
+    if (plain) {
+        return 1; /* mid-run: content */
+    }
+    return !(yd_r427_blank(f) || f == '\n' || f == '\r' || f == ',' || f == '[' || f == ']' ||
+             f == '{' || f == '}');
+}
+
+/* pass 1: the corrected tracker; records every in-quote triple whose line
+ * is blank up to it (a break head) or which has s-white adjacent to it
+ * (the mid-line form). Returns the site count. */
+static int yd_r427_find_sites(const uint8_t* data, size_t size, yd_r427_site* sites) {
+    int n = 0;
+    int quote = 0;
+    int plain = 0;
+    int flow = 0;
+    int prop = 0;
+    size_t i = 0;
+    while (i < size) {
+        unsigned char c = data[i];
+        if (quote != 0) {
+            if (c == 0xE2 && yd_r427_triple(data, i, size)) {
+                size_t p = i;
+                while (p > 0 && yd_r427_blank(data[p - 1])) {
+                    p--; /* the line-initial s-white run */
+                }
+                size_t q = p;
+                int nbrk = 0;
+                while (q > 0 && (data[q - 1] == '\n' || data[q - 1] == '\r')) {
+                    q--;
+                    if (data[q] == '\n' && q > 0 && data[q - 1] == '\r') {
+                        q--; /* CRLF is one break */
+                    }
+                    nbrk++;
+                    while (q > 0 && yd_r427_blank(data[q - 1])) {
+                        q--; /* the next break's trailing s-white */
+                    }
+                }
+                int mid = 1;
+                size_t h = i;
+                size_t hl = i;
+                if (nbrk > 0) {
+                    mid = 0;
+                    h = q;
+                    hl = p;
+                } else {
+                    unsigned char f = i + 3 < size ? data[i + 3] : 0;
+                    unsigned char b = i > 0 ? data[i - 1] : 0;
+                    if (!yd_r427_blank(f) && !yd_r427_blank(b)) {
+                        mid = 2; /* no s-white adjacency: not a seat */
+                    }
+                }
+                if (mid != 2 && n < YD_R427_SITES) {
+                    sites[n].k = i;
+                    sites[n].h = h;
+                    sites[n].hl = hl;
+                    sites[n].mid = mid;
+                    n++;
+                }
+                i += 3;
+                continue;
+            }
+            if (quote == '"' && c == '\\') {
+                i += i + 1 < size ? 2 : 1; /* the escape hop */
+                continue;
+            }
+            if ((quote == '\'' && c == '\'') || (quote == '"' && c == '"')) {
+                quote = 0;
+            }
+            i++;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            if (!plain) {
+                quote = c;
+                plain = 0;
+            }
+            /* else: a quote byte glued to an open plain run is CONTENT
+             * (the catch-85 word-start law) and the run stays open */
+            i++;
+            continue;
+        }
+        if (c == '#' &&
+            (i == 0 || yd_r427_blank(data[i - 1]) || data[i - 1] == '\n' || data[i - 1] == '\r')) {
+            /* a blank-led comment eats to the next break: LF/CR, a raw
+             * LS/PS or a NEL (libyaml's IS_BREAK class) */
+            while (i < size && data[i] != '\n' && data[i] != '\r' &&
+                   !yd_r427_triple(data, i, size) && !yd_r427_nel(data, i, size)) {
+                i++;
+            }
+            plain = 0;
+            continue;
+        }
+        if (yd_r427_triple(data, i, size)) {
+            plain = 0; /* the plain LS/PS fold site ends the run */
+            i += 3;
+            continue;
+        }
+        if (yd_r427_nel(data, i, size)) {
+            plain = 0; /* the NEL break class ends the run */
+            i += 2;
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            flow++;
+            plain = 0;
+        } else if (c == '}' || c == ']') {
+            if (flow > 0) {
+                flow--;
+            }
+            plain = 0;
+        } else if (c == ',') {
+            /* flow punctuation only INSIDE a flow collection; at depth 0
+             * a comma is plain text (it opens no run either) */
+            if (flow > 0) {
+                plain = 0;
+            }
+        } else if (c == '\n' || c == '\r') {
+            if (c == '\r' && i + 1 < size && data[i + 1] == '\n') {
+                i++;
+            }
+            plain = 0;
+            prop = 0;
+        } else if (yd_r427_blank(c)) {
+            if (prop != 0) {
+                prop = 0; /* the property's name ended: a node may start */
+                plain = 0;
+            }
+            /* fold blanks ride the plain run */
+        } else if (!plain && (c == '&' || c == '*' || c == '!')) {
+            prop = 1; /* a node property: its name is not a plain scalar */
+        } else if (yd_r427_indicator(c)) {
+            plain = yd_r427_plain_after(c, i + 1 < size ? data[i + 1] : ' ', plain);
+        } else {
+            plain = prop != 0 ? 0 : 1;
+        }
+        i++;
+    }
+    return n;
+}
+
+/* pass 2: build one rung's rewrite. floor=0 -> rung A (delete the break
+ * run + the line-initial run); floor=1 -> rung B (keep the break run, the
+ * line-initial run becomes EXACTLY ONE space). The post-triple runs die in
+ * both. Returns 0 when nothing was cut. */
+static int yd_r427_build(const uint8_t* data, size_t size, const yd_r427_site* sites, int nsites,
+                         int floor, char** outp, size_t* outn) {
+    char* sub = malloc(size + YD_R427_SITES + 1);
+    if (sub == NULL) {
+        return 0;
+    }
+    size_t o = 0;
+    size_t i = 0;
+    int quote = 0;
+    int plain = 0;
+    int flow = 0;
+    int prop = 0;
+    int cut = 0;
+    int si = 0;
+    while (i < size) {
+        unsigned char c = data[i];
+        if (quote != 0) {
+            if (c == 0xE2 && yd_r427_triple(data, i, size)) {
+                if (si >= nsites || sites[si].k != i) {
+                    sub[o++] = (char)data[i];
+                    sub[o++] = (char)data[i + 1];
+                    sub[o++] = (char)data[i + 2];
+                    i += 3;
+                    continue;
+                }
+                if (sites[si].mid) {
+                    /* the r384 transform: the run before the triple dies
+                     * with the run after it (both are the strip's sides) --
+                     * but an escaped blank is content: stop the cut */
+                    while (o > 0 && yd_r427_blank((unsigned char)sub[o - 1])) {
+                        size_t bs = 0;
+                        size_t j = o - 1;
+                        while (j > 0 && sub[j - 1] == '\\') {
+                            bs++;
+                            j--;
+                        }
+                        if (quote == '"' && (bs % 2) == 1) {
+                            break;
+                        }
+                        o--;
+                        cut = 1;
+                    }
+                } else {
+                    size_t hs = floor ? sites[si].hl : sites[si].h;
+                    o -= i - hs;
+                    if (floor) {
+                        sub[o++] = ' ';
+                    }
+                    cut = 1;
+                }
+                /* the triple RUN: keep the cells, drop the blanks between */
+                for (;;) {
+                    sub[o++] = (char)data[i];
+                    sub[o++] = (char)data[i + 1];
+                    sub[o++] = (char)data[i + 2];
+                    i += 3;
+                    while (i < size && yd_r427_blank(data[i])) {
+                        i++;
+                        cut = 1;
+                    }
+                    if (!yd_r427_triple(data, i, size)) {
+                        break;
+                    }
+                }
+                si++;
+                while (si < nsites && sites[si].k < i) {
+                    si++; /* the run consumed those cells */
+                }
+                continue;
+            }
+            if (quote == '"' && c == '\\') {
+                sub[o++] = (char)c;
+                if (i + 1 < size) {
+                    sub[o++] = (char)data[i + 1];
+                    i++;
+                }
+                i++;
+                continue;
+            }
+            if ((quote == '\'' && c == '\'') || (quote == '"' && c == '"')) {
+                quote = 0;
+            }
+            sub[o++] = (char)c;
+            i++;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            if (!plain) {
+                quote = c;
+                plain = 0;
+            }
+            sub[o++] = (char)c;
+            i++;
+            continue;
+        }
+        if (c == '#' &&
+            (i == 0 || yd_r427_blank(data[i - 1]) || data[i - 1] == '\n' || data[i - 1] == '\r')) {
+            plain = 0;
+            while (i < size && data[i] != '\n' && data[i] != '\r' &&
+                   !yd_r427_triple(data, i, size) && !yd_r427_nel(data, i, size)) {
+                sub[o++] = (char)data[i];
+                i++;
+            }
+            continue;
+        }
+        if (yd_r427_triple(data, i, size)) {
+            plain = 0;
+            sub[o++] = (char)data[i];
+            sub[o++] = (char)data[i + 1];
+            sub[o++] = (char)data[i + 2];
+            i += 3;
+            continue;
+        }
+        if (yd_r427_nel(data, i, size)) {
+            plain = 0;
+            sub[o++] = (char)data[i];
+            sub[o++] = (char)data[i + 1];
+            i += 2;
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            flow++;
+            plain = 0;
+        } else if (c == '}' || c == ']') {
+            if (flow > 0) {
+                flow--;
+            }
+            plain = 0;
+        } else if (c == ',') {
+            if (flow > 0) {
+                plain = 0;
+            }
+        } else if (c == '\n' || c == '\r') {
+            if (c == '\r' && i + 1 < size && data[i + 1] == '\n') {
+                sub[o++] = (char)c;
+                sub[o++] = (char)data[i + 1];
+                i += 2;
+                plain = 0;
+                prop = 0;
+                continue;
+            }
+            plain = 0;
+            prop = 0;
+        } else if (yd_r427_blank(c)) {
+            if (prop != 0) {
+                prop = 0;
+                plain = 0;
+            }
+            /* fold blanks ride the plain run */
+        } else if (!plain && (c == '&' || c == '*' || c == '!')) {
+            prop = 1;
+        } else if (yd_r427_indicator(c)) {
+            plain = yd_r427_plain_after(c, i + 1 < size ? data[i + 1] : ' ', plain);
+        } else {
+            plain = prop != 0 ? 0 : 1;
+        }
+        sub[o++] = (char)c;
+        i++;
+    }
+    if (!cut) {
+        free(sub);
+        return 0;
+    }
+    *outp = sub;
+    *outn = o;
+    return 1;
+}
+
+static int yd_r427_rung_matches(const char* ldump, const char* sub, size_t o) {
+    int lok2 = 0;
+    int yok2 = 0;
+    char* ldump2 = yd_libyaml_dump(sub, o, &lok2);
+    char* ydump2 = lok2 && ldump2 != NULL ? yd_sem_dump(sub, o, &yok2) : NULL;
+    int known = lok2 && yok2 && ldump2 != NULL && ydump2 != NULL && strcmp(ldump, ldump2) == 0 &&
+                strcmp(ldump2, ydump2) == 0;
+    free(ydump2);
+    free(ldump2);
+    return known;
+}
+
+static int yd_r427_quoted_lsps_family_divergence(const uint8_t* data, size_t size,
+                                                 const char* ydump, const char* ldump) {
+    if (ydump == NULL || ldump == NULL || size == 0 || size > 8192) {
+        return 0;
+    }
+    yd_r427_site sites[YD_R427_SITES];
+    int nsites = yd_r427_find_sites(data, size, sites);
+    if (nsites == 0) {
+        return 0;
+    }
+    int brk = 0;
+    for (int s = 0; s < nsites; s++) {
+        if (!sites[s].mid) {
+            brk = 1;
+            break;
+        }
+    }
+    char* sub = NULL;
+    size_t o = 0;
+    if (yd_r427_build(data, size, sites, nsites, 0, &sub, &o)) {
+        int known = yd_r427_rung_matches(ldump, sub, o);
+        free(sub);
+        if (known) {
+            return 1;
+        }
+    }
+    if (!brk) {
+        return 0; /* mid-line sites only: rung B is rung A */
+    }
+    if (yd_r427_build(data, size, sites, nsites, 1, &sub, &o)) {
+        int known = yd_r427_rung_matches(ldump, sub, o);
+        free(sub);
+        if (known) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* The r416 anchor-charset SCALE rider (nightly run 46403961244, main
@@ -26455,6 +26951,7 @@ static void probe_one(const uint8_t* data, size_t size) {
          yd_r361_tag_soup_gray(data, size, ydump, ldump) ||
          yd_r384_quoted_ps_blank_divergence(data, size, ydump, ldump) ||
          yd_r426_quoted_lsps_empty_line_divergence(data, size, ydump, ldump) ||
+         yd_r427_quoted_lsps_family_divergence(data, size, ydump, ldump) ||
          yd_anchor_family_composition_divergence(data, size, ydump, ldump));
     /* the glued-comment x flow-'?' split ("{?#}", the PR #894 session's
      * second candidate): libyaml's KEY-token-plus-comment-glue reading
