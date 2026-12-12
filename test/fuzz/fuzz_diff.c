@@ -23550,13 +23550,95 @@ static int yd_anchor_byte_in_libyaml_set(unsigned char n);
  * site-line value `x` vs the pins' EMPTY -- probed unclaimed pre- AND
  * post-patch) leaves a pin unsatisfied and declines. The relation
  * reads the dumps the engines actually produced -- never the input
- * bytes (the r370/r403 law). */
+ * bytes (the r370/r403 law).
+ *
+ * r428: the body is ONE per-site matcher (yd_props_cut_site) so the
+ * r428 lockstep walker can compose an alias-cut site with these props
+ * sites on one line pair; yd_props_cut_sites_relation below is the
+ * SAME walk it always was -- equal lines, then one props site, to the
+ * last line of both dumps. */
+static int yd_props_cut_site(const char* y, const char* l, const char** y_next,
+                             const char** l_next) {
+    static const char val_props[] = "=VAL : &";
+    const size_t vp = sizeof(val_props) - 1; /* 8 */
+    const char* yn = strchr(y, '\n');
+    const char* ln = strchr(l, '\n');
+    if (yn == NULL || ln == NULL) {
+        return 0; /* both dumps are \\n-terminated line sequences */
+    }
+    size_t yl = (size_t)(yn - y);
+    size_t ll = (size_t)(ln - l);
+    if (yl <= vp || ll <= vp || memcmp(y, val_props, vp) != 0 || memcmp(l, val_props, vp) != 0) {
+        return 0; /* a differing line that is not a props line */
+    }
+    const char* yr = y + vp;
+    const char* lr = l + vp;
+    size_t nl = 0;
+    while (lr[nl] != '\0' && yd_anchor_byte_in_libyaml_set((unsigned char)lr[nl])) {
+        nl++;
+    }
+    if (nl == 0 || lr[nl] != ' ') {
+        return 0; /* libyaml's kept name: nonempty, IS_ALPHA-terminated */
+    }
+    if (memcmp(yr, lr, nl) != 0 || yr[nl] != ':') {
+        return 0; /* yeptris's name = libyaml's + the exact cut byte */
+    }
+    if (yr[nl + 1] == ' ') {
+        /* SHAPE A: the colon ends yeptris's name too; the key-line
+         * values must be byte-equal (measured empty on both) */
+        const char* yv = yr + nl + 2;
+        const char* lv = lr + nl + 1;
+        size_t yvl = yl - vp - nl - 2;
+        size_t lvl = ll - vp - nl - 1;
+        if (yvl != lvl || memcmp(yv, lv, yvl) != 0) {
+            return 0;
+        }
+        *y_next = yn + 1;
+        *l_next = ln + 1;
+        return 1;
+    }
+    {
+        /* SHAPE B: the tail rides yeptris's name to its own props
+         * terminator; yeptris's value EMPTY; libyaml's line-1 value
+         * EMPTY and its line-2 value the exact tail */
+        size_t t = nl + 1;
+        while (yr[t] != ' ') {
+            t++;
+            if (vp + t >= yl) {
+                return 0; /* yeptris's name run never terminated */
+            }
+        }
+        size_t tail = t - (nl + 1);
+        if (tail == 0 || vp + t + 1 != yl) {
+            return 0; /* yeptris's site-line value must be EMPTY */
+        }
+        if (ll != vp + nl + 1) {
+            return 0; /* libyaml's line-1 value must be EMPTY */
+        }
+        const char* l2 = ln + 1;
+        const char* l2n = strchr(l2, '\n');
+        if (l2n == NULL) {
+            return 0;
+        }
+        size_t l2l = (size_t)(l2n - l2);
+        static const char val_plain[] = "=VAL : ";
+        if (l2l != 7 + tail || memcmp(l2, val_plain, 7) != 0 ||
+            memcmp(l2 + 7, yr + nl + 1, tail) != 0) {
+            return 0; /* libyaml's extra line IS the eaten tail */
+        }
+        *y_next = yn + 1;
+        *l_next = l2n + 1;
+    }
+    return 1;
+}
+
+/* The r407 relation as a whole-dump walk: byte-equal lines, then ONE
+ * props-cut site (the per-site cap is the r125 alias arm's precedent),
+ * to the last line of both dumps. */
 static int yd_props_cut_sites_relation(const char* ydump, const char* ldump) {
     if (ydump == NULL || ldump == NULL) {
         return 0;
     }
-    static const char val_props[] = "=VAL : &";
-    const size_t vp = sizeof(val_props) - 1; /* 8 */
     const char* y = ydump;
     const char* l = ldump;
     int sites = 0;
@@ -23576,66 +23658,13 @@ static int yd_props_cut_sites_relation(const char* ydump, const char* ldump) {
         if (++sites > 16) {
             return 0; /* the per-site cap (the r125 alias arm's precedent) */
         }
-        if (yl <= vp || ll <= vp || memcmp(y, val_props, vp) != 0 ||
-            memcmp(l, val_props, vp) != 0) {
-            return 0; /* a differing line that is not a props line */
+        const char* y2 = y;
+        const char* l2 = l;
+        if (!yd_props_cut_site(y, l, &y2, &l2)) {
+            return 0;
         }
-        const char* yr = y + vp;
-        const char* lr = l + vp;
-        size_t nl = 0;
-        while (lr[nl] != '\0' && yd_anchor_byte_in_libyaml_set((unsigned char)lr[nl])) {
-            nl++;
-        }
-        if (nl == 0 || lr[nl] != ' ') {
-            return 0; /* libyaml's kept name: nonempty, IS_ALPHA-terminated */
-        }
-        if (memcmp(yr, lr, nl) != 0 || yr[nl] != ':') {
-            return 0; /* yeptris's name = libyaml's + the exact cut byte */
-        }
-        if (yr[nl + 1] == ' ') {
-            /* SHAPE A: the colon ends yeptris's name too; the key-line
-             * values must be byte-equal (measured empty on both) */
-            const char* yv = yr + nl + 2;
-            const char* lv = lr + nl + 1;
-            size_t yvl = yl - vp - nl - 2;
-            size_t lvl = ll - vp - nl - 1;
-            if (yvl != lvl || memcmp(yv, lv, yvl) != 0) {
-                return 0;
-            }
-            y = yn + 1;
-            l = ln + 1;
-        } else {
-            /* SHAPE B: the tail rides yeptris's name to its own props
-             * terminator; yeptris's value EMPTY; libyaml's line-1 value
-             * EMPTY and its line-2 value the exact tail */
-            size_t t = nl + 1;
-            while (yr[t] != ' ') {
-                t++;
-                if (vp + t >= yl) {
-                    return 0; /* yeptris's name run never terminated */
-                }
-            }
-            size_t tail = t - (nl + 1);
-            if (tail == 0 || vp + t + 1 != yl) {
-                return 0; /* yeptris's site-line value must be EMPTY */
-            }
-            if (ll != vp + nl + 1) {
-                return 0; /* libyaml's line-1 value must be EMPTY */
-            }
-            l = ln + 1;
-            ln = strchr(l, '\n');
-            if (ln == NULL) {
-                return 0;
-            }
-            size_t l2l = (size_t)(ln - l);
-            static const char val_plain[] = "=VAL : ";
-            if (l2l != 7 + tail || memcmp(l, val_plain, 7) != 0 ||
-                memcmp(l + 7, yr + nl + 1, tail) != 0) {
-                return 0; /* libyaml's extra line IS the eaten tail */
-            }
-            y = yn + 1;
-            l = ln + 1;
-        }
+        y = y2;
+        l = l2;
     }
     return sites >= 1 && *y == '\0' && *l == '\0';
 }
@@ -26877,6 +26906,582 @@ static int yd_r416_anchor_charset_scale_gray(const uint8_t* data, size_t size, c
     return known;
 }
 
+/* ---- r428: the flow ALIAS-NAME CUT (issue #1855) ---------------------- */
+
+/* libyaml's re-lexed TAIL as ONE dump line -- the three measured spellings:
+ * the plain "=VAL : <tail>", the alias "=ALI <tail>" (the tail then starts
+ * with '*': `[&x y,*a:*b]`, libyaml's pair {*a: *b} -- the r428 battery's
+ * own find, seed 1428) and the anchored EMPTY "=VAL : &<name> " (the tail
+ * then starts with '&': `[*g:&a]`, `[&x y,*a:&b]`, libyaml's pair {*g: &a}
+ * -- seed 2428's find). Returns the tail's length, sets *tail inside the
+ * line and *form to 1 plain / 2 alias / 3 anchored; 0 when the line is no
+ * spelling (a quoted, tagged or collection tail is unmeasured and stays
+ * out). The anchored form is tried FIRST: a plain tail can never end in a
+ * blank (a blank ends the engine's name), so the trailing blank is always
+ * the anchored empty's separator. */
+static size_t yd_r428_tail_of(const char* l3, size_t l3l, const char** tail, int* form) {
+    static const char val_plain[] = "=VAL : ";
+    static const char ali[] = "=ALI ";
+    static const char val_props[] = "=VAL : &";
+    *tail = NULL;
+    *form = 0;
+    if (l3l > 9 && memcmp(l3, val_props, 8) == 0 && l3[l3l - 1] == ' ') {
+        *tail = l3 + 7;
+        *form = 3;
+        return l3l - 8;
+    }
+    if (l3l > 7 && memcmp(l3, val_plain, 7) == 0) {
+        *tail = l3 + 7;
+        *form = 1;
+        return l3l - 7;
+    }
+    if (l3l > 6 && l3[5] == '*' && memcmp(l3, ali, 5) == 0) {
+        *tail = l3 + 5;
+        *form = 2;
+        return l3l - 5;
+    }
+    return 0;
+}
+
+/* The INDICATOR LAW on the tail's spelling (the tamper firewall's second
+ * find: deleting the anchored empty's trailing blank turns `=VAL : &a `
+ * into a plain `=VAL : &a`): at a node position libyaml's scanner reads a
+ * leading '&' as an ANCHOR and a leading '*' as an ALIAS -- never a plain
+ * value -- and its fetch_next_token routes '!', '|', '>', quotes, '%',
+ * '@', '`', '#' and the flow indicators to other tokens, never a plain.
+ * So the raw tail's first byte must agree with the line's form: '*' with
+ * the alias spelling, '&' with the anchored spelling, any other
+ * indicator-led tail never with the plain spelling. A leading '-', '?'
+ * or ':' IS a libyaml plain whenever a non-blank follows (its scanner
+ * applies no flow-in plain-safe exclusion there -- measured: the r409
+ * controls' tail `-` before `}` renders `=VAL : -`), so those three stay
+ * admitted. */
+static int yd_r428_tail_form_ok(const char* name_tail, size_t tl, int form) {
+    const unsigned char c0 = (unsigned char)name_tail[0];
+    if (form == 2) {
+        return c0 == '*' && tl >= 2;
+    }
+    if (form == 3) {
+        return c0 == '&' && tl >= 2;
+    }
+    return !(c0 == '&' || c0 == '*' || c0 == '!' || c0 == '|' || c0 == '>' || c0 == '\'' ||
+             c0 == '"' || c0 == '%' || c0 == '@' || c0 == '`' || c0 == '#' || c0 == ',' ||
+             c0 == '[' || c0 == ']' || c0 == '{' || c0 == '}');
+}
+
+/* yeptris's RAW name tail against libyaml's RENDERED tail bytes. The
+ * shared renderer escapes VALUE bytes (`\\`, `\n`, `\r`, `\t`, C0, DEL
+ * -- yd_escape_append) but never a NAME, so the pin renders the name
+ * tail through the SAME escape before the byte compare (measured, the
+ * escapable-tail twins: `k: [*a:\]`, `[&x y,*a:\]`, `k: [*a:\x]` -- the
+ * backslash tail renders `\\` on libyaml's value line). A tail with NO
+ * escapable byte compares plain; otherwise the RENDERED form must match
+ * byte-exact -- a rendered line the shared renderer cannot produce (the
+ * tamper firewall: one backslash deleted from `\\`) declines. A tail
+ * too long for the render buffer (the yd_line 4096 budget) declines. */
+static int yd_r428_tail_eq(const char* name_tail, size_t tl, const char* rendered, size_t rl,
+                           int form) {
+    if (!yd_r428_tail_form_ok(name_tail, tl, form)) {
+        return 0;
+    }
+    int escapable = 0;
+    for (size_t i = 0; i < tl; i++) {
+        unsigned char c = (unsigned char)name_tail[i];
+        if (c == '\\' || c == '\t' || c < 0x20 || c == 0x7f) {
+            escapable = 1;
+            break;
+        }
+    }
+    if (!escapable) {
+        return tl == rl && memcmp(name_tail, rendered, tl) == 0;
+    }
+    if (tl > 1023) {
+        return 0; /* the 4x expansion cannot exceed the buffer */
+    }
+    char buf[4096];
+    size_t len = 0;
+    yd_escape_append(name_tail, tl, buf, sizeof(buf), &len);
+    return len == rl && memcmp(buf, rendered, rl) == 0;
+}
+
+/* One ALIAS-CHARSET-CUT site over the OBSERVED dumps (the r179/r196/r407
+ * alias-cut discipline, on a whole-dump lockstep walk): yeptris's line
+ * is "=ALI *<A>:<tail>" -- the engine's e_alias walk keeps the colon
+ * inside the name -- where libyaml's scan_anchor IS_ALPHA cut ended the
+ * SAME alias at "A", handed the glued ':' to its flow VALUE token (the
+ * alias's saved simple key) and re-lexed the tail as the pair's plain
+ * value, so its four lines are the flow PAIR:
+ *   +MAP / =ALI *<A> / =VAL : <tail> / -MAP
+ * Byte-exact pins: libyaml's pair opener is exactly "+MAP"; its alias
+ * name is NONEMPTY and every byte is in libyaml's own anchor charset
+ * (the cut position -- the '*' marker itself is outside it, so the names
+ * align at +6); yeptris's name is that name + the exact cut byte ':' +
+ * a NONEMPTY tail; libyaml's value line is "=VAL : " + the exact tail
+ * (the engines share the renderer and its escape, so the pin is on the
+ * bytes themselves); the pair closes with exactly "-MAP". An invented
+ * name, an event-kind divergence, or any other shape leaves a pin
+ * unsatisfied and the site declines. On success both cursors advance
+ * past the site (one yeptris line, four libyaml lines). */
+static int yd_r428_alias_cut_site(const char* y, const char* l, const char** y_next,
+                                  const char** l_next) {
+    static const char ali[] = "=ALI *";
+    const size_t al = sizeof(ali) - 1; /* 6 */
+    const char* yn = strchr(y, '\n');
+    const char* ln = strchr(l, '\n');
+    if (yn == NULL || ln == NULL) {
+        return 0; /* both dumps are \n-terminated line sequences */
+    }
+    const size_t yl = (size_t)(yn - y);
+    if ((size_t)(ln - l) != 4 || memcmp(l, "+MAP", 4) != 0) {
+        return 0; /* libyaml line 1: the flow pair's opener */
+    }
+    const char* l2 = ln + 1;
+    const char* l2n = strchr(l2, '\n');
+    if (l2n == NULL) {
+        return 0;
+    }
+    const size_t l2l = (size_t)(l2n - l2);
+    if (l2l <= al || memcmp(l2, ali, al) != 0) {
+        return 0; /* libyaml line 2: the cut alias */
+    }
+    const size_t nl = l2l - al;
+    for (size_t i = 0; i < nl; i++) {
+        if (!yd_anchor_byte_in_libyaml_set((unsigned char)l2[al + i])) {
+            return 0; /* every kept byte is in libyaml's own charset */
+        }
+    }
+    const char* l3 = l2n + 1;
+    const char* l3n = strchr(l3, '\n');
+    if (l3n == NULL) {
+        return 0;
+    }
+    const char* lt = NULL;
+    int form = 0;
+    const size_t tl = yd_r428_tail_of(l3, (size_t)(l3n - l3), &lt, &form);
+    if (tl == 0) {
+        return 0; /* libyaml line 3: the re-lexed tail (a plain or an
+                     alias) */
+    }
+    const char* l4 = l3n + 1;
+    const char* l4n = strchr(l4, '\n');
+    if (l4n == NULL || (size_t)(l4n - l4) != 4 || memcmp(l4, "-MAP", 4) != 0) {
+        return 0; /* libyaml line 4: the pair's closer */
+    }
+    if (yl <= al + nl + 1 || memcmp(y, ali, al) != 0 || memcmp(y + al, l2 + al, nl) != 0 ||
+        y[al + nl] != ':' || !yd_r428_tail_eq(y + al + nl + 1, yl - al - nl - 1, lt, tl, form)) {
+        return 0; /* yeptris's ONE line: libyaml's name + ':' + the tail */
+    }
+    *y_next = yn + 1;
+    *l_next = l4n + 1;
+    return 1;
+}
+
+/* The same cut on the ANCHOR orientation, as a flow-SEQUENCE pair (the
+ * mixed compositions' second site, measured on `[*g:a, &g:a]` and
+ * `[&c:d, *a:b]`): yeptris's line is the anchored EMPTY scalar
+ * "=VAL : &<A>:<tail> " (the name keeps the colon, the value empty);
+ * libyaml's IS_ALPHA cut ends the anchor at "A", the glued ':' fires
+ * the flow VALUE token on the anchored empty's saved simple key and the
+ * tail re-lexes as the pair's value -- four lines again:
+ *   +MAP / =VAL : &<A> / =VAL : <tail> / -MAP
+ * Pins as on the alias site, plus "empty value on BOTH anchored
+ * lines" (the r407 SHAPE A law). The r407 props shapes are a DIFFERENT
+ * pairing (a mapping-key member: one libyaml line, not a pair) -- both
+ * live in the walk below. An anchored scalar with a NONEMPTY value
+ * (`[&g:a v]`, libyaml's value `a v`) is unmeasured and stays out. */
+static int yd_r428_anchor_pair_site(const char* y, const char* l, const char** y_next,
+                                    const char** l_next) {
+    static const char val_props[] = "=VAL : &";
+    const size_t vpp = sizeof(val_props) - 1; /* 8 */
+    const char* yn = strchr(y, '\n');
+    const char* ln = strchr(l, '\n');
+    if (yn == NULL || ln == NULL) {
+        return 0; /* both dumps are \n-terminated line sequences */
+    }
+    const size_t yl = (size_t)(yn - y);
+    if ((size_t)(ln - l) != 4 || memcmp(l, "+MAP", 4) != 0) {
+        return 0; /* libyaml line 1: the flow pair's opener */
+    }
+    const char* l2 = ln + 1;
+    const char* l2n = strchr(l2, '\n');
+    if (l2n == NULL) {
+        return 0;
+    }
+    const size_t l2l = (size_t)(l2n - l2);
+    if (l2l <= vpp + 1 || memcmp(l2, val_props, vpp) != 0 || l2[l2l - 1] != ' ') {
+        return 0; /* libyaml line 2: "=VAL : &<A> " -- the cut anchor,
+                     an EMPTY value */
+    }
+    const size_t nl = l2l - 1 - vpp;
+    for (size_t i = 0; i < nl; i++) {
+        if (!yd_anchor_byte_in_libyaml_set((unsigned char)l2[vpp + i])) {
+            return 0; /* every kept byte is in libyaml's own charset */
+        }
+    }
+    const char* l3 = l2n + 1;
+    const char* l3n = strchr(l3, '\n');
+    if (l3n == NULL) {
+        return 0;
+    }
+    const char* lt = NULL;
+    int form = 0;
+    const size_t tl = yd_r428_tail_of(l3, (size_t)(l3n - l3), &lt, &form);
+    if (tl == 0) {
+        return 0; /* libyaml line 3: the re-lexed tail (a plain or an
+                     alias) */
+    }
+    const char* l4 = l3n + 1;
+    const char* l4n = strchr(l4, '\n');
+    if (l4n == NULL || (size_t)(l4n - l4) != 4 || memcmp(l4, "-MAP", 4) != 0) {
+        return 0; /* libyaml line 4: the pair's closer */
+    }
+    if (yl <= vpp + nl + 1 + 1 || memcmp(y, val_props, vpp) != 0 ||
+        memcmp(y + vpp, l2 + vpp, nl) != 0 || y[vpp + nl] != ':' || y[yl - 1] != ' ' ||
+        !yd_r428_tail_eq(y + vpp + nl + 1, yl - vpp - nl - 1 - 1, lt, tl, form)) {
+        return 0; /* yeptris's ONE line: "&<A>:<tail> " + an EMPTY value */
+    }
+    *y_next = yn + 1;
+    *l_next = l4n + 1;
+    return 1;
+}
+
+/* The EXPLICIT-KEY pair seat (the battery's 31 live DIFFERs, all one
+ * shape: `[? *a:b]`, `[? &g:a, *c:d]`, `k: [? *tag:yaml.org, [*c:d]]`):
+ * here the cut member sits inside the SAME `+MAP` pair wrapper on both
+ * engines (`[? *a:b]` is a flow pair with an explicit key), so the
+ * wrapper lines compare EQUAL and the site is TWO lines against TWO:
+ *   yeptris   "=ALI *<A>:<tail>"   + "=VAL : "   (the pair's inserted
+ *                                                 empty value)
+ *   libyaml   "=ALI *<A>"          + "=VAL : <tail>"
+ * and the anchor twin:
+ *   yeptris   "=VAL : &<A>:<tail> " + "=VAL : "
+ *   libyaml   "=VAL : &<A> "        + "=VAL : <tail>"
+ * (the r407 SHAPE B pairing with the pair's own value line in place of
+ * the closer; the tail line is a plain or an alias -- yd_r428_tail_of).
+ * Pins as on the flow-pair sites: the kept name nonempty and IS_ALPHA-
+ * only, the cut byte exactly ':', the tail nonempty and byte-equal to
+ * libyaml's value line, yeptris's second line exactly the empty plain.
+ * Anything else declines. */
+static int yd_r428_explicit_key_site(const char* y, const char* l, const char** y_next,
+                                     const char** l_next) {
+    static const char ali[] = "=ALI *";
+    const size_t al = sizeof(ali) - 1; /* 6 */
+    static const char val_props[] = "=VAL : &";
+    const size_t vpp = sizeof(val_props) - 1; /* 8 */
+    static const char val_plain[] = "=VAL : ";
+    const size_t vp = sizeof(val_plain) - 1; /* 7 */
+    const char* yn = strchr(y, '\n');
+    const char* ln = strchr(l, '\n');
+    if (yn == NULL || ln == NULL) {
+        return 0; /* both dumps are \n-terminated line sequences */
+    }
+    const size_t yl = (size_t)(yn - y);
+    const size_t ll = (size_t)(ln - l);
+    size_t off;   /* the name's offset inside the first line pair */
+    size_t ypost; /* yeptris's byte after the tail: 0, or the anchored
+                   * EMPTY's separating blank */
+    size_t lpost; /* libyaml's ditto */
+    if (yl >= al && ll >= al && memcmp(y, ali, al) == 0 && memcmp(l, ali, al) == 0) {
+        off = al;
+        ypost = 0;
+        lpost = 0;
+    } else if (yl >= vpp && ll >= vpp && memcmp(y, val_props, vpp) == 0 &&
+               memcmp(l, val_props, vpp) == 0) {
+        off = vpp;
+        ypost = 1;
+        lpost = 1;
+    } else {
+        return 0; /* neither the alias nor the anchor orientation (the
+                     length guards keep the compares inside the lines) */
+    }
+    if (ll < off + 1 + lpost) {
+        return 0; /* libyaml's kept name is nonempty */
+    }
+    const size_t nl = ll - off - lpost;
+    if (yl < off + nl + 2 + ypost) {
+        return 0; /* yeptris's line carries the name, ':' and a tail */
+    }
+    if (memcmp(y + off, l + off, nl) != 0) {
+        return 0; /* libyaml's kept name is a prefix of yeptris's */
+    }
+    for (size_t i = 0; i < nl; i++) {
+        if (!yd_anchor_byte_in_libyaml_set((unsigned char)l[off + i])) {
+            return 0; /* every kept byte is in libyaml's own charset */
+        }
+    }
+    if (y[off + nl] != ':') {
+        return 0; /* the cut byte is exactly ':' */
+    }
+    const size_t tl = yl - off - nl - 1 - ypost;
+    /* libyaml line 2: the exact tail (a plain or an alias); yeptris line
+     * 2: the exact empty plain (the pair's inserted value) */
+    const char* y2 = yn + 1;
+    const char* y2n = strchr(y2, '\n');
+    const char* l2 = ln + 1;
+    const char* l2n = strchr(l2, '\n');
+    if (y2n == NULL || l2n == NULL) {
+        return 0;
+    }
+    const char* lt = NULL;
+    int form = 0;
+    const size_t ltl = yd_r428_tail_of(l2, (size_t)(l2n - l2), &lt, &form);
+    if ((size_t)(y2n - y2) != vp || memcmp(y2, val_plain, vp) != 0 ||
+        !yd_r428_tail_eq(y + off + nl + 1, tl, lt, ltl, form)) {
+        return 0;
+    }
+    *y_next = y2n + 1;
+    *l_next = l2n + 1;
+    return 1;
+}
+
+/* The whole-dump walk: byte-equal lines advance both cursors; a
+ * differing line pair is ONE cut site -- an alias site or an
+ * anchor-pair site (each one yeptris line against libyaml's four flow-
+ * pair lines), an explicit-key site (two against two, inside an EQUAL
+ * `+MAP` wrapper) or an r407 props site ("=VAL : &<name>:", the same
+ * IS_ALPHA law on the mapping-key orientation; the shared per-site
+ * matcher) -- so an alias-first composition such as "[*g:a, &g:a]" or
+ * "[*g:a, &g:b]: x" derives on consecutive line pairs, and anything
+ * else declines. The per-site cap is the r125 alias arm's precedent;
+ * both dumps must be consumed together. */
+static int yd_r428_cut_sites_walk(const char* ydump, const char* ldump) {
+    const char* y = ydump;
+    const char* l = ldump;
+    int sites = 0;
+    while (*y != '\0' && *l != '\0') {
+        const char* yn = strchr(y, '\n');
+        const char* ln = strchr(l, '\n');
+        if (yn == NULL || ln == NULL) {
+            return 0; /* both dumps are \n-terminated line sequences */
+        }
+        const size_t yl = (size_t)(yn - y);
+        if (yl == (size_t)(ln - l) && memcmp(y, l, yl) == 0) {
+            y = yn + 1;
+            l = ln + 1;
+            continue;
+        }
+        if (++sites > 16) {
+            return 0; /* the per-site cap (the r125 alias arm's precedent) */
+        }
+        const char* y2 = y;
+        const char* l2 = l;
+        if (!yd_r428_alias_cut_site(y, l, &y2, &l2) && !yd_r428_anchor_pair_site(y, l, &y2, &l2) &&
+            !yd_r428_explicit_key_site(y, l, &y2, &l2) && !yd_props_cut_site(y, l, &y2, &l2)) {
+            return 0;
+        }
+        y = y2;
+        l = l2;
+    }
+    return sites >= 1 && *y == '\0' && *l == '\0';
+}
+
+/* The seat gate: a '&'/'*' NAME RUN at a TOKEN START at flow depth >= 1
+ * (outside quotes and block-scalar bodies) whose bytes leave libyaml's
+ * set at a byte that is neither a blank/break nor a flow indicator, i.e.
+ * exactly where the engine's 1.2 ns-anchor-char walk keeps going and
+ * libyaml cuts. The walk carries the laws the other gates learned the
+ * hard way, because a gate MISS is a false decline (measured this round:
+ * `a: x'y\nk: [*a:b]` -- a mid-word apostrophe opened a phantom quote
+ * and the seat was never reached; seven live DIFFERs of that one class):
+ * a quote opens only at a token start (the catch-85 word-start law -- a
+ * mid-word quote byte is plain content); a '|'/'>' at a token start
+ * outside flow opens a block-scalar body that stays text until a line
+ * at or left of its column; a separation-led comment runs to its line
+ * break (the whole IS_BREAK class, the r87 raw-break model -- the
+ * charset arm's round-17 law: a name inside it is prose, a seat on a
+ * later line still gates; measured: the comment-led `#c\n[*a:b]\n`).
+ * The dump relation alone is the firewall (the r370/r403 law: the
+ * verdict reads the dumps the engines produced); this gate only scopes
+ * the arm to its measured seat and keeps the walk off non-member inputs
+ * -- so every approximation here errs toward a PASS, never a miss. */
+static int yd_r428_flow_cut_gate(const uint8_t* data, size_t size) {
+    int depth = 0;
+    int quote = 0;
+    int tok = 1;     /* the next quote / '|' / '>' / name can start a token */
+    int bs_open = 0; /* a block-scalar body: text to its dedent */
+    size_t bs_col = 0;
+    size_t col = 0; /* approximate: 1 byte = 1 column */
+    size_t line_first = (size_t)-1;
+    char prev = '\n';
+    for (size_t i = 0; i < size; i++) {
+        unsigned char c = data[i];
+        size_t mbl = yd_mb_break_len(data, size, i);
+        if (mbl > 0) {
+            col = 0; /* the r87 law: a raw NEL/LS/PS breaks the line */
+            line_first = (size_t)-1;
+            tok = 1;
+            prev = '\n';
+            i += mbl - 1;
+            continue;
+        }
+        if (c == '\n' || c == '\r') {
+            col = 0;
+            line_first = (size_t)-1;
+            tok = 1;
+            prev = (char)c;
+            continue;
+        }
+        if (c != ' ' && c != '\t' && line_first == (size_t)-1) {
+            line_first = col;
+            if (bs_open && col <= bs_col) {
+                bs_open = 0; /* the body dedented: the node ended */
+            }
+        }
+        if (bs_open) {
+            col++;
+            continue; /* block-scalar text */
+        }
+        if (quote != 0) {
+            if (quote == '\'' && c == '\'') {
+                quote = 0;
+                tok = 0;
+            } else if (quote == '"' && c == '\\' && i + 1 < size) {
+                i++; /* the escape rides */
+                col++;
+            } else if (quote == '"' && c == '"') {
+                quote = 0;
+                tok = 0;
+            }
+            col++;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            if (tok) {
+                quote = c; /* a quote at a token start opens */
+            }
+            tok = 0;
+            col++;
+            prev = (char)c;
+            continue;
+        }
+        if (c == '#' && (prev == ' ' || prev == '\t' || prev == '\n' || prev == '\r')) {
+            while (i + 1 < size && data[i + 1] != '\n' && data[i + 1] != '\r' &&
+                   yd_mb_break_len(data, size, i + 1) == 0) {
+                i++; /* the comment eats to the line break */
+            }
+            prev = '\n';
+            col = 0;
+            line_first = (size_t)-1;
+            tok = 1;
+            continue;
+        }
+        if (c == '[' || c == '{') {
+            depth++;
+        } else if (c == ']' || c == '}') {
+            if (depth > 0) {
+                depth--;
+            }
+        } else if ((c == '|' || c == '>') && tok && depth == 0 &&
+                   (prev == ' ' || prev == '\t' || prev == '\n' || prev == '\r')) {
+            bs_open = 1;
+            bs_col = line_first;
+            tok = 0;
+        } else if ((c == '*' || c == '&') && tok && depth > 0) {
+            for (size_t j = i + 1; j < size; j++) {
+                unsigned char n = data[j];
+                if (n == ' ' || n == '\t' || n == '\n' || n == '\r' || n == ',' || n == '[' ||
+                    n == ']' || n == '{' || n == '}') {
+                    break; /* the run ended inside libyaml's set */
+                }
+                if (!yd_anchor_byte_in_libyaml_set(n)) {
+                    return 1; /* the cut position */
+                }
+            }
+        }
+        tok = (c == ' ' || c == '\t' || c == ',' || c == '[' || c == '{' || c == ']' || c == '}');
+        prev = (char)c;
+        col++;
+    }
+    return 0;
+}
+
+/* True when the divergence is the flow ALIAS-NAME CUT family (issue
+ * #1855, the r427 verification nightly, run 48975775091, headSha
+ * ad6e78ea verified = the r427 merge; MS 1 CrossOver- off the base unit
+ * 4284f86d, bred during the run): the 32-byte
+ * `[*tag:yaml.org,2002:- in?t] : x` -- yeptris `=ALI *tag:yaml.org` +
+ * `=VAL : 2002:- in?t`, libyaml `+MAP` / `=ALI *tag` / `=VAL : yaml.org`
+ * / `-MAP` + `=VAL : 2002:- in?t`; the red-gate ddmin floor is the
+ * one-minimal 7-byte `[*g:a]:` (r427 measured it; that floor is this
+ * round's floor pin). ZERO claims from all 81 arms.
+ *
+ * THE SPEC VERDICT (measured, not assumed): 1.2.2 7.1 [104]
+ * `c-ns-alias-node ::= "*" ns-anchor-name`, 6.9.2 [102]
+ * `ns-anchor-char ::= ns-char - c-flow-indicator` / [103]
+ * `ns-anchor-name ::= ns-anchor-char+`, 5.3 [23]
+ * `c-flow-indicator ::= "," | "[" | "]" | "{" | "}"` with the prose
+ * "Anchor names must not contain the "[", "]", "{", "}" and ","
+ * characters": the colon IS a name byte and the comma is NOT, so
+ * yeptris reads `tag:yaml.org` (comma-terminated) and libyaml's
+ * scanner.c scan_anchor IS_ALPHA set ([0-9A-Za-z_-], the 1.1 quirk --
+ * the same cut the ledger's 2SXE / Y2GN / W5VH rows carry, and the
+ * r142/r76 law every anchor-charset arm cites) ends the alias at
+ * `tag`. The suite keeps the colon INSIDE names (2SXE `&a: key` ->
+ * `=VAL &a: :key`, `*a:` -> `=ALI *a:`; Y2GN `&an:chor`; W5VH
+ * `&:@*!$"<foo>:` / `*:@*!$"<foo>:` -- also `@ * ! $ " < >` inside a
+ * name) and has NO case with a flow indicator inside one (the spec
+ * forbids it). libfyaml 04e0b58 reads yeptris's stream byte-exact on
+ * the unit, the floor, `[*a:b]` and `{*g:a}` -- in BOTH the
+ * --yaml-1.2 and the --yaml-1.1 passes (the r318 dual-consensus).
+ * THE BYTE CLASS (every byte value 0..255 in `[*a<B>b]`, both engines):
+ * yeptris keeps EVERY spec-admitted byte in the name and ends it at
+ * `, [ ] { }` on both engines (`[*a,b]` EQUAL; `[*a[b]]` / `[*a{b}]` /
+ * `[*a]]` / `[*a}]` both reject) -- NO overshoot anywhere in the alias
+ * scan, so the carry is comparator-only and `src/` is untouched.
+ * (Adjacent, recorded for the next round: a NON-colon cut such as
+ * `[*a.b:c]` or a value-slot `{k: *a:b}` makes libyaml REJECT where
+ * yeptris reads the spec name -- the YEPTRIS-ONLY-ACCEPT face of the
+ * same law, which no equality certificate can carry: libyaml can never
+ * emit the wide name (a split never aborts the libFuzzer leg; the
+ * standalone corpus walk only). The colon-at-blank ANCHOR name with a
+ * nonempty value (`{*L,&m: x}`: yeptris's name `m:`, libyaml's `m`, the
+ * same value -- the r408 lane's deferred faces) stays red. The
+ * engine-wide raw C0/DEL/invalid-UTF-8 lenience rides names and plains
+ * alike, libyaml rejecting the input.)
+ *
+ * THE MEASURED SEATS (all ZERO claims pre-patch, all live DIFFERs; the
+ * root-level `[*a:b]` shapes are yd_family_classify's law-c claims and
+ * stay ITS): the flow collection as a BLOCK KEY (`[*g:a]:`, the unit's
+ * `] : x` spelling), as a mapping VALUE (`k: [*a:b]`, its two-site
+ * twin), a seq ENTRY (`- [*a:b]`), multi-document (`b\n---\n[*c:d]`,
+ * the doc-end-led `[*a:b]\n---`), the alias-first mixed composition
+ * (`[*a,&g:a]` -- the r407 relation declines the alias site), a comment
+ * member (`[*a:b #\n]`), the comment-led stream (`#\n[*a:b]`), an
+ * anchored sibling (`[&x y,*a:b]`), the directive-led (`2\n---\n[*a:b]`),
+ * the explicit-key compositions the battery found (`[? *a:b] : x\n---\n
+ * [*c:d]`, `#\n[? *g:a, *c:d]`), the ALIAS TAIL (`k: [*a:*b]` -- the
+ * tail itself re-lexes as an alias node, libyaml's pair {*a: *b}) and
+ * the ESCAPABLE TAIL (`k: [*a:\]`, `[&x y,*a:\]` -- the dump escapes
+ * value bytes, never a name). THE CARRIED CONTROLS: the explicit-key
+ * site's two-against-two pairing also derives four r408/r409 live-DIFFER
+ * waiver NEGATIVE controls (`{*L,&L,&p:-}`, `{*L,&L,&MpMp:-}`,
+ * `{*L,&m:x }`, the SEQ slot `[*L,&m:\ ]`) -- the same IS_ALPHA cut,
+ * yeptris spec-right; their names stay (the waiver ITSELF still declines
+ * every differing control -- the W-phase's 39 controls, 34 differing,
+ * 0 waived). The colon-at-blank siblings `{*L,&m: x...}` stay red.
+ *
+ * THE FIREWALL, measured: the dump-tamper instrument (every single-byte
+ * flip / deletion / truncation at every position of BOTH dumps, the 21
+ * pins) -- 7212 corruptions, each one changed a dump and each one made
+ * the arm DECLINE (two of its finds are laws above: the escape and the
+ * indicator law). Battery seeds 428 / 1428 / 2428 over the member
+ * grammar (the members x heads x closers x seats, the tail spellings,
+ * the quote-noise heads, the out-neighbours and the seeded mutants):
+ * ZERO live DIFFERs.
+ *
+ * CONSULTED AFTER the law-verifying classifier (and before the r386
+ * waiver): no earlier arm's claim moves. */
+static int yd_r428_flow_alias_cut_divergence(const uint8_t* data, size_t size, const char* ydump,
+                                             const char* ldump) {
+    if (ydump == NULL || ldump == NULL) {
+        return 0;
+    }
+    if (!yd_r428_flow_cut_gate(data, size)) {
+        return 0;
+    }
+    return yd_r428_cut_sites_walk(ydump, ldump);
+}
+
 static void probe_one(const uint8_t* data, size_t size) {
     char* ydump = NULL;
     char* ldump = NULL;
@@ -27016,6 +27621,19 @@ static void probe_one(const uint8_t* data, size_t size) {
                     "divergence\n",
                     probe_id ? probe_id : "libfuzzer");
         }
+    }
+    /* the r428 flow ALIAS-NAME CUT (issue #1855): consulted only after
+     * the classifier declines, so no earlier arm's claim moves. The arm
+     * reads the OBSERVED dumps -- every non-site line byte-equal, each
+     * site the exact alias-cut pair (or the r407 props cut) -- and the
+     * input gate only scopes it to the flow seat. */
+    if (!known && v == YD_DIFFER && yd_r428_flow_alias_cut_divergence(data, size, ydump, ldump)) {
+        fprintf(stderr,
+                "fuzz_diff: flow alias-cut (%s): libyaml's IS_ALPHA name cut re-lexes the "
+                "1.2 ns-anchor-name tail as a flow pair (1.2.2 7.1 [104], 6.9.2 [102]; issue "
+                "#1855)\n",
+                probe_id ? probe_id : "libfuzzer");
+        known = 1;
     }
     /* the r386 LEDGERED-WAIVER (law w, issues #1656 + the r385 soak,
      * PR #1647's owner call): the glue-fold composition family declines
