@@ -30,21 +30,25 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.107 — live across all five runtimes** (C +
-ruby `0.6.107.0` + py `0.6.107.0` + rs `0.6.106`/ts `0.6.107`, registry-checked
-2026-12-05; the rs crate number trails the engine by one — release-plz
+
+**Latest release: v0.6.108 — live across all five runtimes** (C +
+ruby `0.6.108.0` + py `0.6.108.0` + rs `0.6.107`/ts `0.6.108`, registry-checked
+2026-12-12; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.107 engine, per ENGINE_REF). **v0.6.107** — the YAML write's byte
-work: the single-quoted flat fact + flat arms in both folded twins, SWAR
-probes for the fold/multiline checks, and one short-span copy for both
-walks (serialize on a materialized document **1.25x**, the matrix's ryml
-emit head-to-head 0.76x -> **0.93x**, generation lane +3.9% with the
-bytes identical on every corpus); the JSON float printer is now exported
-(`yeptris_d2s_json` — bindings can drop their vendored copies, #1821);
-and the fuzz_diff comparator absorbs the charset x keymap-splice
-composition (#1836). The previous cut:
-v0.6.106 — the JSON emit walk (3.06x), the >=16 MiB span refusal, the
-token-storage fix (2026-12-04). The cut before it:
+v0.6.108 engine, per ENGINE_REF). **v0.6.108** — the YAML write lane's
+materializer and walk, five byte-identical cuts: the one-pass emit facts
+in the materializer, the fused member's width-before-space test, the
+batched indent, the plain fold walk's width skip, and the DQ clean run
+gated at 16 B (#1846) — materializer **1.068x**, hot walk **1.122x**, the
+generation lane 1.044x; the shapes that had never been profiled moved
+the most — deep-nesting **2.99x** (lane 1.63x), scalar-heavy **1.72x**,
+json-doc **1.54x**, wide-mapping **1.38x** — and the emit head-to-head
+vs rapidyaml now reads deep-nesting 0.16 -> **0.67x**, scalar-heavy 0.33
+-> **0.50x**, json-doc 0.64 -> **1.56x**, wide-mapping 1.55 -> **2.01x**;
+1,849 corpus files x 14 faces byte-identical. The previous cut:
+v0.6.107 — the YAML write's byte work (1.25x serialize, the ryml h2h
+0.76x -> 0.93x), the exported float printer, the splice carry
+(2026-12-04). The cut before it:
 v0.6.104 — the glibc floor fix, the block carve and the batch API (three
 cuts 0.6.102-0.6.104, 2026-12-02). The cut before it:
 v0.6.101 — the r417 marshal-reader hardening (the length-scaled pre-pass
