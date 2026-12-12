@@ -246,6 +246,27 @@ add_test(
             ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/legal-r420-deep-511-wrappers.bin
 )
 
+# r432 drill (issue #1863): the 11-byte floor of the JSON reader's
+# bignum negation UB (nightly run 49030950289, headSha 986c3aa6): 'l'
+# '-' + w_long(4 limbs) + 00 00 00 00 00 00 80 is -2**63, a
+# REPRESENTABLE value whose `v = -v` was UB at INT64_MIN. The same arm
+# printed every four-limb magnitude past i64 as a wrapped number (2**63
+# as -2**63, -(2**63) - 1 as INT64_MAX, 2**64 - 1 as -1) instead of the
+# UNSUPPORTED the binding's fallback contract names. The fixed reader
+# accumulates in uint64_t and gates on the signed range (the CBOR
+# twin's shape), so these seeds assert the harness contract on the
+# exact face -- pre-fix the floor aborted under UBSan here (rc 134) and
+# the three wide units answered OK with wrong JSON (the unit gate pins
+# the values; these keep the fuzzer's corpus on the seats).
+add_test(
+    NAME fuzz-marshal-r432-bignum-range
+    COMMAND fuzz_marshal
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/floor-r432-bignum-int64min.bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/r432-bignum-2p63.bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/r432-bignum-neg-2p63m1.bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/marshal/r432-bignum-u64max.bin
+)
+
 # the validation face (#882): both walks over untrusted bytes must be
 # crash-clean (statuses OK/SCHEMA/PARSE/DEPTH/ENCODING/MEMORY/ARG only)
 add_executable(fuzz_validate fuzz/fuzz_validate.c)
