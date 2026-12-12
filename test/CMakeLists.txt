@@ -12769,6 +12769,150 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-family-r427-escblank.bin
     )
 
+    # r428 (issue #1855, nightly run 48975775091, head ad6e78ea — the
+    # r427 verification nightly, MS 1 CrossOver-): the flow ALIAS-NAME
+    # CUT family, one arm. Comparator carry, no engine change
+    # (`git diff --stat origin/main -- src test/unit test/port` is empty).
+    #
+    # THE SPEC VERDICT (measured): 1.2.2 7.1 [104]
+    # `c-ns-alias-node ::= "*" ns-anchor-name`, 6.9.2 [102]
+    # `ns-anchor-char ::= ns-char - c-flow-indicator`, 5.3 [23]
+    # `c-flow-indicator ::= "," | "[" | "]" | "{" | "}"` — the colon IS
+    # a name byte and the comma is NOT. The suite keeps colons inside
+    # names (2SXE, Y2GN, W5VH) and has no flow indicator inside one;
+    # libfyaml 04e0b58 reads yeptris's stream byte-exact on the unit in
+    # BOTH --yaml-1.2 and --yaml-1.1 passes. libyaml's scanner.c
+    # scan_anchor IS_ALPHA set ([0-9A-Za-z_-]) is the 1.1 quirk (the
+    # ledger's 2SXE / Y2GN / W5VH rows, the r142/r76 law): it ends the
+    # alias at the colon, fires its flow VALUE token on the saved simple
+    # key and re-lexes the tail as a flow PAIR.
+    #
+    # THE RED: the 32-byte `[*tag:yaml.org,2002:- in?t] : x` — yeptris
+    # `=ALI *tag:yaml.org`, libyaml `+MAP / =ALI *tag / =VAL : yaml.org
+    # / -MAP`; red-gate ddmin floor the one-minimal 7-byte `[*g:a]:`
+    # (r427 measured it); ZERO claims from all 81 arms. THE BYTE CLASS
+    # (all 256 byte values in `[*a<B>b]`, both engines): yeptris keeps
+    # every spec-admitted byte and ends the name at `, [ ] { }` on both
+    # engines — no overshoot in the alias scan, so the engine is untouched.
+    #
+    # THE ARM, yd_r428_flow_alias_cut_divergence (consulted AFTER the
+    # law-verifying classifier and before the r386 waiver — no earlier
+    # arm's claim moves): an input gate (a '&'/'*' name run at flow depth
+    # >= 1 leaving libyaml's set at a non-blank/non-flow-indicator byte;
+    # separation-led comments skipped to the break) scoping a whole-dump
+    # LOCKSTEP WALK over the OBSERVED dumps — every non-site line
+    # byte-equal, each site one of: the alias flow pair (yeptris
+    # `=ALI *A:tail` against libyaml's four pair lines), the anchor flow
+    # pair (`=VAL : &A:tail ` against the same four), the explicit-key
+    # seat (two against two inside an EQUAL `+MAP` wrapper: `[? *a:b]`,
+    # also the flow-map pair-key `{*L,&p:-}`), or the r407 props cut
+    # (now the shared per-site matcher yd_props_cut_site —
+    # yd_props_cut_sites_relation is the same walk it always was).
+    # libyaml's re-lexed tail is ONE line: a plain, an alias or an
+    # anchored empty (yd_r428_tail_of); the pin renders the engine's raw
+    # name tail through the shared escape before the byte compare
+    # (yd_r428_tail_eq — a rendered line the renderer cannot produce
+    # declines) and the INDICATOR LAW ties the tail's leading byte to
+    # the line's form (yd_r428_tail_form_ok: '&'/'*' never lead a plain —
+    # the tamper firewall's second find). Pins: the kept name nonempty
+    # and IS_ALPHA-only, the cut
+    # byte exactly ':', the tail nonempty, the pair closed exactly;
+    # per-site cap 16; both dumps consumed together. An event-kind
+    # divergence, an invented name or any unmeasured shape leaves a pin
+    # unsatisfied and declines.
+    #
+    # THE SEATS (same-gate ddmin floors; all r428-claimed): the BLOCK
+    # KEY (`[*g:a]:`, the unit's `] : x` spelling), the mapping VALUE
+    # (`k: [*a:b]`, its two-site twin), the seq ENTRY (`- [*a:b]`),
+    # multi-document (`b\n---\n[*c:d]` and the doc-end-led `[*a:b]\n---`),
+    # the alias-first mixed composition (`[*a,&g:a]` — the anchor-pair
+    # site; the r407 relation declines the alias site), the comment
+    # member (`[*a:b #\n]`), the comment-led stream (`#\n[*a:b]`), the
+    # anchored sibling (`[&x y,*a:b]`), the directive-led
+    # (`2\n---\n[*a:b]` + the full `%YAML 1.2` spelling), the
+    # explicit-key compositions the battery found
+    # (`[? *a:b] : x\n---\n[*c:d]`, `#\n[? *g:a, *c:d]`), the ALIAS TAIL
+    # (`k: [*a:*b]`, libyaml's pair {*a: *b} — seed 1428's find), the
+    # ESCAPABLE TAIL (`k: [*a:\]`, `[&x y,*a:\]`) and the ANCHORED TAIL
+    # (`[*g:&a]:` — seed 2428's find). The root-level `[*a:b]` shapes
+    # stay yd_family_classify's (law c). Twenty-one pins.
+    #
+    # THE CARRIED CONTROLS: the explicit-key site's two-against-two
+    # pairing also derives four r408/r409 live-DIFFER waiver NEGATIVE
+    # controls — waiver-neg-alias-anchor-cut-r409.bin `{*L,&L,&p:-}`,
+    # its 15-byte artifact `{*L,&L,&MpMp:-}`,
+    # waiver-neg-anchor-bsrun-nobacks-r408.bin `{*L,&m:x }` and the SEQ
+    # slot waiver-neg-anchor-bsrun-seq-r408.bin `[*L,&m:\ ]` — the same
+    # IS_ALPHA cut, yeptris spec-right. Their names stay: they remain
+    # the N-phase's controls and the WAIVER itself still declines every
+    # differing one (W-phase: 39 controls, 34 differing, 0 waived). The
+    # colon-at-blank siblings `{*L,&m: x}`, `{*L,&m: x:y}`,
+    # `{*L,&m: x\ny}`, `{*L,&m: x\r\ny}` (yeptris's name `m:`, libyaml's
+    # `m`, the same NONEMPTY value) stay red — the r408 lane's deferred
+    # faces.
+    #
+    # THE MEASUREMENTS: Batteries (seeds 428 / 1428 / 2428, 2777
+    # shapes each: the member grammar, the seat twins, the tail
+    # spellings, the quote-noise heads, the out-neighbours and the
+    # seeded mutants): 806 / 807 / 812 r428-claimed, 398 / 408 /
+    # 403 earlier-claimed, 1217 / 1215 / 1235 agreeing, ZERO live
+    # DIFFERs (356 / 347 / 327 one-sided splits, never a diff-leg
+    # abort). THE DUMP-TAMPER FIREWALL: every
+    # single-byte flip / deletion / truncation at every position of BOTH
+    # dumps over the twenty-one pins — 7212 corruptions, each changed a
+    # dump and each made the arm DECLINE. compare-corpus: 0 regressions
+    # over 2923 files, the newly-claimed set exactly the pins +
+    # the four carried controls. Release ctest 1353/1353 x3 and
+    # Debug+ASan+UBSan ctest 1353/1353; the ten `_lf` walks -runs=0
+    # clean (the chain 89 -> 90 globs); `leaks --atExit` x3 zero; the
+    # family-classify N/W-phase unchanged (133 seeds, 7137 tamper cases,
+    # 852 mutants, 0 failures). The 256-value byte class and libfyaml
+    # 04e0b58 (both passes) side with yeptris. Adjacent, recorded: raw
+    # C0/DEL/invalid-UTF-8 bytes ride yeptris names and plains alike
+    # (engine-wide lenience; libyaml rejects the input); a non-colon cut
+    # (`[*a.b:c]`) or a value-slot `{k: *a:b}` is the family's
+    # accept-split face (libyaml REJECTS the spec name — a split never
+    # aborts the libFuzzer leg; no equality certificate exists).
+    #
+    # THE CHAIN grows by `*flow-alias-cut-r428*` (the twenty-one pins — the
+    # family is mutation-dense and the pins are the mutation source, the
+    # r370/r403/r412 law).
+    add_test(
+        NAME fuzz-diff-r428-flow-alias-cut-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-key-spelled.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r428-flow-alias-cut-seats
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-value.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-value-sites.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-seq-entry.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-multidoc.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-doc-end.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-directive.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-directive-full.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r428-flow-alias-cut-sites
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-mixed.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-mixed-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-comment.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-comment-led.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-anchor-led.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-explicit-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-explicit-mix.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-alias-tail.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-escape-tail.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-escape-tail-anchored.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-anchored-tail.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
