@@ -12959,7 +12959,7 @@ add_test(
     # the law), the CRLF / CR spellings (READ_LINE's class), a double real
     # break and the CROSS-SPAN composition (this seat beside the r384
     # blank-strip seat in a `'` span — the run rebuild rides either quote
-    # kind and the escape spelling alone is `"'"`-only; the seed-1429
+    # kind and the escape spelling alone is `'"'`-only; the seed-1429
     # battery find, red at 83 arms before it). THE CONTROLS: the pair run
     # alone (both engines read the cells verbatim — EQUAL, no seat) and the
     # blank+PS continuation alone (the r384/r426 seat, claimed by
@@ -12991,6 +12991,221 @@ add_test(
         COMMAND fuzz_diff
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-pair-alone.bin
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-continuation.bin
+    )
+
+    # r430 (issue #1859 — the r429 verification nightly, run 49005494564,
+    # head 83b8c501 = the r429 merge, fuzz_diff SUCCESS): the COMPOSITION
+    # class — a DIFFER whose every delta is carried ALONE by a standing
+    # arm and whose COMPOSITION is not. PRE-EXISTING at every measured
+    # seat: the r429 proactive soak went red at 3 of 3 seeds and the
+    # full comparator-snapshot replays at 5 of 6, ZERO claims from the 82
+    # PRE / 83 POST arms on every instance. The issue's three members,
+    # all red at 83 arms, all measured before any code (the arm table with
+    # the chain's short-circuit removed + a site/plan tracer on each
+    # red-gate floor) -- and four more faces the round's own battery and
+    # the r429 handoff's staged units produced, each measured before it
+    # was built (A', D, the three-way and four-way rows):
+    #
+    #   A  ACROSS DOCUMENTS — the soak find. RED floor 19 B, one-minimal
+    #      (119 runs, re-derived from the 75 B unit):
+    #      `(<PS>9<LF>---<LF>v: '<PS><TAB>'`. Doc 1 is the r56 PLAIN
+    #      LS/PS FOLD (libyaml joins the raw triple, yeptris folds it to
+    #      one space) — carried ALONE by yd_plain_lsps_fold_divergence's
+    #      walk (no quoted site at all); doc 2 is the r384/r427
+    #      blank-strip seat — carried ALONE by the r427 rung A. On the
+    #      floor rung A builds the 18-byte `v: '<PS>'` rewrite: libyaml's
+    #      dump is BYTE-IDENTICAL (it dropped the tab either way), the
+    #      engines still disagree on it (doc 1's fold is untouched), and
+    #      that residual IS the plain-fold walk. Each arm fires on its
+    #      own document; neither on the stream.
+    #   B  PER RUN, HEADED BY A REAL BREAK — the seed-2429 find. RED
+    #      floor 15 B, one-minimal (129 runs, from the 56 B unit):
+    #      `k: "<LF>SP<LS><LF>SP<PS>"`. The run's LEADING real break is
+    #      the other branch of libyaml's `leading_break.start[0] == '\n'`
+    #      test (it DROPS that break and joins the trailing LS + LF
+    #      verbatim), so the r429 escape spelling never sees a seat.
+    #      MEASURED: rung A over ALL its sites also cuts the run's second
+    #      break (it heads the PS cell's own site) — libyaml's reading
+    #      moves, leg 1 fails. The PER-SITE cut is the reconciling
+    #      rewrite the r429 handoff derived and never built: rung A on
+    #      the LS site alone deletes the leading break + its blanks
+    #      (libyaml drops that break anyway) and hands the r429 arm a
+    #      run that IS its seat.
+    #   C  ACROSS FAMILIES — the replay4 red. RED floor 17 B, one-minimal
+    #      (77 runs, re-derived from the 37 B crash):
+    #      `o:<LF> *a:<LF>P: '<PS><TAB>'`. The BLOCK alias-name cut
+    #      (`*a:` — yeptris's 1.2 ns-anchor-name keeps the colon,
+    #      libyaml's IS_ALPHA cut hands it to the value token) is carried
+    #      ALONE by yd_anchor_name_charset_divergence; rung A's rewrite
+    #      of the seat is libyaml-pure and the charset arm claims THAT.
+    #      The FLOW twin (`[*a:b]`) rides behind the r428 cut.
+    #
+    #   A' the PER-DOCUMENT face (the seed-430 battery's seeded-mutant
+    #      find): a quote byte after a break inside doc 1's PLAIN scalar
+    #      is content for both engines but opens a PHANTOM span for the
+    #      family's whole-input tracker, which swallows doc 2's real span
+    #      -- the arms see no site at all while each document alone is
+    #      carried. RED floor 17 B, one-minimal (68 runs; re-derived from
+    #      the 76 B mutant, 147 runs): `q<LF>'<LF>---<LF>v: '<PS><TAB>'`.
+    #   D  THE BREAKNORM SIDE — the seed-2429 soak unit's own floor (21 B,
+    #      one-minimal, 335 runs): `(<PS><TAB>---<PS>'<LF>--- &j:a`, the
+    #      PLAIN fold x the block alias-name cut, no quoted seat anywhere:
+    #      the composition's OTHER side (the breaknorm rebuild, then the
+    #      residual's per-document scope). Two STANDING corpus reds ride
+    #      it unbidden (the r410 waiver-negative controls), and the
+    #      battery's own passes added the three-way row, the phantom-quote
+    #      face and the four-way row.
+    #
+    # THE SHAPE — an ORCHESTRATOR, not an arm; it owns NO transform.
+    # A TRACKING SCOPE is the whole input or ONE document of a
+    # multi-document stream (column-0 `---`/`...` lines — a scoping
+    # device only: a split the engines would not make hands the plan a
+    # rewrite the firewall declines). yd_r430_composition_divergence
+    # builds each of the quoted-LS/PS family's three transforms through
+    # the arms' OWN trackers and builders (the r427 rung A, the r427 rung
+    # B, the r429 escape spelling) in every scope — over every site at
+    # once (the arm's own whole-input form, tried first), then one site
+    # at a time (the per-site cut); a document's rewrite is spliced back
+    # into the stream — plus the BREAKNORM REBUILD
+    # (yd_breaknorm_divergence's own builder, factored out this round:
+    # every raw LS/PS triple to one line feed) over the whole input, the
+    # plan that carries a composition whose fold side is PLAIN. Each
+    # rewrite passes the family's two firewall legs: (1) THE PURITY LEG —
+    # the reading of the engine the transform is documented pure for is
+    # BYTE-IDENTICAL (libyaml's for a family cut: the invariance leg
+    # yd_r427_rung_matches runs; yeptris's for the breaknorm rebuild: its
+    # own b-char algebra makes the substitution); (2) THE CARRY LEG — the
+    # rewrite is carried: the engines AGREE on it, the standing chain
+    # explains its pair, every DOCUMENT's own pair does with both whole
+    # dumps exactly the concatenation (dump-linearity — a neighbour's
+    # bytes can blind an ARM's input gate too), or the orchestrator does
+    # ONE LEVEL DOWN (a composition whose residual is itself a
+    # composition; the nested level keeps the whole-input and
+    # per-document scopes and drops the per-site cuts). One count of
+    # plan attempts (YD_R430_PLANS 512) is shared by every scope and
+    # level, the per-document residual's slices included: an input that
+    # exhausts it stays red — a decline, never a claim. That chain is
+    # probe_one's own, factored into yd_arms_known
+    # so the orchestrator can consult it (same order, same
+    # short-circuit; the orchestrator is consulted only after every arm
+    # AND the ledgered waiver declined, so no earlier arm's claim moves).
+    # An identity rewrite is the input (already declined); a rewrite that
+    # splits an engine is out. ydump(original) is an input to neither
+    # leg, exactly as in r384/r426/r427/r429. Each arm keeps its
+    # transform; nothing is re-implemented; `src/` is untouched.
+    #
+    # THE CARRY (fuzz-diff-r430-*; all r430-claimed except the four
+    # controls): member A's floor, the 75 B soak unit, the LS twin, the
+    # seat in a `"` span, the documents reversed, THREE documents, the
+    # r426 empty-line seat, a directive-led stream; the BREAKNORM side's
+    # floor (the seed-2429 soak unit's: the plain fold x the block
+    # alias-name cut, 21 B one-minimal, 335 runs) and its 476 B unit -- and
+    # the same certificate carries two STANDING corpus reds unbidden, the
+    # r410 waiver-negative controls waiver-neg-anchor-cut-compose-r410
+    # {,-artifact} (the anchor cut composed with the plain LS/PS fold; the
+    # waiver still declines them, as its own controls require); the
+    # THREE-WAY
+    # composition (the seed-430 battery's own find: the plain fold x
+    # member B's floor seat — the nested level's pin); the phantom-quote
+    # face's floor and its 76 B mutant (the per-document cut's pins) and
+    # the FOUR-WAY row (that document x member B's floor seat: the
+    # per-site cut inside the blinded document, then the nested level's
+    # per-document plan — the battery's second pass); member B's floor,
+    # the 56 B unit, the unit without its I-run, the pure real-break run
+    # beside a second span (the r429 seat); member C's floor, the 37 B
+    # crash, the FLOW alias cut, the seat in a `"` span. THE CONTROLS —
+    # each member ALONE keeps its ORIGINAL arm: the plain fold
+    # (yd_breaknorm_divergence), the blank-strip seat
+    # (yd_r331_quoted_exotic_tab_gray), the pure real-break run
+    # (yd_composed_break_divergence), the block alias cut
+    # (yd_anchor_name_charset_divergence).
+    #
+    # MEASURED: the dump-tamper firewall — 8160 corruptions of the dump on
+    # each plan's LOAD-BEARING side (libyaml's for a family cut, yeptris's
+    # for the breaknorm rebuild) over the pins and the three staged units,
+    # every one changed the dump and every one KILLED the claim; the other
+    # side is inert by construction (a family cut never reads
+    # ydump(original) — as in r384/r426/r427/r429 — and the breaknorm
+    # rebuild never reads ldump(original), which its law moves by design).
+    # The input tamper — every single-byte substitution (a 13-byte
+    # alphabet) and deletion at every position of the 22 orchestrator
+    # pins: 14157 corruptions, 6303 KILLED the claim and 7854 left a
+    # mutant that is itself a member (both legs re-verified on the
+    # mutant's own rewrite). Every TRIPLE CELL is load-bearing (0 of the
+    # 147 triple-cell substitutions/deletions leave the orchestrator
+    # claiming); only a free blank or break inside a plain fold's run can
+    # move and leave a member.
+    #
+    # FLOORS: the red-gate (83-arm PRE build) and claim-gate (84-arm POST
+    # build) ddmin floors land on the SAME one-minimal bytes for every
+    # member — A 19 B, B 15 B, C 17 B, the phantom-quote face 17 B, the
+    # breaknorm side 21 B; the four-way row reduces to member B's 15 B
+    # floor under both gates. No family's red floor grew.
+    #
+    # BATTERIES 430/1430/2430, 1172 shapes each (the members crossed —
+    # documents, runs, families — the same-document twin, the
+    # phantom-quote documents, the breaknorm-side grammar, the controls,
+    # the declared-OUT neighbours and the seeded mutants): ZERO live
+    # DIFFERs (the single-quoted twin stays the owner's-call red it was:
+    # both cuts move libyaml's own reading, the purity leg). The
+    # compare-corpus walk over the nightly's full 2071-file seed list: 0
+    # regressions, newly claimed = the 22 orchestrator pins + the two
+    # r410 controls above; the 14 other waiver-negative controls are
+    # DIFFER on BOTH builds. ASan+UBSan ctest 1361/1361; the `_lf` walks
+    # over the 1350-file comparator snapshot clean; leaks --atExit x3: 0.
+    #
+    # THE CHAIN grows by `composition-r430-*` (the twenty-six pins).
+    add_test(
+        NAME fuzz-diff-r430-composition-crossdoc
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-ls-twin.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-dq-seat.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-reversed.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-three.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-emptyline.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-directive.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-nested-three-way.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-phantom-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-crossdoc-phantom-unit.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-four-way.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r430-composition-realhead
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-realhead-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-realhead-unit.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-realhead-noirun.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-realhead-two-span.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r430-composition-alias
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-alias-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-alias-crash.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-alias-flow.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-alias-dq-seat.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r430-composition-breaknorm
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-breaknorm-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-breaknorm-unit.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/waiver-neg-anchor-cut-compose-r410.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/waiver-neg-anchor-cut-compose-r410-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r430-composition-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-control-plain-fold.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-control-blank-strip.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-control-realhead-pure.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-control-alias-cut.bin
     )
 
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
