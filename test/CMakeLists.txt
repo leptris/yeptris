@@ -12576,6 +12576,99 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-family-r425-024.bin
     )
 
+    # r426 (issue #1851, nightly run 48853370373, head f48dcc6e, MS 2
+    # ChangeByte-CrossOver-): the quoted LS/PS family's EMPTY-LINE
+    # seat. Comparator carry, no engine change (the r384/r404/r422
+    # precedent). The 1028-byte unit is ONE single-quoted multi-line
+    # scalar whose tail is `<LF>SP SP<LS><TAB>'` (the issue summary's
+    # `tree: |` is scalar CONTENT, not a block scalar).
+    #
+    # THE SPEC VERDICT (decided before any code): 1.2.2 5.4 [26] makes
+    # LS/PS NON-BREAK characters (nb-json content, [118]/[119]), so the
+    # triple opens a NON-EMPTY continuation line -- [74] the break
+    # folds to ONE space (6.5: "otherwise ... converted to a single
+    # space"), the run is the s-flow-line-prefix, the triple is content
+    # and the blanks after it are the line's `s-white*` ([124]/[125]).
+    # yeptris's `X <LS>\t` IS the spec reading. libyaml's 1.1 class
+    # reads the line as EMPTY (IS_BREAK includes LS/PS; break + l-empty
+    # is b-l-trimmed -- the FIRST break is discarded, the rest retained
+    # -- and READ_LINE keeps LS|PS verbatim, scanner.c's LS|PS->LS|PS):
+    # `X<LS>`. The suite carries zero raw LS/PS rows across all 351 src
+    # dirs (byte grep for E2 80 A8 / E2 80 A9 / C2 85: no input), and
+    # its col-0 continuation law is yeptris's (QB6E "Wrong indented
+    # multiline quoted scalar" and JKF3, both fail:true -- the
+    # empty-run spellings are YEPTRIS-REJECTED splits). libfyaml
+    # 04e0b58 strict-1.2 reads yeptris's shape byte-exact on the floor,
+    # the artifact and every twin; its 1.1 pass rejects the TAB members
+    # ("invalid tab used as indentation") -- the r318 dual-consensus.
+    #
+    # THE GATE (the claims probe, 79 arms): all 79 declined on the
+    # parent; the arm that SEES the unit and declines is the r384
+    # quoted-PS-blank arm -- its rewrite deletes only the runs next to
+    # the triple, so the break survives and yeptris still folds it to
+    # the space libyaml never had. THE CARRY:
+    # yd_r426_quoted_lsps_empty_line_divergence (consulted after r384)
+    # -- inside an r145-tracked quoted span, at every real break ONE
+    # break away from the last content byte whose line opens with
+    # s-white up to a raw LS/PS, delete the break, the line-initial
+    # run, the run after the triple and the blanks between a triple
+    # RUN's cells; re-dump BOTH engines; require ldump(original) ==
+    # ydump(rewrite) == ldump(rewrite) byte-exact.
+    #
+    # THE FLOOR: the ddmin under the arm's own gate (claimed by the
+    # r426 arm first), 135 runs: 1028 -> 11 bytes `a: '<LF>SP<PS><TAB>'`,
+    # ONE-MINIMAL. The smaller neighbors are other gates: the
+    # empty-run spellings are the col-0 splits, `a: '<LF>SP<PS>'` is
+    # yd_plain_lsps_fold_divergence's.
+    #
+    # THE BATTERY (seed 426, 1464 shapes: the member grammar x quote x
+    # head x break x runs x triple x tail, 12 context shapes, the
+    # declared neighbors and 300 seeded mutants of the floor family):
+    # 997 claimed (226 by the new arm, 771 by earlier arms), 367
+    # splits (277 the col-0 law, 90 one-sided rejects), 95 agreeing,
+    # 5 live DIFFERs -- all in three STAGED classes (the next round's
+    # handoff, none inside the r426 gate): the multi-break spelling
+    # `a: 'x<LF><LF>SP SP<LS>\t'` (both engines keep a line feed; the
+    # second break fails the gate -- and r384's rewrite of it lands
+    # yeptris's col-0 rejection), its double-quoted escaped-break twin
+    # (the escape hop eats the break) and a PS-led head composition
+    # `a:<PS> 'x<LF>SP SP<LS>\t'` (the tracker never opens the quote).
+    # The multi-break face pins as the NEGATIVE control
+    # waiver-neg-quoted-lsps-emptyline-r426-multibreak.bin: red pre and
+    # post, zero claimants -- the family-classify N-phase carries it
+    # (the waiver must decline it forever).
+    #
+    # THE BREEDER: the nightly's base unit 6d4741a973ab... is our own
+    # r332 pin dotted-key-exotic-tab-r332-artifact.bin (`...:
+    # '<PS><TAB>'`), a naming-gap straggler no snapshot glob carried
+    # (the r404 class). The comparator chain grows 86 -> 88 by
+    # `dotted-key-exotic-tab-*` (the pair) and `*lsps-emptyline-r426*`
+    # (these ten files) -- fnmatch replay over the rebuilt seed list
+    # (1671 files), zero collateral.
+    add_test(
+        NAME fuzz-diff-r426-quoted-lsps-emptyline-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-floor.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r426-quoted-lsps-emptyline-artifact
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-artifact.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r426-quoted-lsps-emptyline-twins
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-ls-twin.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-dq.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-crlf.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-content.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-run.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-run-blank.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-emptyline-r426-tail-blank.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
