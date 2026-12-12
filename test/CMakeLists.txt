@@ -13208,6 +13208,176 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/composition-r430-control-alias-cut.bin
     )
 
+    # the r431 drill (issue #1861). THREE comparator-carry seats, no engine
+    # change (the r226/r383/r421 precedent). The lane is the UTF-16BE
+    # BOM/NEL family: libyaml's READER eats a FEFF unit at mark column 0
+    # whatever break opened the line (its catch-144 double-mark strip plus
+    # its catch-60 line-start strip), while yeptris keeps every content mark
+    # (the catch-121 consistency law). MEASURED at the oracle: libfyaml
+    # 04e0b58 (build-lf/fy-tool --testsuite; it rejects the UTF-16 file as
+    # invalid UTF-8, so the oracle runs on the UTF-8 TWIN, which yeptris
+    # reads byte-identically -- the EncodingTwin equality holds) reads the
+    # marks the YEPTRIS way on its 1.1 pass, and on the reader-consumed
+    # REWRITE it reproduces libyaml's original dump BYTE-EXACT -- so
+    # libyaml's column-0 strip stays its own ledgered r226 deviation. Its
+    # 1.2 pass keeps NEL and LS as CONTENT outright, which is the 1.2.2
+    # letter (5.4: "these include the non-ASCII line breaks: next line
+    # (x85), line separator (x2028) and paragraph separator (x2029) ... YAML
+    # treats them as non-break characters as of version 1.2", so [28]
+    # b-break is CR/LF/CRLF only): strict 1.2 is a THIRD position on both
+    # laws and neither engine's lane. On the BOM itself 1.2.2 permits marks
+    # "at the start of any document" and Example 5.2 makes one inside a
+    # document an ERROR, [27] nb-char ::= c-printable - b-char
+    # - c-byte-order-mark -- the 1.1-lenient lane both engines ride is the
+    # documented divergence, not a new one.
+    #
+    # SEAT ONE -- THE CAP (the replay3 unit, 58,740 B, seed 429, red at
+    # 9,007 execs). The unit is the family's plainest member: "mark<NEL>
+    # <BOM>" + a 29,368-unit root plain, one eaten mark and nothing else.
+    # It was red for ONE reason: this arm's `size > 8192` gate declined it
+    # on its first line. MEASURED: its own 8192-byte truncation is the
+    # arm's CLAIM and the 8194-byte one is RED, so the floor is the cap
+    # itself. The carry is the r186 precedent (yd_qflow_glued_hash_differ):
+    # the gate becomes the arm's OWN and rides above the corpus maximum
+    # (262144; no -max_len on the nightly legs, and the seed corpus's
+    # largest file pins libFuzzer's default -max_len at ~205k). The BOM
+    # sniff stays the real filter, so the two size*3 buffers and the two
+    # extra parses land on UTF-16-mark-led inputs only (0.13 s at the unit
+    # under Debug+ASan+UBSan). The sub-arm that claims it is the arm's own
+    # exposed-token form, unchanged.
+    #
+    # SEAT TWO -- THE COMPOSITION (the replay5 unit, 788 B, seed 2429, red
+    # at 20,354 execs). RED-gate floor 20 B one-minimal, and the claim gate
+    # lands the SAME bytes: "mark<BOM><NEL><BOM><NEL><NEL>U+2120<LS><LF>
+    # <BOM>" -- yeptris "=VAL : <BOM> <BOM>\n<U+2120>\n<BOM>", libyaml
+    # "=VAL : <U+2120><LS>\n<BOM>". TWO laws composed: the marks (above)
+    # and the plain LS/PS fold (r56: yeptris folds a break run where
+    # libyaml's READ_LINE joins the raw triple verbatim ahead of the fold).
+    # Neither of the arm's forms reaches it alone -- the twin form's strip
+    # sees the KEPT marks' own two fold sites ("<BOM> <BOM>\n" against
+    # nothing: a length mismatch no mark strip can reach) and the rewrite
+    # form demands byte equality -- and this is exactly the gap the r430
+    # handoff measured and named: "the breaknorm plan is UTF-8 only ...
+    # the UTF-16 decode paths are not builders yet, so a UTF-16 input's
+    # plain-fold side has no plan". THE CARRY: (a) the arm's strip law is
+    # factored into ONE matcher, yd_bomutf16_strip_match (SSOT; sub-arm 1
+    # calls it); (b) the reader-consumed rewrite is factored into a BUILDER,
+    # yd_bomutf16_build (the yd_breaknorm_build precedent -- the arm keeps
+    # owning its transform and calls it, behaviour identical); (c) the
+    # orchestrator gains yd_r430_bomutf16_plan, which applies that builder
+    # with libyaml's reading as leg 1 (the transform IS what libyaml's
+    # reader consumed; the leg verifies it, never assumes it) and the
+    # rewrite's pair as leg 2 -- so the fold side rides the UTF-8 arms that
+    # OWN it (here yd_breaknorm_divergence) instead of being re-modelled;
+    # (d) the orchestrator's own `has` precondition -- "a raw LS/PS triple"
+    # -- gains its UTF-16 spelling (a 20 28 / 20 29 unit in either byte
+    # order, behind a mark). Nothing is re-implemented; `src/` is untouched.
+    # THE MEASUREMENT THAT CHOSE THE SHAPE: an arm-local strip on the
+    # rewrite pair carries the floor and seven of its variants, but its
+    # PS-RUN face ("...<PS><PS><BOM>", yeptris folding the two-break run to
+    # one line feed where libyaml joins BOTH raw triples) stays RED -- a
+    # fold-count relation no strip can reach, while the breaknorm arm
+    # carries its UTF-8 spelling outright. The orchestrator shape carries
+    # both, and every future UTF-16 composition of this lane with it.
+    #
+    # THE THIRD SEAT -- THE EVERYWHERE DEGREE (the round's own battery find,
+    # four in-gate DIFFERs, red PRE and red at the two-degree-less build).
+    # libyaml's column-0 skip is a scan_to_next_token law: it fires wherever
+    # its scanner sits between tokens, and the leading run is only the part
+    # of that a byte model can PROVE. The battery's "mark<BOM><NEL><BOM>
+    # <- <SP>U+2120<LS><LF><BOM>" and its `?` twin (both byte orders' break
+    # kinds) put a TRAILING mark behind a break with the scanner between
+    # tokens -- the document's node has ended -- so libyaml eats it and the
+    # leading-run degree leaves it: the rewrite kept a mark libyaml ate, the
+    # seat stayed red. THE CARRY: the builder takes a degree, and both the
+    # arm and the orchestrator plan offer the two -- the leading run (this
+    # arm's original, conservative form) and EVERYWHERE (every mark that
+    # sits at column 0 behind a break, all through the input). The wider
+    # degree is OFFERED, never trusted: the same byte-exact certificate
+    # arbitrates it, so a mark libyaml actually KEPT makes yeptris's reading
+    # of the rewrite differ and the compare declines. MEASURED: the battery's
+    # 650 shapes carry 167 live DIFFERs on the PRE build and ZERO on this
+    # one; the four seats are the arm's own claim (no composition needed --
+    # with the trailing mark gone the two engines agree outright).
+    #
+    # THE CARRY (fuzz-diff-r431-*): the composition's floor and unit, its
+    # PS / PS-run / UTF-16LE / LF-vehicle / three-mark / content variants,
+    # and the everywhere degree's `-` / `?` seats; the cap seat's unit and
+    # floor. THE CONTROLS: the 8000-byte
+    # under-the-old-cap form (the arm's claim on BOTH builds -- it isolates
+    # the cap), the no-LS/PS form (the arm's exact rewrite carries it on
+    # BOTH builds -- it isolates the composition leg), the r421 seat and the
+    # r226 NEL member (earlier claims that must not move), and an
+    # engines-AGREE input (no arm is consulted at all).
+    #
+    # MEASURED: the DUMP tamper -- the orchestrator's 8 seats take 8388
+    # corruptions, and on its LOAD-BEARING side (libyaml's: leg 1 compares
+    # libyaml's dumps, leg 2 re-classifies the rewrite) 4122 of 4122 changed
+    # the dump and every one KILLED the claim; the other side's 4266 are
+    # inert by construction, exactly as in r384/r426/r427/r429/r430. The
+    # arm's own 5 seats read BOTH dumps: 49857 corruptions, 24942 on
+    # yeptris's side and 24915 on libyaml's, all changed and ALL killed
+    # (0 still-claim). The INPUT tamper over 11 pins: 3270 corruptions, 804
+    # killed the claim and 2466 left a mutant that is itself carried -- 1995
+    # still a round seat and 471 a NEIGHBOURING family's own verified member
+    # (that family's certificate re-ran on the mutant). EVERY key-byte
+    # DELETION (172 of 172 across the 11 pins) kills the claim: the mark,
+    # NEL/LS/LF and blank cells are load-bearing, and only a substitution
+    # that spells another member moves them.
+    #
+    # FLOORS: the red-gate (84-arm PRE build = main 41397a8e) and the seat
+    # gate (PRE red AND POST claimed) land the SAME 20 one-minimal bytes for
+    # the composition (348 runs). The cap seat's red-gate floor is 8194 B
+    # one-minimal (25579 runs from the 58,740 B unit) -- the smallest form
+    # past the arm's old 8192 gate, which is the seat's own nature. No other
+    # family's red floor grew.
+    #
+    # BATTERIES 431/1431/2431, 650 shapes each: ZERO live DIFFERs (the same
+    # battery on the PRE build carries 167). The 44-52 residual rows per
+    # seed are one-sided splits (yeptris accepts, libyaml rejects), identical
+    # in kind on both builds and never a diff-leg abort -- the r421 arm's own
+    # declared non-red class. The compare-corpus walk over the nightly's full
+    # 2088-file seed list: 0 regressions, newly claimed = exactly the 12
+    # newly-claimed r431 pins, and the 14 standing waiver-negative controls
+    # are still DIFFER on BOTH builds. ASan+UBSan ctest 1364/1364; the `_lf`
+    # walks over the 1350-file comparator snapshot clean on all 10 harnesses;
+    # leaks --atExit x3: 0; clang-format (LLVM 18 and 22): 0 violations.
+    #
+    # THE CHAIN grows by `bom-utf16-nel-r431-*` (the pins; the standing
+    # `bom-*` / `*utf16*` globs already cover the name -- the round names its
+    # own pins anyway, the r370/r403/r412 law).
+    add_test(
+        NAME fuzz-diff-r431-bomutf16-composition
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-unit.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-ps.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-psrun.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-le.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-lfveh.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-3bom.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-content.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-dash.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-var-query.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r431-bomutf16-cap
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-cap-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-cap-unit.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r431-bomutf16-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-control-under-cap.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-control-nolsps.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-control-r421.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-control-r226.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-control-agree.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
