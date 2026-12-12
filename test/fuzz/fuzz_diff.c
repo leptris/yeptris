@@ -26748,6 +26748,338 @@ static int yd_r427_quoted_lsps_family_divergence(const uint8_t* data, size_t siz
     return 0;
 }
 
+/* The QUOTED LS/PS DQ PAIR arm (r429, issue #1857: the r428 verification
+ * nightly run 48993616673, headSha 8fcb8d71 == the r428 merge, step
+ * fuzz_diff, MS 2 ShuffleBytes-CrossOver- off the base unit 90a6c0023bdb78ed,
+ * exit 77; crash-b2056c10906f62c4a232c94fd70cb2b39eeeb1e9, 57 bytes
+ * `k: "IIII...a<LS> 'c <LS><LF> -<PS>d'b"` + `j: '<PS>d'`; the red-gate ddmin
+ * floor is the one-minimal 16 bytes `k: "<LS><LS><LF>SP<PS>"`, 182 runs).
+ * ZERO claims from all 82 arms POST and all 81 PRE (origin/main ad6e78ea) --
+ * pre-existing, and the unit carries no `*`/`&` byte at all: this is the
+ * quoted LS/PS family's next seat, the r384/r426/r427 lane.
+ *
+ * THE MEASURED RUNG VERDICT (the round's first measurement, taken before any
+ * code was written: the r427 claims build plus a site tracer on the floor).
+ * The seat defeats BOTH r427 rungs at the FIREWALL, not at the tracker. Pass 1
+ * finds the floor's PS site (k=12 h=10 hl=11 mid=0) and rung A builds the
+ * 14-byte `k: "<LS><LS><PS>"`, on which the two engines AGREE -- but libyaml's
+ * own reading MOVED with the cut (`<LS><LS><LF><PS>` -> `<LS><LS><PS>`), so the
+ * load-bearing `ldump(orig) == ldump(rewrite)` leg fails and the rung
+ * declines. RUNG B is a NO-OP on this floor: the line-initial run is already
+ * exactly one space, so its rewrite IS the input and the DIFFER stands.
+ *
+ * THE ROOT CAUSE, read off the comparator (libyaml scanner.c 90a56d4,
+ * yaml_parser_scan_flow_scalar): the fold-to-a-space fires only when
+ * `leading_break.start[0] == '\n'` -- the FIRST break of the blank/break RUN
+ * must be a real line feed. READ_LINE keeps a raw LS|PS verbatim (3 bytes) and
+ * normalizes LF/CR/CRLF/NEL to one '\n'. A run HEADED by a raw LS/PS cell
+ * therefore never folds: libyaml JOINs the leading break and every trailing
+ * break VERBATIM, so the real LF inside the run is CONTENT in its reading and
+ * non-content in yeptris's -- 1.2.2 5.4 [26] `b-char ::= b-line-feed |
+ * b-carriage-return` and its note ("these include the non-ASCII line breaks:
+ * next line, line separator, paragraph separator ... YAML treats them as
+ * non-break characters as of version 1.2"), so for yeptris that LF is the
+ * run's FIRST break and folds (6.5 [72] b-as-space, b-l-trimmed). A DELETION
+ * transform can never hold this family's firewall on such a seat: the bytes
+ * yeptris must lose are bytes libyaml KEEPS.
+ *
+ * THE TRANSFORM -- the family's third kind, the ESCAPE SPELLING (one pass to
+ * find, one to rewrite, one allocation, absolute byte ranges). Every in-span
+ * blank/break RUN (libyaml's own unit: its consumer loop takes blanks and
+ * breaks greedily) whose FIRST break is a raw LS/PS cell is rebuilt as its
+ * cells in order: each triple cell verbatim, each real break (LF, CR, CRLF,
+ * NEL -- the whole READ_LINE class) as the two-byte `\n` escape, EVERY blank
+ * of the run deleted. libyaml's reading is invariant by construction -- it
+ * CLEARs the blanks before the run's first break, SKIPs the ones behind it,
+ * normalizes each real break to '\n' and joins the triples verbatim, so the
+ * rebuild spells exactly the byte string it already produced. yeptris then
+ * reads the escaped LF as content and agrees. THE ARM claims only when at
+ * least one of those runs CARRIES a real break (the fold seat: this arm's
+ * class); the real-break-free runs are rebuilt anyway, because libyaml's
+ * blank-strip rides the same two branches and the nightly unit carries BOTH
+ * deltas in one span (`a<LS><SP>'c<SP><LS><LF><SP>-` -- libyaml
+ * `a<LS>'c<LS><LF>-`, yeptris `a<LS><SP>'c<SP><LS><SP>-`; escaping the break
+ * alone leaves it DIFFER, measured). The run rebuild rides EITHER quote kind
+ * (the blank-strip is the same two branches in both), and only the escape
+ * spelling is '"'-only -- so a document carrying this seat in one span and the
+ * r384 blank-strip in a `'` span beside it reconciles too (measured: the
+ * nightly unit with `j: '<PS><TAB>d'` under it, red at 83 arms). Those runs
+ * alone are r384/r426/r427's own seat and are claimed there first.
+ *
+ * THE FIREWALL is the family's, unchanged and SHARED (yd_r427_rung_matches):
+ * ldump(orig) == ldump(rewrite) == ydump(rewrite), byte-exact, whole dump --
+ * so a tampered dump, a run the law does not explain, or a face outside the
+ * family loses the byte equality and this arm says nothing. ydump(orig) is not
+ * an input to those two legs and needs none: the transform touches only the
+ * run bytes, libyaml's reading of them is invariant, and the WHOLE-dump
+ * equality on the rewrite confines the original divergence to exactly those
+ * bytes (measured: the libyaml-side dump tamper declines 798/798 corruptions;
+ * the ydump side is inert by construction, as in r384/r426/r427).
+ *
+ * MEASURED (both engines' readings, the claims build; the pins ride
+ * test/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-*):
+ *  - the floor -> `k: "<LS><LS>\n<PS>"`, both `=VAL : <LS><LS><LF><PS>`;
+ *  - a SINGLE triple head rides (the pair is the floor's spelling, not the
+ *    law): `k: "<LS><LF>SP<PS>"`, `<PS><LF>`, a triple RUN head `<LS><PS><LF>`;
+ *  - the real break's spelling rides READ_LINE's class: LF, CRLF, CR, NEL;
+ *  - the continuation's content is free (a triple, plain text, the closing
+ *    quote), the span sits at any depth (a nested block value), several seats
+ *    in one span and one seat per span both hold (one rewrite, all sites);
+ *  - the nightly unit's own shape (content between the cells, both deltas).
+ * MEASURED DECLINES, each rewrite re-dumped and left DIFFER (the firewall's,
+ * not a gate's): the single-quoted twin (a `'` span has no escape spelling --
+ * the family's one seat with no certificate at all); a run HEADED by a real
+ * break
+ * (`a<LF>SP<LS><LF>SP>b`: libyaml DROPS the leading break and joins the
+ * trailing ones -- the other branch of the same `leading_break` test, and the
+ * r427 rung A carries its pure form); a flow-collection member (yeptris folds a
+ * raw LS/PS inside `[...]`/`{...}` -- carried by yd_breaknorm_divergence; the
+ * escape rewrite still differs); the tab-led and quoted-KEY spellings (yeptris
+ * or libyaml REJECTS -- splits, never a DIFFER, so no arm is consulted).
+ * libfyaml 04e0b58 strict-1.2 reads yeptris's bytes on the floor; its 1.1 pass
+ * REJECTS ("wrongly indented double-quoted scalar") -- the r318
+ * dual-consensus. Comparator carry, no engine change. */
+#define YD_R429_SITES 64
+
+typedef struct {
+    size_t b; /* the run's first byte */
+    size_t e; /* one past the run's last byte */
+    int real; /* 1: the run carries a real break (a seat) */
+    int dq;   /* 1: a '"' span -- the escape spelling exists */
+} yd_r429_site;
+
+/* the real-break cell at i (libyaml's READ_LINE class): 1 with *len set */
+static int yd_r429_real_break(const uint8_t* d, size_t i, size_t n, size_t* len) {
+    if (i < n && (d[i] == '\n' || d[i] == '\r')) {
+        *len = (d[i] == '\r' && i + 1 < n && d[i + 1] == '\n') ? 2 : 1;
+        return 1;
+    }
+    if (yd_r427_nel(d, i, n)) {
+        *len = 2;
+        return 1;
+    }
+    return 0;
+}
+
+/* is the byte at i a member of a run (libyaml's IS_BLANK | IS_BREAK)? */
+static int yd_r429_run_byte(const uint8_t* d, size_t i, size_t n) {
+    size_t len = 0;
+    return yd_r427_blank(d[i]) || yd_r427_triple(d, i, n) || yd_r429_real_break(d, i, n, &len);
+}
+
+/* pass 1: the r427 corrected tracker (the family's own: a mid-run indicator is
+ * content, a glued quote byte is content, flow punctuation terminates only
+ * inside a collection, a comment eats to the next break of libyaml's IS_BREAK
+ * class, a node property's name is not a plain scalar), one site kind over --
+ * inside a quoted span every blank/break run whose FIRST break is a raw LS/PS
+ * cell, in EITHER quote kind (libyaml's blank-strip is the same two branches
+ * in both; only the escape spelling is '"'-only, which pass 2 honours per
+ * site). Returns the site count. */
+static int yd_r429_find_sites(const uint8_t* data, size_t size, yd_r429_site* sites) {
+    int n = 0;
+    int quote = 0;
+    int plain = 0;
+    int flow = 0;
+    int prop = 0;
+    size_t i = 0;
+    while (i < size) {
+        unsigned char c = data[i];
+        if (quote != 0) {
+            if (yd_r429_run_byte(data, i, size)) {
+                size_t s = i;
+                int head = 0; /* 1: a raw LS/PS cell, 2: a real break */
+                int real = 0;
+                while (i < size) {
+                    size_t len = 0;
+                    if (yd_r427_blank(data[i])) {
+                        i++;
+                        continue;
+                    }
+                    if (yd_r427_triple(data, i, size)) {
+                        if (head == 0) {
+                            head = 1;
+                        }
+                        i += 3;
+                        continue;
+                    }
+                    if (yd_r429_real_break(data, i, size, &len)) {
+                        if (head == 0) {
+                            head = 2;
+                        }
+                        real++;
+                        i += len;
+                        continue;
+                    }
+                    break;
+                }
+                if (head == 1 && n < YD_R429_SITES) {
+                    sites[n].b = s;
+                    sites[n].e = i;
+                    sites[n].real = real != 0;
+                    sites[n].dq = quote == '"';
+                    n++;
+                }
+                continue;
+            }
+            if (quote == '"' && c == '\\') {
+                i += i + 1 < size ? 2 : 1; /* the escape hop: an escaped cell
+                                            * is never a raw one */
+                continue;
+            }
+            if ((quote == '\'' && c == '\'') || (quote == '"' && c == '"')) {
+                quote = 0;
+            }
+            i++;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            if (!plain) {
+                quote = c;
+                plain = 0;
+            }
+            /* else: a quote byte glued to an open plain run is CONTENT (the
+             * catch-85 word-start law) and the run stays open */
+            i++;
+            continue;
+        }
+        if (c == '#' &&
+            (i == 0 || yd_r427_blank(data[i - 1]) || data[i - 1] == '\n' || data[i - 1] == '\r')) {
+            while (i < size && data[i] != '\n' && data[i] != '\r' &&
+                   !yd_r427_triple(data, i, size) && !yd_r427_nel(data, i, size)) {
+                i++;
+            }
+            plain = 0;
+            continue;
+        }
+        if (yd_r427_triple(data, i, size)) {
+            plain = 0; /* the plain LS/PS fold site ends the run */
+            i += 3;
+            continue;
+        }
+        if (yd_r427_nel(data, i, size)) {
+            plain = 0; /* the NEL break class ends the run */
+            i += 2;
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            flow++;
+            plain = 0;
+        } else if (c == '}' || c == ']') {
+            if (flow > 0) {
+                flow--;
+            }
+            plain = 0;
+        } else if (c == ',') {
+            if (flow > 0) {
+                plain = 0;
+            }
+        } else if (c == '\n' || c == '\r') {
+            if (c == '\r' && i + 1 < size && data[i + 1] == '\n') {
+                i++;
+            }
+            plain = 0;
+            prop = 0;
+        } else if (yd_r427_blank(c)) {
+            if (prop != 0) {
+                prop = 0; /* the property's name ended: a node may start */
+                plain = 0;
+            }
+        } else if (!plain && (c == '&' || c == '*' || c == '!')) {
+            prop = 1; /* a node property: its name is not a plain scalar */
+        } else if (yd_r427_indicator(c)) {
+            plain = yd_r427_plain_after(c, i + 1 < size ? data[i + 1] : ' ', plain);
+        } else {
+            plain = prop != 0 ? 0 : 1;
+        }
+        i++;
+    }
+    return n;
+}
+
+/* pass 2: rebuild every recorded run -- triple cells verbatim, every blank
+ * deleted, each real break as the two-byte `\n` escape where the span's quote
+ * kind has escapes (a '"' span; a '\'' span keeps the break verbatim, so the
+ * firewall declines its fold seat on its own). The site ranges are absolute, so
+ * no second tracker walk is needed. Each real break costs at most +1 byte (a
+ * one-byte break becomes two), hence the 2x buffer. */
+static int yd_r429_build(const uint8_t* data, size_t size, const yd_r429_site* sites, int nsites,
+                         char** outp, size_t* outn) {
+    char* sub = malloc(size * 2 + 1);
+    if (sub == NULL) {
+        return 0;
+    }
+    size_t o = 0;
+    size_t i = 0;
+    int si = 0;
+    while (i < size) {
+        if (si < nsites && sites[si].b == i) {
+            while (i < sites[si].e) {
+                size_t len = 0;
+                if (yd_r427_blank(data[i])) {
+                    i++;
+                    continue;
+                }
+                if (yd_r427_triple(data, i, size)) {
+                    sub[o++] = (char)data[i];
+                    sub[o++] = (char)data[i + 1];
+                    sub[o++] = (char)data[i + 2];
+                    i += 3;
+                    continue;
+                }
+                if (yd_r429_real_break(data, i, size, &len)) {
+                    if (sites[si].dq) {
+                        sub[o++] = '\\';
+                        sub[o++] = 'n';
+                    } else {
+                        for (size_t k = 0; k < len; k++) {
+                            sub[o++] = (char)data[i + k];
+                        }
+                    }
+                    i += len;
+                    continue;
+                }
+                break; /* unreachable: pass 1 took only these classes */
+            }
+            si++;
+            continue;
+        }
+        sub[o++] = (char)data[i++];
+    }
+    *outp = sub;
+    *outn = o;
+    return 1;
+}
+
+static int yd_r429_quoted_lsps_dq_pair_divergence(const uint8_t* data, size_t size,
+                                                  const char* ydump, const char* ldump) {
+    if (ydump == NULL || ldump == NULL || size == 0 || size > 8192) {
+        return 0;
+    }
+    yd_r429_site sites[YD_R429_SITES];
+    int nsites = yd_r429_find_sites(data, size, sites);
+    if (nsites == 0) {
+        return 0;
+    }
+    int seat = 0;
+    for (int s = 0; s < nsites; s++) {
+        if (sites[s].real) {
+            seat = 1;
+            break;
+        }
+    }
+    if (!seat) {
+        return 0; /* the blank-strip runs alone are r384/r426/r427's seat */
+    }
+    char* sub = NULL;
+    size_t o = 0;
+    if (!yd_r429_build(data, size, sites, nsites, &sub, &o)) {
+        return 0;
+    }
+    int known = yd_r427_rung_matches(ldump, sub, o);
+    free(sub);
+    return known;
+}
+
 /* The r416 anchor-charset SCALE rider (nightly run 46403961244, main
  * 5acce3f1, crash-244c2cae0e4943d19822737110c949b2d07ec4ea, ddmin floor
  * 4085 bytes "&k2:(! tt n\<LF>PS<LF>-STR[[[..." ONE-MINIMAL 4085/4085).
@@ -27557,6 +27889,7 @@ static void probe_one(const uint8_t* data, size_t size) {
          yd_r384_quoted_ps_blank_divergence(data, size, ydump, ldump) ||
          yd_r426_quoted_lsps_empty_line_divergence(data, size, ydump, ldump) ||
          yd_r427_quoted_lsps_family_divergence(data, size, ydump, ldump) ||
+         yd_r429_quoted_lsps_dq_pair_divergence(data, size, ydump, ldump) ||
          yd_anchor_family_composition_divergence(data, size, ydump, ldump));
     /* the glued-comment x flow-'?' split ("{?#}", the PR #894 session's
      * second candidate): libyaml's KEY-token-plus-comment-glue reading

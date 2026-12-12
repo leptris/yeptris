@@ -12913,6 +12913,86 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-alias-cut-r428-anchored-tail.bin
     )
 
+    # r429 (issue #1857, nightly run 48993616673, head 8fcb8d71 — the
+    # r428 verification nightly, MS 2 ShuffleBytes-CrossOver-): the quoted
+    # LS/PS DQ PAIR seat, one arm. Comparator carry, no engine change.
+    #
+    # THE RED: the 57-byte `k: "IIII...a<LS> 'c <LS><LF> -<PS>d'b"` +
+    # `j: '<PS>d'`; red-gate ddmin floor the one-minimal 16-byte
+    # `k: "<LS><LS><LF>SP<PS>"` (182 runs); ZERO claims from all 82 arms
+    # POST and all 81 PRE (origin/main ad6e78ea) — pre-existing, and the
+    # unit carries no `*`/`&` byte: the quoted LS/PS family's next seat.
+    #
+    # THE MEASURED RUNG VERDICT (before any code: the r427 claims build
+    # plus a site tracer on the floor): the seat defeats BOTH r427 rungs
+    # at the FIREWALL, not at the tracker. Pass 1 finds the floor's PS
+    # site (k=12 h=10 hl=11) and rung A's 14-byte rewrite makes the two
+    # engines AGREE — but libyaml's own reading moved with the cut, so
+    # `ldump(orig) == ldump(rewrite)` fails; rung B is a no-op here (the
+    # line-initial run is already one space).
+    #
+    # THE ROOT CAUSE (libyaml scan_flow_scalar, scanner.c 90a56d4): the
+    # fold fires only when `leading_break.start[0] == '\n'`; READ_LINE
+    # keeps a raw LS|PS verbatim and normalizes LF/CR/CRLF/NEL to '\n'.
+    # A blank/break RUN headed by a raw LS/PS cell never folds: libyaml
+    # joins the leading and every trailing break VERBATIM, so the real LF
+    # inside the run is CONTENT for it and a fold site for yeptris
+    # (1.2.2 5.4 [26] + its note: LS/PS are non-break as of 1.2; the
+    # single fold is 6.5 [72] b-as-space). No deletion transform can hold
+    # this family's firewall on such a seat.
+    #
+    # THE ARM, yd_r429_quoted_lsps_dq_pair_divergence (consulted right
+    # after the r427 family arm): the family's third transform kind, the
+    # ESCAPE SPELLING — every in-span blank/break run whose FIRST break is
+    # a raw LS/PS cell is rebuilt as its cells in order (triple cells
+    # verbatim, each real break as the two-byte `\n` escape, every blank
+    # deleted); the arm claims only when one of those runs CARRIES a real
+    # break. libyaml's reading is invariant by construction; the firewall
+    # is the family's own shared matcher (ldump(orig) == ldump(rewrite)
+    # == ydump(rewrite), byte-exact, whole dump).
+    #
+    # THE CARRY (all r429-claimed except the two controls): the floor, the
+    # nightly artifact (BOTH deltas in one span — libyaml clears the
+    # blanks before a run's first break and skips the rest, so escaping
+    # the break alone leaves the unit red), the composition without the
+    # I-run, a SINGLE triple head (the pair is the floor's spelling, not
+    # the law), the CRLF / CR spellings (READ_LINE's class), a double real
+    # break and the CROSS-SPAN composition (this seat beside the r384
+    # blank-strip seat in a `'` span — the run rebuild rides either quote
+    # kind and the escape spelling alone is `"'"`-only; the seed-1429
+    # battery find, red at 83 arms before it). THE CONTROLS: the pair run
+    # alone (both engines read the cells verbatim — EQUAL, no seat) and the
+    # blank+PS continuation alone (the r384/r426 seat, claimed by
+    # yd_plain_lsps_fold_divergence — not this arm's).
+    #
+    # THE CHAIN grows by `*lsps-dq-pair-r429*` (the ten pins — the family
+    # is mutation-dense and the pins are the mutation source, the
+    # r370/r403/r412 law).
+    add_test(
+        NAME fuzz-diff-r429-quoted-lsps-dq-pair-floor
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-composition.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-two-span.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r429-quoted-lsps-dq-pair-spellings
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-single-head.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-crlf.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-cr.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-multibreak.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r429-quoted-lsps-dq-pair-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-pair-alone.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-lsps-dq-pair-r429-continuation.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
