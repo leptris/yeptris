@@ -22541,6 +22541,43 @@ static int yd_r209_qflow_bareq_alias_spelled_divergence(const uint8_t* data, siz
     return known;
 }
 
+/* The breaknorm REBUILD (the UTF-8 arm of the law above, factored out in
+ * r430 so the composition orchestrator can apply the transform itself):
+ * every raw LS/PS triple becomes one line feed. yeptris's own b-char
+ * algebra does this internally, so its reading is invariant under the
+ * rebuild (the orchestrator verifies that leg by dump comparison). Returns
+ * 0 when the input carries no triple (the arm's own precondition). */
+static int yd_breaknorm_build(const uint8_t* data, size_t size, char** outp, size_t* outn) {
+    int has = 0;
+    for (size_t i = 0; i + 2 < size; i++) {
+        if ((unsigned char)data[i] == 0xE2 && (unsigned char)data[i + 1] == 0x80 &&
+            ((unsigned char)data[i + 2] == 0xA8 || (unsigned char)data[i + 2] == 0xA9)) {
+            has = 1;
+            break;
+        }
+    }
+    if (!has) {
+        return 0; /* no LS/PS: some other divergence */
+    }
+    char* sub = malloc(size);
+    if (sub == NULL) {
+        return 0;
+    }
+    size_t o = 0;
+    for (size_t i = 0; i < size;) {
+        if (i + 2 < size && (unsigned char)data[i] == 0xE2 && (unsigned char)data[i + 1] == 0x80 &&
+            ((unsigned char)data[i + 2] == 0xA8 || (unsigned char)data[i + 2] == 0xA9)) {
+            sub[o++] = '\n';
+            i += 3;
+        } else {
+            sub[o++] = (char)data[i++];
+        }
+    }
+    *outp = sub;
+    *outn = o;
+    return 1;
+}
+
 static int yd_breaknorm_divergence(const uint8_t* data, size_t size, const char* ydump) {
     if (ydump == NULL) {
         return 0;
@@ -22693,30 +22730,10 @@ static int yd_breaknorm_divergence(const uint8_t* data, size_t size, const char*
     if (ydump == NULL) {
         return 0;
     }
-    int has = 0;
-    for (size_t i = 0; i + 2 < size; i++) {
-        if ((unsigned char)data[i] == 0xE2 && (unsigned char)data[i + 1] == 0x80 &&
-            ((unsigned char)data[i + 2] == 0xA8 || (unsigned char)data[i + 2] == 0xA9)) {
-            has = 1;
-            break;
-        }
-    }
-    if (!has) {
-        return 0; /* no LS/PS: some other divergence */
-    }
-    char* sub = malloc(size);
-    if (sub == NULL) {
-        return 0;
-    }
+    char* sub = NULL;
     size_t o = 0;
-    for (size_t i = 0; i < size;) {
-        if (i + 2 < size && (unsigned char)data[i] == 0xE2 && (unsigned char)data[i + 1] == 0x80 &&
-            ((unsigned char)data[i + 2] == 0xA8 || (unsigned char)data[i + 2] == 0xA9)) {
-            sub[o++] = '\n';
-            i += 3;
-        } else {
-            sub[o++] = (char)data[i++];
-        }
+    if (!yd_breaknorm_build(data, size, &sub, &o)) {
+        return 0;
     }
     int ok2 = 0;
     char* ldump2 = yd_libyaml_dump(sub, o, &ok2);
@@ -27814,11 +27831,15 @@ static int yd_r428_flow_alias_cut_divergence(const uint8_t* data, size_t size, c
     return yd_r428_cut_sites_walk(ydump, ldump);
 }
 
-static void probe_one(const uint8_t* data, size_t size) {
-    char* ydump = NULL;
-    char* ldump = NULL;
-    yd_verdict v = yd_diff_classify((const char*)data, size, &ydump, &ldump);
-    int split = v == YD_YEPTRIS_ONLY || v == YD_LIBYAML_ONLY;
+/* The standing arm chain, factored out of probe_one (the r430 round) so the
+ * composition orchestrator below can ask it about a REWRITE: same consult
+ * order, same short-circuit, same verdict logic -- `v`, `ydump` and `ldump`
+ * are the caller's classification of `data` (probe_one's own; a rewrite's for
+ * the orchestrator). Returns 1 when any arm explains the pair. `quiet`
+ * silences the chain's own stderr notices: a rewrite's classification is
+ * reported by the orchestrator's one line, never as the rewrite's own. */
+static int yd_arms_known(const uint8_t* data, size_t size, yd_verdict v, const char* ydump,
+                         const char* ldump, int quiet) {
     /* a documented divergence, not a bug: the suite sides with
      * yeptris (see yd_qflow_divergence) */
     int known =
@@ -27946,7 +27967,7 @@ static void probe_one(const uint8_t* data, size_t size) {
      * explain stays DIFFER */
     if (!known && v == YD_DIFFER) {
         known = yd_family_classify(data, size, ydump, ldump);
-        if (known) {
+        if (known && !quiet) {
             fprintf(stderr,
                     "fuzz_diff: family-classified (%s): the glued-?/#/breaks "
                     "flow-soup laws (a #949 comment-eat, b break-fold, "
@@ -27961,11 +27982,13 @@ static void probe_one(const uint8_t* data, size_t size) {
      * site the exact alias-cut pair (or the r407 props cut) -- and the
      * input gate only scopes it to the flow seat. */
     if (!known && v == YD_DIFFER && yd_r428_flow_alias_cut_divergence(data, size, ydump, ldump)) {
-        fprintf(stderr,
-                "fuzz_diff: flow alias-cut (%s): libyaml's IS_ALPHA name cut re-lexes the "
-                "1.2 ns-anchor-name tail as a flow pair (1.2.2 7.1 [104], 6.9.2 [102]; issue "
-                "#1855)\n",
-                probe_id ? probe_id : "libfuzzer");
+        if (!quiet) {
+            fprintf(stderr,
+                    "fuzz_diff: flow alias-cut (%s): libyaml's IS_ALPHA name cut re-lexes the "
+                    "1.2 ns-anchor-name tail as a flow pair (1.2.2 7.1 [104], 6.9.2 [102]; issue "
+                    "#1855)\n",
+                    probe_id ? probe_id : "libfuzzer");
+        }
         known = 1;
     }
     /* the r386 LEDGERED-WAIVER (law w, issues #1656 + the r385 soak,
@@ -27975,13 +27998,508 @@ static void probe_one(const uint8_t* data, size_t size) {
      * measured member grammar, the byte-exact yeptris-side derivation,
      * the head-split fingerprint) keep every unmeasured shape red. */
     if (!known && v == YD_DIFFER && yd_family_waiver(data, size, ydump, ldump)) {
+        if (!quiet) {
+            fprintf(stderr,
+                    "fuzz_diff: ledgered-waiver (%s): the glue-fold composition "
+                    "family declines as the documented split (runs 45317828972/"
+                    "45498839224/45511622229/45540139415, issues #1643/#1646/"
+                    "#1649/#1656, PR #1647; libfyaml strict-1.2 yeptris-favoring "
+                    "or erroring per member class — the #949 KEY-token head "
+                    "split, the law-b fold renders)\n",
+                    probe_id ? probe_id : "libfuzzer");
+        }
+        known = 1;
+    }
+    return known;
+}
+
+/* ---- THE r430 COMPOSITION ORCHESTRATOR (issue #1859) ------------------
+ *
+ * THE CLASS (the r429 round's proactive soak, 3 of 3 seeds; its full
+ * comparator-snapshot replays, 5 of 6 seeds -- every one pre-existing,
+ * ZERO claims from the 82 PRE / 83 POST arms): a DIFFER whose every delta
+ * is carried ALONE by a standing arm, but whose COMPOSITION is not. Each
+ * arm claims a whole input through ONE transform, so a second carried
+ * delta anywhere else in the stream leaves that arm's second firewall leg
+ * (the engines agree on ITS rewrite) false, and the input stays red.
+ *
+ * THE FIRST MEASUREMENT (taken before any code; the arm table with the
+ * chain's short-circuit removed, then a site/plan tracer over the three
+ * red-gate one-minimal floors -- both engines' dumps, the site arrays,
+ * every rewrite re-classified):
+ *
+ *  MEMBER A -- ACROSS DOCUMENTS (the soak find; RED floor 19 B
+ *  one-minimal, 119 runs, re-derived from the 75 B soak unit;
+ *  `(<PS>9<LF>---<LF>v: '<PS><TAB>'`). Doc 1 `(<PS>9` is the r56 PLAIN
+ *  LS/PS FOLD (libyaml joins the raw triple, yeptris folds it to one
+ *  space) -- carried ALONE by yd_plain_lsps_fold_divergence's walk (and
+ *  the breaknorm rebuild); no quoted site at all. Doc 2 `v: '<PS><TAB>'`
+ *  is the r384/r427 blank-strip seat -- carried ALONE by the r427 rung A
+ *  (the r384 arm and the r331 gray agree). On the floor the r427 tracker
+ *  finds ONE mid-line site (doc 2's triple) and rung A builds the 18-byte
+ *  `(<PS>9<LF>---<LF>v: '<PS>'`: libyaml's dump is BYTE-IDENTICAL to the
+ *  original's (it dropped the tab either way), the engines still disagree
+ *  on the rewrite (doc 1's fold is untouched) -- and that residual is
+ *  EXACTLY the plain-fold walk (measured 1 on the rewrite's dumps). The
+ *  r427 arm alone returns 0 (its agree leg), the fold arm alone 0 (its
+ *  walk cannot absorb the tab): each fires on its own document, neither
+ *  on the two-document stream.
+ *
+ *  MEMBER B -- PER RUN, HEADED BY A REAL BREAK (the seed-2429 find, 56 B;
+ *  RED floor 15 B one-minimal, 129 runs, `k: "<LF><SP><LS><LF><SP><PS>"`).
+ *  The run's LEADING real break makes libyaml take the other branch of its
+ *  `leading_break.start[0] == '\n'` test (it DROPS that break and joins
+ *  the trailing LS + LF verbatim), so the r429 escape spelling alone never
+ *  sees a seat (its tracker requires the run's FIRST break to be a raw
+ *  cell). MEASURED ON THE FLOOR: rung A over ALL its sites cuts the
+ *  leading break AND the run's second break (that one heads the PS
+ *  cell's own site) -- libyaml's reading moves, leg 1 fails; rung B is the
+ *  identity; the escape build finds no site. The per-site cut is the
+ *  reconciling rewrite the r429 handoff DERIVED and never built: rung A on
+ *  the LS site ALONE deletes the leading break + its blanks (libyaml drops
+ *  that break anyway -- its dump stays byte-identical) and hands the r429
+ *  arm a run that IS its seat; measured, the r429 arm claims that rewrite
+ *  (`<LS>\n<PS>` on both engines, the chained build rung A -> r429 lands
+ *  the same bytes where both AGREE). On the 56 B unit the all-sites cut
+ *  already suffices (its PS is mid-line, not a site).
+ *
+ *  MEMBER C -- ACROSS FAMILIES (the replay4 red; RED floor 17 B
+ *  one-minimal, 77 runs, re-derived from the 37 B crash;
+ *  `o:<LF> *a:<LF>P: '<PS><TAB>'`). The BLOCK alias-name cut (`*a:` --
+ *  yeptris's 1.2 ns-anchor-name keeps the colon, libyaml's IS_ALPHA cut
+ *  hands it to the value token) composed with the same blank-strip seat.
+ *  The cut alone is carried by yd_anchor_name_charset_divergence
+ *  (measured: the only claimant of `o:<LF> *a:<LF>P: x`); rung A's
+ *  rewrite `...P: '<PS>'` is libyaml-pure (byte-identical dump) and the
+ *  charset arm claims THAT (measured 1). The FLOW twin
+ *  (`[*a:b]<LF>P: '<PS><TAB>'`) rides the same way behind the r428 cut.
+ *
+ * THE SHAPE -- an ORCHESTRATOR, not an arm: it owns NO transform. A PLAN
+ * is a carried arm's OWN tracker and builder -- over the whole input with
+ * every site at once (the arm's own whole-input form, tried first), over
+ * ONE site (the per-site cut: the family's unit of composition, which
+ * member B's floor needs), or over ONE DOCUMENT of a multi-document
+ * stream (the per-document cut, below) -- for each of the family's three
+ * transforms: the r427 rung A, the r427 rung B, the r429 escape spelling.
+ * One plan is enough: the
+ * chain the residual is handed to already carries every later transform
+ * of the family, so a chained plan is exactly "plan one + the chain's own
+ * claim on the result" (measured on member B: the cut, then the r429
+ * arm's claim; on member A: the cut, then the fold walk's). Each arm
+ * keeps its transform; nothing is re-implemented.
+ *
+ * THE FIREWALL, in its two named legs. LEG 1, the purity leg: the reading
+ * of the engine the transform is documented pure for is INVARIANT under
+ * the plan, byte-exact, whole dump -- libyaml's for a family cut
+ * (ldump(original) == ldump(rewrite), the same leg yd_r427_rung_matches
+ * runs: it never read the cut bytes), yeptris's for the breaknorm rebuild
+ * (ydump(original) == ydump(rewrite): its own b-char algebra makes the
+ * substitution). LEG 2, the carry leg: the rewrite is carried -- the two
+ * engines AGREE on it, or the standing chain (yd_arms_known -- every arm,
+ * the classifier, the r428 cut, the waiver) explains its pair. For a
+ * family cut ydump(original) is an input to neither leg and needs none,
+ * exactly as in r384/r426/r427/r429: the cut touches only the run bytes
+ * inside a tracked quoted span, libyaml's reading of them is verified
+ * invariant, and the chain's certificate on the rewrite confines the
+ * original divergence to the cut's documented delta plus a carried law;
+ * for the breaknorm rebuild the roles mirror (libyaml's reading moves by
+ * design -- that IS the law -- so ldump(original) is not an input and
+ * ydump(original) carries leg 1). A rewrite IDENTICAL to the input is
+ * the input (the chain already declined it) and is skipped; a rewrite
+ * that SPLITS an engine (only one parses it) is out: no equality
+ * certificate can carry a split.
+ *
+ * ONE NESTED LEVEL (the seed-430 battery's own find, 20 red rows on its
+ * first pass): the plan's residual can ITSELF be a composition -- the
+ * plain fold composed with member B's floor seat, which is the
+ * leading-break cut composed with the r429 escape:
+ * `(<PS>9<LF>---<LF>v: "<LF><SP><LS><LF><SP><PS>"`. A single plan leaves
+ * the chain a composition and the chain declines it, so leg 2 also
+ * accepts this orchestrator ONE LEVEL DOWN on the rewrite (YD_R430_DEPTH
+ * 2: a composition of a composition; every libyaml-invariance leg
+ * composes by transitivity).
+ *
+ * THE PER-DOCUMENT unit (the same battery's two seeded-mutant finds): a
+ * quote byte after a break inside doc 1's PLAIN scalar is CONTENT for
+ * both engines but opens a PHANTOM span for the family's whole-input
+ * tracker, which swallows doc 2's real span -- so the arms see no site
+ * at all, while each document alone is carried (doc 2 is the r384
+ * seat). RED floor 17 B one-minimal (68 runs; re-derived from the 76 B
+ * mutant, 147 runs): `q<LF>'<LF>---<LF>v: '<PS><TAB>'`. The per-document
+ * scope re-tracks and re-builds over ONE document slice and splices the
+ * rewritten slice back into the stream before the same two legs run on
+ * the whole (measured: the splice makes the two engines AGREE). The
+ * slice boundaries are a SCOPING device only (column-0 `---` / `...`
+ * lines, the family's own line model): a split the engines would not
+ * make hands the plan a rewrite the firewall declines. The units
+ * COMPOSE: a document scope takes the per-site cuts too (the battery's
+ * second pass, 10 rows: the phantom-quote document x member B's floor
+ * seat -- the per-site cut inside the blinded document, whose residual
+ * the chain is still blind to, rides the nested level's own
+ * per-document plan to byte-exact agreement).
+ *
+ * THE BREAKNORM REBUILD -- the composition's other side. A composition
+ * whose fold side is PLAIN has no quoted seat, so no family cut exists:
+ * the seed-2429 soak unit (476 B, red PRE and POST at 83 arms) ddmins to
+ * the 21-byte `(<PS><TAB>---<PS>'<LF>--- &j:a` (one-minimal, 335 runs) --
+ * doc 1 the r56 plain LS/PS fold (carried ALONE by
+ * yd_breaknorm_divergence), doc 2 the block alias-name cut (carried
+ * ALONE by yd_anchor_name_charset_divergence). The plan is that arm's OWN
+ * builder (`yd_breaknorm_build`, factored out of it this round: every raw
+ * triple to one line feed) over the whole input, at both levels, with
+ * yeptris's reading as leg 1 -- measured: yeptris's dump is invariant
+ * and the charset arm carries the rebuilt pair.
+ *
+ * THE RESIDUAL's DOCUMENT SCOPE (the same floor's second half, measured):
+ * a neighbour document's bytes can blind an ARM's input gate too -- the
+ * charset arm declines the rebuilt pair because doc 1's indented `---`
+ * line mis-scopes its head tracker, while it claims doc 2 alone. So leg 2
+ * also accepts a rewrite whose every DOCUMENT's own pair the chain
+ * carries, when both whole dumps are exactly the concatenation of the
+ * documents' events (dump-linearity, the yd_anchor_family_composition
+ * precedent, per document; each slice costs one plan attempt).
+ *
+ * THE UNITS AND THE BUDGET. One TRACKING SCOPE is the whole input or one
+ * document of it; a scope's plans are the family's three transforms over
+ * every site at once, then -- at the top level only -- one site at a
+ * time. The nested level keeps the whole-input and per-document scopes
+ * and drops the per-site cuts. One count of plan attempts (YD_R430_PLANS)
+ * is shared by every scope and level of an orchestration -- the family's
+ * own conservatism (YD_R427_SITES, the r428 per-site cap, the
+ * classifier's FC_MAX_*): an input that exhausts it stays red, a
+ * decline, never a claim.
+ *
+ * MEASURED, POST (the pins ride test/fuzz/corpus/parse/composition-r430-*;
+ * the unpinned spellings were measured on the round's probe set):
+ *  - member A: the floor, the 75 B soak unit, the LS twin, the seat in a
+ *    `"` span, the documents reversed, a doc-end marker between them, a
+ *    directive-led stream, THREE documents, the r426 empty-line seat, a
+ *    CR-folded plain head, a trailing mapping entry (all the fold walk's
+ *    residual), the THREE-WAY composition (the nested level's pin), and
+ *    the PHANTOM-QUOTE face (the per-document cut's pins: its floor, the
+ *    76 B mutant, and the FOUR-WAY row);
+ *  - member B: the floor, the 56 B unit, the unit without its I-run, the
+ *    pure real-break run beside a SECOND span (the r429 seat -- the
+ *    r429 arm's residual), beside a `'` span line (the chain's);
+ *  - member C: the floor, the 37 B crash, the seat in a `"` span, the
+ *    r426 seat, and the FLOW alias cut (the r428 arm's residual);
+ *  - the breaknorm side: the seed-2429 soak floor (21 B) and its 476 B
+ *    unit (the plain fold x the block alias-name cut; the charset arm's
+ *    residual) -- and, unbidden, two more of the r429 handoff's staged
+ *    reds (the seed-1429 soak unit and the seed-3429 replay crash) and
+ *    two STANDING corpus reds (the r410 waiver-negative controls
+ *    waiver-neg-anchor-cut-compose-r410 and its artifact: the anchor cut
+ *    composed with the plain LS/PS fold -- the waiver itself still
+ *    declines them, as its own controls require).
+ * MEASURED DECLINES (the firewall's, each rewrite re-classified): the
+ * single-quoted twin `k: '<LS><LS><LF><SP><PS>'` (rung A and the escape
+ * build both move libyaml's own reading -- `<LS><LS><LF><PS>` becomes
+ * `<LS><LS><PS>` -- so leg 1 fails; rung B is the identity; the
+ * owner's-call quote-kind rewrite stays unbuilt); member B's all-sites
+ * cut on its own floor (leg 1: the second break is a site of its own); a
+ * plan whose cut moves libyaml's reading (leg 1); a rewrite whose
+ * residual is not carried (leg 2). The tamper and battery numbers are in
+ * the ctest block. Comparator carry only: `src/` is untouched. */
+#define YD_R430_STEPS 3
+#define YD_R430_DEPTH 2
+#define YD_R430_DOCS 64
+#define YD_R430_PLANS 512
+
+typedef struct {
+    int depth;  /* 0 = the input itself; 1 = the nested level */
+    int budget; /* plan attempts left, shared by every scope and level */
+} yd_r430_run;
+
+static int yd_r430_orchestrate(const uint8_t* data, size_t size, const char* ydump,
+                               const char* ldump, yd_r430_run* run);
+static int yd_r430_doc_residual(const uint8_t* data, size_t size, const char* ydump,
+                                const char* ldump, yd_r430_run* run);
+
+/* ONE PLAN's two firewall legs. `sub` is a carried arm's own builder's
+ * rewrite of `data` (a quoted-LS/PS cut over a whole input or one document
+ * of it, every site or one; or the breaknorm rebuild). LEG 1, the purity
+ * leg -- the reading of the engine the transform is documented pure for is
+ * INVARIANT: libyaml's for a family cut (it never read the cut bytes; the
+ * same leg yd_r427_rung_matches runs), yeptris's for the breaknorm rebuild
+ * (its own b-char algebra makes the substitution internally). LEG 2, the
+ * carry leg -- the rewrite is carried: the engines AGREE on it, the
+ * standing chain explains its pair, or this orchestrator does one level
+ * down. Returns 1 when both hold. */
+static int yd_r430_plan(const uint8_t* data, size_t size, const char* ydump, const char* ldump,
+                        const char* sub, size_t subn, int yeptris_pure, yd_r430_run* run) {
+    if (sub == NULL || (subn == size && memcmp(sub, data, size) == 0)) {
+        return 0; /* the identity rewrite IS the input (the chain declined it) */
+    }
+    char* ydump2 = NULL;
+    char* ldump2 = NULL;
+    yd_verdict v2 = yd_diff_classify(sub, subn, &ydump2, &ldump2);
+    int known = 0;
+    if ((v2 == YD_DIFFER || v2 == YD_EQUAL) && ydump2 != NULL && ldump2 != NULL &&
+        strcmp(yeptris_pure ? ydump : ldump, yeptris_pure ? ydump2 : ldump2) == 0) {
+        known = v2 == YD_EQUAL || yd_arms_known((const uint8_t*)sub, subn, v2, ydump2, ldump2, 1) ||
+                yd_r430_doc_residual((const uint8_t*)sub, subn, ydump2, ldump2, run);
+        if (!known && run->depth + 1 < YD_R430_DEPTH) {
+            run->depth++;
+            known = yd_r430_orchestrate((const uint8_t*)sub, subn, ydump2, ldump2, run);
+            run->depth--;
+        }
+    }
+    free(ydump2);
+    free(ldump2);
+    return known;
+}
+
+/* ONE ATTEMPT: the breaknorm rebuild (the yeptris-pure transform) over the
+ * whole input -- the one plan that carries the PLAIN LS/PS fold's side of a
+ * composition (the seed-2429 soak floor: the plain fold x the block
+ * alias-name cut, no quoted seat anywhere, so no family cut exists). */
+static int yd_r430_breaknorm_plan(const uint8_t* data, size_t size, const char* ydump,
+                                  const char* ldump, yd_r430_run* run) {
+    if (run->budget <= 0) {
+        return 0; /* the budget: a decline, never a claim */
+    }
+    run->budget--;
+    char* sub = NULL;
+    size_t subn = 0;
+    int built = yd_breaknorm_build(data, size, &sub, &subn);
+    int known = built && yd_r430_plan(data, size, ydump, ldump, sub, subn, 1, run);
+    free(sub);
+    return known;
+}
+
+/* THE PER-DOCUMENT unit: the byte offsets where a stream's documents begin
+ * -- offset 0, every column-0 `---` line, and the line after a column-0
+ * `...` line (the family's own line model: LF, CR, CRLF, NEL and a raw
+ * LS/PS all end a line). A SCOPING device only, like the r428 flow gate:
+ * a split the engines would not make hands the plan a rewrite the
+ * firewall declines, so every approximation here errs toward a try, never
+ * toward a claim. Returns the slice count (1 = the whole input). */
+static int yd_r430_doc_starts(const uint8_t* data, size_t size, size_t* starts) {
+    int n = 0;
+    starts[n++] = 0;
+    size_t ls = 0;
+    while (ls < size && n < YD_R430_DOCS) {
+        size_t le = ls;
+        size_t blen = 0;
+        while (le < size) {
+            size_t len = 0;
+            if (yd_r429_real_break(data, le, size, &len)) {
+                blen = len;
+                break;
+            }
+            if (yd_r427_triple(data, le, size)) {
+                blen = 3;
+                break;
+            }
+            le++;
+        }
+        size_t cl = le - ls;
+        int marker = cl == 3 || (cl > 3 && yd_r427_blank(data[ls + 3]));
+        int dash = marker && data[ls] == '-' && data[ls + 1] == '-' && data[ls + 2] == '-';
+        int dots = marker && data[ls] == '.' && data[ls + 1] == '.' && data[ls + 2] == '.';
+        size_t next = le + blen;
+        if (dash && ls != starts[n - 1]) {
+            starts[n++] = ls; /* the marker line opens the next document */
+        } else if (dots && next < size && next != starts[n - 1]) {
+            starts[n++] = next; /* the document ended: an implicit one may follow */
+        }
+        ls = next;
+    }
+    return n;
+}
+
+/* the events between a dump's frame lines (`+STR` / `-STR`) */
+static int yd_r430_inner(const char* dump, const char** at, size_t* n) {
+    size_t len = strlen(dump);
+    if (len < 10 || memcmp(dump, "+STR\n", 5) != 0 || memcmp(dump + len - 5, "-STR\n", 5) != 0) {
+        return 0;
+    }
+    *at = dump + 5;
+    *n = len - 10;
+    return 1;
+}
+
+/* THE RESIDUAL's document scope (the seed-2429 soak floor, measured): a
+ * neighbour document's bytes can blind an ARM's input gate too -- the
+ * charset arm declines the rebuilt pair because doc 1's indented `---`
+ * line mis-scopes its head tracker, while it claims doc 2 alone. The
+ * rewrite's pair is carried when EVERY document's own pair is carried by
+ * the chain and both whole dumps are EXACTLY the concatenation of the
+ * documents' events (dump-linearity, the yd_anchor_family_composition
+ * precedent, per document). Each slice costs one plan attempt. */
+static int yd_r430_doc_residual(const uint8_t* data, size_t size, const char* ydump,
+                                const char* ldump, yd_r430_run* run) {
+    size_t starts[YD_R430_DOCS];
+    int nd = yd_r430_doc_starts(data, size, starts);
+    if (nd < 2 || memcmp(ydump, "+STR\n", 5) != 0 || memcmp(ldump, "+STR\n", 5) != 0) {
+        return 0;
+    }
+    size_t yi = 5;
+    size_t li = 5;
+    for (int k = 0; k < nd; k++) {
+        size_t sb = starts[k];
+        size_t se = k + 1 < nd ? starts[k + 1] : size;
+        if (se <= sb) {
+            continue;
+        }
+        if (run->budget <= 0) {
+            return 0; /* the budget: a decline, never a claim */
+        }
+        run->budget--;
+        char* yd = NULL;
+        char* ld = NULL;
+        yd_verdict v = yd_diff_classify((const char*)data + sb, se - sb, &yd, &ld);
+        int ok = yd != NULL && ld != NULL &&
+                 (v == YD_EQUAL || yd_arms_known(data + sb, se - sb, v, yd, ld, 1));
+        const char* yin = NULL;
+        const char* lin = NULL;
+        size_t yl = 0;
+        size_t ll = 0;
+        if (ok && (!yd_r430_inner(yd, &yin, &yl) || !yd_r430_inner(ld, &lin, &ll) ||
+                   strncmp(ydump + yi, yin, yl) != 0 || strncmp(ldump + li, lin, ll) != 0)) {
+            ok = 0; /* not linear: the document's events are not its own */
+        }
+        if (ok) {
+            yi += yl;
+            li += ll;
+        }
+        free(yd);
+        free(ld);
+        if (!ok) {
+            return 0;
+        }
+    }
+    return strcmp(ydump + yi, "-STR\n") == 0 && strcmp(ldump + li, "-STR\n") == 0;
+}
+
+/* ONE SCOPE's plans: the arms' OWN trackers and builders over `data` -- the
+ * whole input (sb == 0, se == size) or ONE document slice of it -- for each
+ * of the family's three transforms: every site of the scope at once (the
+ * arm's own whole-input form; `all_sites`), then one site at a time (the
+ * per-site cut; `per_site`). A slice's rewrite is spliced back into the
+ * stream before the legs run on the whole. */
+static int yd_r430_scope_plans(const uint8_t* data, size_t size, const char* ydump,
+                               const char* ldump, size_t sb, size_t se, int all_sites, int per_site,
+                               yd_r430_run* run) {
+    yd_r427_site s7[YD_R427_SITES];
+    int n7 = yd_r427_find_sites(data + sb, se - sb, s7);
+    yd_r429_site s9[YD_R429_SITES];
+    int n9 = yd_r429_find_sites(data + sb, se - sb, s9);
+    for (int kind = 0; kind < YD_R430_STEPS; kind++) {
+        int n = kind == 2 ? n9 : n7;
+        if (n == 0) {
+            continue;
+        }
+        for (int w = all_sites ? -1 : 0; w < (per_site ? n : 0); w++) {
+            if (w >= 0 && kind == 1 && s7[w].mid) {
+                continue; /* the arm's own rule: on a mid-line site rung B IS rung A */
+            }
+            if (run->budget <= 0) {
+                return 0; /* the budget: a decline, never a claim */
+            }
+            run->budget--;
+            char* sub = NULL;
+            size_t subn = 0;
+            int built = kind == 2 ? yd_r429_build(data + sb, se - sb, w < 0 ? s9 : s9 + w,
+                                                  w < 0 ? n9 : 1, &sub, &subn)
+                                  : yd_r427_build(data + sb, se - sb, w < 0 ? s7 : s7 + w,
+                                                  w < 0 ? n7 : 1, kind, &sub, &subn);
+            int known = 0;
+            if (built && sub != NULL && !(subn == se - sb && memcmp(sub, data + sb, subn) == 0)) {
+                char* whole = sub;
+                size_t wn = subn;
+                if (sb != 0 || se != size) { /* a document slice: splice it back */
+                    wn = size - (se - sb) + subn;
+                    whole = malloc(wn);
+                    if (whole != NULL) {
+                        memcpy(whole, data, sb);
+                        memcpy(whole + sb, sub, subn);
+                        memcpy(whole + sb + subn, data + se, size - se);
+                    }
+                }
+                if (whole != NULL) {
+                    known = yd_r430_plan(data, size, ydump, ldump, whole, wn, 0, run);
+                }
+                if (whole != sub) {
+                    free(whole);
+                }
+            }
+            free(sub);
+            if (known) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* THE ORCHESTRATOR. Scope order: the whole input first (the arms' own
+ * view), then one document at a time when the stream has several. The
+ * nested level drops the per-site cuts, so a composition of a composition
+ * stays bounded with the budget. */
+static int yd_r430_orchestrate(const uint8_t* data, size_t size, const char* ydump,
+                               const char* ldump, yd_r430_run* run) {
+    int has = 0;
+    for (size_t i = 0; i + 2 < size; i++) {
+        if ((unsigned char)data[i] == 0xE2 && (unsigned char)data[i + 1] == 0x80 &&
+            ((unsigned char)data[i + 2] == 0xA8 || (unsigned char)data[i + 2] == 0xA9)) {
+            has = 1; /* both families' own precondition: a raw LS/PS triple */
+            break;
+        }
+    }
+    if (!has) {
+        return 0;
+    }
+    int per_site = run->depth == 0;
+    /* the whole input: the family's whole-input cuts, the breaknorm rebuild,
+     * then the per-site cuts */
+    if (yd_r430_scope_plans(data, size, ydump, ldump, 0, size, 1, 0, run) ||
+        yd_r430_breaknorm_plan(data, size, ydump, ldump, run) ||
+        (per_site && yd_r430_scope_plans(data, size, ydump, ldump, 0, size, 0, 1, run))) {
+        return 1;
+    }
+    size_t starts[YD_R430_DOCS];
+    int nd = yd_r430_doc_starts(data, size, starts);
+    for (int k = 0; k < nd && run->budget > 0; k++) {
+        size_t sb = starts[k];
+        size_t se = k + 1 < nd ? starts[k + 1] : size;
+        if (se <= sb) {
+            continue;
+        }
+        if (yd_r430_scope_plans(data, size, ydump, ldump, sb, se, 1, per_site, run)) {
+            return 1; /* the per-document cut */
+        }
+    }
+    return 0;
+}
+
+static int yd_r430_composition_divergence(const uint8_t* data, size_t size, const char* ydump,
+                                          const char* ldump) {
+    if (ydump == NULL || ldump == NULL || size == 0 || size > 8192) {
+        return 0;
+    }
+    yd_r430_run run = {0, YD_R430_PLANS};
+    return yd_r430_orchestrate(data, size, ydump, ldump, &run);
+}
+
+static void probe_one(const uint8_t* data, size_t size) {
+    char* ydump = NULL;
+    char* ldump = NULL;
+    yd_verdict v = yd_diff_classify((const char*)data, size, &ydump, &ldump);
+    int split = v == YD_YEPTRIS_ONLY || v == YD_LIBYAML_ONLY;
+    int known = yd_arms_known(data, size, v, ydump, ldump, 0);
+    /* THE r430 COMPOSITION ORCHESTRATOR (issue #1859): consulted only
+     * after every arm AND the ledgered waiver decline, so no earlier arm's
+     * claim moves; the rewrite it hands on is an input the chain has
+     * already declined UNLESS a carried transform's own pure rewrite is
+     * what separates them. */
+    if (!known && v == YD_DIFFER && yd_r430_composition_divergence(data, size, ydump, ldump)) {
         fprintf(stderr,
-                "fuzz_diff: ledgered-waiver (%s): the glue-fold composition "
-                "family declines as the documented split (runs 45317828972/"
-                "45498839224/45511622229/45540139415, issues #1643/#1646/"
-                "#1649/#1656, PR #1647; libfyaml strict-1.2 yeptris-favoring "
-                "or erroring per member class — the #949 KEY-token head "
-                "split, the law-b fold renders)\n",
+                "fuzz_diff: composition (%s): one carried transform is pure to its "
+                "engine (a quoted-LS/PS family cut to libyaml -- the r427 rungs / the "
+                "r429 escape spelling -- or the breaknorm rebuild to yeptris) and its "
+                "rewrite is carried -- the divergence is that transform's documented "
+                "delta composed with a carried law (issue #1859)\n",
                 probe_id ? probe_id : "libfuzzer");
         known = 1;
     }

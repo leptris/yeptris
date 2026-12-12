@@ -1196,7 +1196,134 @@ jobs:
         # family is mutation-dense and the pins are the mutation source,
         # the r370/r403/r412 law); fnmatch replay over the rebuilt seed
         # list, zero collateral (the name is new this round).
-        run: cp -r corpus corpus-comparator && find corpus-comparator -name 'flow-qhash-cr-*' -delete && find corpus-comparator -name 'flow-qsoup*' -delete && find corpus-comparator -name 'flow-qhash-nest-*' -delete && find corpus-comparator -name 'flow-qhash-emptyflowkey-*' -delete && find corpus-comparator -name 'block-ps-nel-fold-*' -delete && find corpus-comparator -name 'utf16-*' -delete && find corpus-comparator -name 'utf32-*' -delete && find corpus-comparator -name 'quoted-exotic-tab-*' -delete && find corpus-comparator -name 'root-anchor-quoted-follow-*' -delete && find corpus-comparator -name 'flow-qcollection-glued-*' -delete && find corpus-comparator -name 'flow-doclead-prerun-*' -delete && find corpus-comparator -name 'flow-cleaneat-seq-*' -delete && find corpus-comparator -name 'flow-qalias-key-*' -delete && find corpus-comparator -name 'qflow-tag-soup-*' -delete && find corpus-comparator -name 'root-anchor-colon-ride-*' -delete && find corpus-comparator -name 'waiver-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-alias-tail-ride*' -delete && find corpus-comparator -name 'waiver-neg-foldheader-nel-comment*' -delete && find corpus-comparator -name 'block-bsi-root-*' -delete && find corpus-comparator -name 'root-anchor-charset-bom-*' -delete && find corpus-comparator -name 'bom-line-start-*' -delete && find corpus-comparator -name 'waiver-neg-bom-line-start-*' -delete && find corpus-comparator -name 'qflow-depth-clamp-*' -delete && find corpus-comparator -name 'qflow-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-quoted-body*' -delete && find corpus-comparator -name 'psnel-quoted-fold-*' -delete && find corpus-comparator -name 'waiver-neg-psnel-quoted-fold-*' -delete && find corpus-comparator -name '*soup*' -delete && find corpus-comparator -name '*glue*' -delete && find corpus-comparator -name 'qcomp-*' -delete && find corpus-comparator -name 'qflow-*' -delete && find corpus-comparator -name '*gray*' -delete && find corpus-comparator -name 'flow-qate-run-*' -delete && find corpus-comparator -name 'waiver-neg-alias-member*' -delete && find corpus-comparator -name 'waiver-neg-backtick*' -delete && find corpus-comparator -name 'waiver-neg-bom*' -delete && find corpus-comparator -name 'waiver-neg-nested-seq*' -delete && find corpus-comparator -name 'waiver-neg-paste-member-split*' -delete && find corpus-comparator -name 'waiver-neg-squote*' -delete && find corpus-comparator -name 'waiver-neg-gluefold-qhash*' -delete && find corpus-comparator -name 'gluefold-qhash-*' -delete && find corpus-comparator -name 'bom-*' -delete && find corpus-comparator -name '*bom*' -delete && find corpus-comparator -name 'waiver-neg-*bom*' -delete && find corpus-comparator -name 'waiver-neg-alias-anchor-cut*' -delete && find corpus-comparator -name 'waiver-neg-anchor-bsrun*' -delete && find corpus-comparator -name 'alias-anchor-cut-*' -delete && find corpus-comparator -name 'anchor-bsrun-*' -delete && find corpus-comparator -name 'anchor-charset-*' -delete && find corpus-comparator -name 'anchor-key-quote-ps-*' -delete && find corpus-comparator -name 'anchor-decl-alias-collapse-*' -delete && find corpus-comparator -name 'Y2GN*' -delete && find corpus-comparator -name 'anchor-cut-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-cut-compose*' -delete && find corpus-comparator -name 'anchor-colon-seq-entry-composite.bin' -delete && find corpus-comparator -name 'anchor-mbbreak-key-quote-route.bin' -delete && find corpus-comparator -name 'anchor-ps-separator-composed.bin' -delete && find corpus-comparator -name 'fold-props-gap.bin' -delete && find corpus-comparator -name 'r72-blank-line-ps-fold.bin' -delete && find corpus-comparator -name 'r77-anchor-keymap-fold.bin' -delete && find corpus-comparator -name 'waiver-neg-anchor-props-led.bin' -delete && find corpus-comparator -name '*utf16*' -delete && find corpus-comparator -name '*BOM*' -delete && find corpus-comparator -name '*tagdir-*' -delete && find corpus-comparator -name 'block-nel-*' -delete && find corpus-comparator -name 'folded-header-*' -delete && find corpus-comparator -name 'folded-block-nel-content-*' -delete && find corpus-comparator -name 'fold-*-nel-*.bin' -delete && find corpus-comparator -name 'block-header-comment-nel-*' -delete && find corpus-comparator -name '*nelplain-r413*' -delete && find corpus-comparator -name '*aliasnc-r414*' -delete && find corpus-comparator -name 'root-alias-*' -delete && find corpus-comparator -name 'anchor-name-colon*' -delete && find corpus-comparator -name 'flow-anchor-colon*' -delete && find corpus-comparator -name 'r66-*' -delete && find corpus-comparator -name 'r68-*' -delete && find corpus-comparator -name 'r69-*' -delete && find corpus-comparator -name 'roundtrip-root-anchor-colon-lead-*' -delete && find corpus-comparator -name 'tag-run-colon-alias-*' -delete && find corpus-comparator -name 'waiver-neg-alias-colon*' -delete && find corpus-comparator -name 'waiver-neg-anchor-nohead*' -delete && find corpus-comparator -name '*anchorpsrun-r415*' -delete && find corpus-comparator -name '*anchorpsrun-r416*' -delete && find corpus-comparator -name 'nested-map-member-r419*' -delete && find corpus-comparator -name 'anchor-family-r425-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-family*' -delete && find corpus-comparator -name 'dotted-key-exotic-tab-*' -delete && find corpus-comparator -name '*lsps-emptyline-r426*' -delete && find corpus-comparator -name '*lsps-family-r427*' -delete && find corpus-comparator -name '*flow-alias-cut-r428*' -delete && find corpus-comparator -name '*lsps-dq-pair-r429*' -delete
+        #
+        # r430 (issue #1859 — the r429 verification nightly GREEN, run
+        # 49005494564, head 83b8c501 = the r429 merge): the COMPOSITION
+        # class — a DIFFER whose every delta is carried ALONE by a
+        # standing arm and whose COMPOSITION is not. PRE-EXISTING at
+        # every measured seat: the r429 proactive soak went red at 3 of
+        # 3 seeds and the full comparator-snapshot replays at 5 of 6,
+        # ZERO claims from the 82 PRE / 83 POST arms. The issue's three
+        # members, all red at 83 arms, all carried now (their red-gate
+        # one-minimal floors: A 19 B, 119 runs; B 15 B, 129 runs; C 17 B,
+        # 77 runs) -- and four more faces the round's own battery and the
+        # r429 handoff's staged units produced, each measured before it
+        # was built (A', D, the three-way and four-way rows):
+        #  A  ACROSS DOCUMENTS — `(<PS>9<LF>---<LF>v: '<PS><TAB>'`: doc 1
+        #     the r56 plain LS/PS fold (yd_plain_lsps_fold_divergence's
+        #     alone), doc 2 the r384/r427 blank-strip seat (the r427 rung
+        #     A's alone); rung A's rewrite is libyaml-pure and its
+        #     residual IS the plain-fold walk;
+        #  B  PER RUN, HEADED BY A REAL BREAK — `k: "<LF>SP<LS><LF>SP<PS>"`
+        #     (the seed-2429 unit's floor): libyaml drops the leading
+        #     break and joins the trailing LS + LF verbatim, so the r429
+        #     escape spelling never sees a seat; the all-sites cut also
+        #     eats the run's second break (leg 1 fails) — the PER-SITE
+        #     cut deletes the leading break + its blanks and hands the
+        #     r429 arm its seat: the rewrite the r429 handoff derived and
+        #     never built;
+        #  C  ACROSS FAMILIES — `o:<LF> *a:<LF>P: '<PS><TAB>'` (the
+        #     replay4 red): the block alias-name cut
+        #     (yd_anchor_name_charset_divergence's alone) composed with
+        #     the same seat; the FLOW twin rides behind the r428 cut.
+        #  A' the PER-DOCUMENT face (the seed-430 battery's seeded-mutant
+        #     find, RED floor 17 B, 68 runs): a quote byte after a break
+        #     inside doc 1's PLAIN scalar opens a PHANTOM span that
+        #     blinds the whole-input tracker to doc 2's real span.
+        #  D  the BREAKNORM side — the seed-2429 soak unit's own floor
+        #     (21 B, one-minimal, 335 runs), the PLAIN fold x the block
+        #     alias-name cut, no quoted seat anywhere:
+        #     `(<PS><TAB>---<PS>'<LF>--- &j:a`. The composition's OTHER
+        #     side (the breaknorm rebuild, then the residual's
+        #     per-document scope). Two STANDING corpus reds ride it
+        #     unbidden (the r410 waiver-negative controls).
+        # THE SHAPE — an ORCHESTRATOR, not an arm (it owns no
+        # transform). A TRACKING SCOPE is the whole input or ONE document
+        # of a multi-document stream (column-0 `---`/`...` lines — a
+        # scoping device only: a split the engines would not make hands
+        # the plan a rewrite the firewall declines).
+        # yd_r430_composition_divergence builds each of the quoted-LS/PS
+        # family's three transforms through the arms' OWN trackers and
+        # builders (the r427 rung A, the r427 rung B, the r429 escape
+        # spelling) in every scope — every site at once, then one site at
+        # a time; a document's rewrite is spliced back into the stream —
+        # plus the BREAKNORM REBUILD (yd_breaknorm_divergence's own
+        # builder, factored out this round) over the whole input, the plan
+        # that carries a composition whose fold side is PLAIN. Each
+        # rewrite passes the family's two firewall legs: THE PURITY LEG —
+        # the reading of the engine the transform is documented pure for
+        # is BYTE-IDENTICAL (libyaml's for a family cut, the invariance
+        # leg yd_r427_rung_matches runs; yeptris's for the breaknorm
+        # rebuild); THE CARRY LEG — the rewrite is carried: the engines
+        # AGREE on it, the standing chain explains its pair, every
+        # DOCUMENT's own pair does with both whole dumps exactly the
+        # concatenation (dump-linearity — a neighbour's bytes can blind
+        # an ARM's input gate too), or the orchestrator does ONE LEVEL
+        # DOWN (a composition whose residual is itself a composition —
+        # the battery's first pass, 20 red rows; the nested level keeps
+        # the whole-input and per-document scopes and drops the per-site
+        # cuts). One count of plan attempts (YD_R430_PLANS 512) is shared
+        # by every scope and level: an input that exhausts it stays red —
+        # a decline, never a claim. The chain is probe_one's own, factored
+        # into yd_arms_known (same order, same short-circuit; the
+        # orchestrator is consulted only after every arm AND the ledgered
+        # waiver declined, so no earlier arm's claim moves). Each arm
+        # keeps its transform; `src/` is untouched.
+        # THE CARRY (fuzz-diff-r430-*; all r430-claimed except the four
+        # controls — each member ALONE keeps its ORIGINAL arm): the three
+        # members' floors and units/crashes, their spelling twins, the
+        # BREAKNORM side's floor (the seed-2429 soak unit's: the plain
+        # fold x the block alias-name cut, 21 B one-minimal, 335 runs) and
+        # its 476 B unit -- plus two STANDING corpus reds the same
+        # certificate carries unbidden: the r410 waiver-negative controls
+        # waiver-neg-anchor-cut-compose-r410 {,-artifact} (the anchor cut
+        # composed with the plain LS/PS fold; the waiver itself still
+        # declines them, as its own controls require) -- the THREE-WAY
+        # composition, the phantom-quote face's floor and its
+        # 76 B mutant (the per-document cut; the battery's seeded-mutant
+        # find: a quote byte after a break inside doc 1's PLAIN scalar
+        # opens a phantom span that blinds the whole-input tracker to doc
+        # 2's real span) and the FOUR-WAY row (that document x member B's
+        # floor seat — the battery's second pass).
+        # MEASURED: the dump-tamper firewall — 8160 corruptions of the
+        # dump on each plan's LOAD-BEARING side (libyaml's for a family
+        # cut, yeptris's for the breaknorm rebuild) over the pins and the
+        # three staged units, every one changed it and every one KILLED
+        # the claim; the other side is inert by construction (a family cut
+        # never reads ydump(original), as in r384/r426/r427/r429; the
+        # breaknorm rebuild never reads ldump(original), which its law
+        # moves by design). The input tamper — every single-byte
+        # substitution (a 13-byte alphabet) and deletion at every position
+        # of the 22 orchestrator pins: 14157 corruptions, 6303 KILLED the
+        # claim and 7854 left a mutant that is itself a member (both legs
+        # re-verified on the mutant's own rewrite). Every TRIPLE CELL is
+        # load-bearing (0 of the 147 triple-cell substitutions/deletions
+        # leave the orchestrator claiming); only a free blank or break
+        # inside a plain fold's run can move and leave a member.
+        # FLOORS: the red-gate and claim-gate ddmin floors land on the
+        # SAME one-minimal bytes for every member — A 19 B, B 15 B,
+        # C 17 B, the phantom-quote face 17 B, the breaknorm side 21 B;
+        # the four-way row reduces to member B's 15 B floor under both
+        # gates. No family's red floor grew.
+        # BATTERIES 430/1430/2430, 1172 shapes each (the members crossed —
+        # documents, runs, families — the same-document twin, the
+        # phantom-quote documents, the breaknorm-side grammar, the
+        # controls, the declared-OUT neighbours and the seeded mutants):
+        # ZERO live DIFFERs (the single-quoted twin stays the owner's-call
+        # red it was: both cuts move libyaml's own reading, the purity
+        # leg; the flow-collection fold stays yd_breaknorm_divergence's).
+        # The compare-corpus walk over the nightly's full 2071-file seed
+        # list: 0 regressions, newly claimed = the 22 orchestrator pins +
+        # the two r410 controls above; the 14 other waiver-negative
+        # controls are DIFFER on BOTH builds. ASan+UBSan ctest 1361/1361;
+        # the `_lf` walks over the 1350-file comparator snapshot clean;
+        # leaks --atExit x3: 0.
+        # THE CHAIN grows by `composition-r430-*` (the twenty-six pins —
+        # the compositions are mutation-dense and the pins are the
+        # mutation source, the r370/r403/r412 law); fnmatch replay over
+        # the rebuilt seed list + the whole corpus/parse, zero collateral
+        # (the name is new this round).
+        run: cp -r corpus corpus-comparator && find corpus-comparator -name 'flow-qhash-cr-*' -delete && find corpus-comparator -name 'flow-qsoup*' -delete && find corpus-comparator -name 'flow-qhash-nest-*' -delete && find corpus-comparator -name 'flow-qhash-emptyflowkey-*' -delete && find corpus-comparator -name 'block-ps-nel-fold-*' -delete && find corpus-comparator -name 'utf16-*' -delete && find corpus-comparator -name 'utf32-*' -delete && find corpus-comparator -name 'quoted-exotic-tab-*' -delete && find corpus-comparator -name 'root-anchor-quoted-follow-*' -delete && find corpus-comparator -name 'flow-qcollection-glued-*' -delete && find corpus-comparator -name 'flow-doclead-prerun-*' -delete && find corpus-comparator -name 'flow-cleaneat-seq-*' -delete && find corpus-comparator -name 'flow-qalias-key-*' -delete && find corpus-comparator -name 'qflow-tag-soup-*' -delete && find corpus-comparator -name 'root-anchor-colon-ride-*' -delete && find corpus-comparator -name 'waiver-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-alias-tail-ride*' -delete && find corpus-comparator -name 'waiver-neg-foldheader-nel-comment*' -delete && find corpus-comparator -name 'block-bsi-root-*' -delete && find corpus-comparator -name 'root-anchor-charset-bom-*' -delete && find corpus-comparator -name 'bom-line-start-*' -delete && find corpus-comparator -name 'waiver-neg-bom-line-start-*' -delete && find corpus-comparator -name 'qflow-depth-clamp-*' -delete && find corpus-comparator -name 'qflow-gluefold-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-quoted-body*' -delete && find corpus-comparator -name 'psnel-quoted-fold-*' -delete && find corpus-comparator -name 'waiver-neg-psnel-quoted-fold-*' -delete && find corpus-comparator -name '*soup*' -delete && find corpus-comparator -name '*glue*' -delete && find corpus-comparator -name 'qcomp-*' -delete && find corpus-comparator -name 'qflow-*' -delete && find corpus-comparator -name '*gray*' -delete && find corpus-comparator -name 'flow-qate-run-*' -delete && find corpus-comparator -name 'waiver-neg-alias-member*' -delete && find corpus-comparator -name 'waiver-neg-backtick*' -delete && find corpus-comparator -name 'waiver-neg-bom*' -delete && find corpus-comparator -name 'waiver-neg-nested-seq*' -delete && find corpus-comparator -name 'waiver-neg-paste-member-split*' -delete && find corpus-comparator -name 'waiver-neg-squote*' -delete && find corpus-comparator -name 'waiver-neg-gluefold-qhash*' -delete && find corpus-comparator -name 'gluefold-qhash-*' -delete && find corpus-comparator -name 'bom-*' -delete && find corpus-comparator -name '*bom*' -delete && find corpus-comparator -name 'waiver-neg-*bom*' -delete && find corpus-comparator -name 'waiver-neg-alias-anchor-cut*' -delete && find corpus-comparator -name 'waiver-neg-anchor-bsrun*' -delete && find corpus-comparator -name 'alias-anchor-cut-*' -delete && find corpus-comparator -name 'anchor-bsrun-*' -delete && find corpus-comparator -name 'anchor-charset-*' -delete && find corpus-comparator -name 'anchor-key-quote-ps-*' -delete && find corpus-comparator -name 'anchor-decl-alias-collapse-*' -delete && find corpus-comparator -name 'Y2GN*' -delete && find corpus-comparator -name 'anchor-cut-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-cut-compose*' -delete && find corpus-comparator -name 'anchor-colon-seq-entry-composite.bin' -delete && find corpus-comparator -name 'anchor-mbbreak-key-quote-route.bin' -delete && find corpus-comparator -name 'anchor-ps-separator-composed.bin' -delete && find corpus-comparator -name 'fold-props-gap.bin' -delete && find corpus-comparator -name 'r72-blank-line-ps-fold.bin' -delete && find corpus-comparator -name 'r77-anchor-keymap-fold.bin' -delete && find corpus-comparator -name 'waiver-neg-anchor-props-led.bin' -delete && find corpus-comparator -name '*utf16*' -delete && find corpus-comparator -name '*BOM*' -delete && find corpus-comparator -name '*tagdir-*' -delete && find corpus-comparator -name 'block-nel-*' -delete && find corpus-comparator -name 'folded-header-*' -delete && find corpus-comparator -name 'folded-block-nel-content-*' -delete && find corpus-comparator -name 'fold-*-nel-*.bin' -delete && find corpus-comparator -name 'block-header-comment-nel-*' -delete && find corpus-comparator -name '*nelplain-r413*' -delete && find corpus-comparator -name '*aliasnc-r414*' -delete && find corpus-comparator -name 'root-alias-*' -delete && find corpus-comparator -name 'anchor-name-colon*' -delete && find corpus-comparator -name 'flow-anchor-colon*' -delete && find corpus-comparator -name 'r66-*' -delete && find corpus-comparator -name 'r68-*' -delete && find corpus-comparator -name 'r69-*' -delete && find corpus-comparator -name 'roundtrip-root-anchor-colon-lead-*' -delete && find corpus-comparator -name 'tag-run-colon-alias-*' -delete && find corpus-comparator -name 'waiver-neg-alias-colon*' -delete && find corpus-comparator -name 'waiver-neg-anchor-nohead*' -delete && find corpus-comparator -name '*anchorpsrun-r415*' -delete && find corpus-comparator -name '*anchorpsrun-r416*' -delete && find corpus-comparator -name 'nested-map-member-r419*' -delete && find corpus-comparator -name 'anchor-family-r425-*' -delete && find corpus-comparator -name 'waiver-neg-anchor-family*' -delete && find corpus-comparator -name 'dotted-key-exotic-tab-*' -delete && find corpus-comparator -name '*lsps-emptyline-r426*' -delete && find corpus-comparator -name '*lsps-family-r427*' -delete && find corpus-comparator -name '*flow-alias-cut-r428*' -delete && find corpus-comparator -name '*lsps-dq-pair-r429*' -delete && find corpus-comparator -name 'composition-r430-*' -delete
 
       - name: Fuzz budget
         run: |
