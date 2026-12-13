@@ -14,6 +14,8 @@
 
 #include <yeptris/json.h>
 
+#include "scan/scan.h" /* the emit-side fact predicates (#1881's SSOT pin) */
+
 namespace {
 
 std::string ser(YeptrisDocument d) {
@@ -554,12 +556,9 @@ const uint32_t kNotPrintable[] = {
 };
 
 /* The printable neighbours: what the emitter must NOT start quoting.
- * CR is absent ON PURPOSE: c-printable includes it, but a lone CR is a
- * BREAK candidate that YAML normalizes on read, so no style but the
- * double-quoted escape can carry it — the emitter today writes it raw and
- * the value comes back folded ("a\rb" -> "a b"). That is a round-trip
- * defect of its own (staged as NEXT.md's CR finding), not #1877's
- * printability hole; pinning it here would pin the wrong behavior. */
+ * CR is absent ON PURPOSE: c-printable includes it, but it is a line
+ * break too (b-break ::= CR | LF | CRLF), so it has its own class — the
+ * #1881 matrix below pins that every requested style escapes it. */
 const uint32_t kPrintable[] = {
     0x09,    0x0A,    0x20, 0x7E, /* TAB, LF, space, tilde */
     0x85,    0xA0,                /* NEL and NBSP: printable, NEL still escapes */
@@ -756,6 +755,247 @@ TEST(Emit, ParsedFlowNonPrintablesStayEscaped) {
         free(out);
         yeptris_document_free(d);
     }
+}
+
+/* ---- #1881: a content CR forces the double-quoted style ----------------- */
+
+namespace {
+
+/* One build -> serialize -> parse -> compare cell, with every document
+ * released BEFORE the caller asserts (the no-parse-in-an-assert law). */
+struct CrCell {
+    std::string emitted; /* what the builder's document serialized to */
+    std::string back;    /* the value/key that came back from the re-parse */
+    YeptrisStatus st;    /* the re-parse status (yeptris_parse writes it on
+                          * failure alone — the handle is the success fact) */
+    bool parsed;
+};
+
+/* `v` becomes a scalar's content; `as_key` puts it in the key position,
+ * `with_tag` gives the scalar an explicit !!str tag (the tagged block-style
+ * arm is its own route in the chooser). */
+CrCell build_serial_reparse(const std::string& v, YeptrisScalarStyle style, int as_key,
+                            int with_tag) {
+    CrCell r;
+    r.st = YEPTRIS_OK;
+    r.parsed = false;
+    YeptrisDocument doc = yeptris_document_new();
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    yeptris_document_set_root(doc, root);
+    YeptrisNode s = yeptris_node_new_scalar(doc, v.data(), v.size(), style);
+    if (s != nullptr && with_tag) {
+        yeptris_node_set_tag(s, "!!str", 5);
+    }
+    if (s != nullptr) {
+        if (as_key) {
+            yeptris_node_map_add_node(root, s,
+                                      yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN));
+        } else {
+            yeptris_node_map_add(root, "k", 1, s);
+        }
+    }
+    size_t len = 0;
+    char* out = s != nullptr ? yeptris_serialize(doc, &len) : nullptr;
+    if (out != nullptr) {
+        r.emitted.assign(out, len);
+        YeptrisDocument reparsed = yeptris_parse(out, len, &r.st);
+        r.parsed = reparsed != nullptr;
+        if (reparsed != nullptr) {
+            YeptrisNode broot = yeptris_document_root(reparsed, 0);
+            YeptrisNode got = nullptr;
+            if (as_key) {
+                YeptrisNode val = nullptr;
+                yeptris_node_map_at(broot, 0, &got, &val);
+            } else {
+                got = yeptris_node_map_get(broot, "k", 1);
+            }
+            size_t glen = 0;
+            const char* gp = got != nullptr ? yeptris_node_value(got, &glen) : nullptr;
+            if (gp != nullptr) {
+                r.back.assign(gp, glen);
+            }
+        }
+        yeptris_document_free(reparsed);
+    }
+    free(out);
+    yeptris_document_free(doc);
+    return r;
+}
+
+/* Every content shape that carries a CR: the byte alone, at the head, at
+ * the tail, inside a CRLF pair (the pair folds like the lone byte — it is
+ * one line break with two spellings, and neither survives a fold), and
+ * sharing the value with a line feed. */
+const struct {
+    const char* name;
+    std::string v;
+} kCrContent[] = {
+    {"cr", std::string("\r", 1)},       {"cr_head", std::string("\ra", 2)},
+    {"cr_tail", std::string("a\r", 2)}, {"cr_mid", std::string("a\rb", 3)},
+    {"crlf", std::string("a\r\nb", 4)}, {"lf_and_cr", std::string("a\nb\rc", 5)},
+};
+
+} // namespace
+
+/* The acceptance matrix (issue #1881): for every requested style, in the
+ * value AND the key position, tagged and untagged, a builder-made scalar
+ * whose content carries a CR serializes to a document that re-parses to the
+ * same bytes — which means the double-quoted \r escape and never the raw
+ * byte, because a CR is a line break (b-break ::= CR | LF | CRLF): the
+ * single-quoted style folds it to a space (silent data loss as a value) and
+ * cannot carry it in a simple key at all (the re-parse used to die), while a
+ * block scalar normalizes its line breaks away. */
+TEST(Emit, ContentCrBuilderScalarRoundTrips) {
+    for (size_t c = 0; c < sizeof kCrContent / sizeof kCrContent[0]; c++) {
+        for (size_t s = 0; s < sizeof kStyles / sizeof kStyles[0]; s++) {
+            for (int as_key = 0; as_key <= 1; as_key++) {
+                for (int with_tag = 0; with_tag <= 1; with_tag++) {
+                    const std::string cell = std::string(kCrContent[c].name) + " " +
+                                             kStyles[s].name + (as_key ? " key" : " value") +
+                                             (with_tag ? " tagged" : "");
+                    CrCell r =
+                        build_serial_reparse(kCrContent[c].v, kStyles[s].style, as_key, with_tag);
+                    ASSERT_FALSE(r.emitted.empty()) << cell;
+                    EXPECT_TRUE(r.parsed)
+                        << cell << " re-parse status " << (int)r.st << " [" << r.emitted << "]";
+                    EXPECT_EQ(r.back, kCrContent[c].v) << cell << " [" << r.emitted << "]";
+                    /* the spelling: escaped, never raw */
+                    EXPECT_EQ(r.emitted.find(std::string("\r", 1)), std::string::npos)
+                        << cell << " a raw CR rode the document [" << r.emitted << "]";
+                    EXPECT_NE(r.emitted.find("\\r"), std::string::npos)
+                        << cell << " no \\r escape [" << r.emitted << "]";
+                }
+            }
+        }
+    }
+}
+
+/* The rule is CR's alone: a line feed keeps the spellings that carry it —
+ * the single-quoted folded form and the block forms — so the CR law must
+ * not reach the other break. */
+TEST(Emit, TheCrLawLeavesTheLineFeedSpellingsAlone) {
+    const std::string lf = "a\nb";
+    CrCell sq = build_serial_reparse(lf, YEPTRIS_STYLE_SINGLE_QUOTED, 0, 0);
+    ASSERT_FALSE(sq.emitted.empty());
+    EXPECT_TRUE(sq.parsed) << sq.emitted;
+    EXPECT_EQ(sq.back, lf);
+    EXPECT_EQ(sq.emitted, "k: 'a\n\n  b'\n") << "the folded single-quoted form";
+    CrCell lit = build_serial_reparse(lf, YEPTRIS_STYLE_LITERAL, 0, 0);
+    ASSERT_FALSE(lit.emitted.empty());
+    EXPECT_TRUE(lit.parsed) << lit.emitted;
+    EXPECT_EQ(lit.back, lf);
+    EXPECT_EQ(lit.emitted, "k: |-\n  a\n  b\n") << "the literal block form";
+    /* in a key a line feed demotes to double quotes (a simple key cannot
+     * span lines) — unchanged */
+    CrCell key = build_serial_reparse(lf, YEPTRIS_STYLE_SINGLE_QUOTED, 1, 0);
+    ASSERT_FALSE(key.emitted.empty());
+    EXPECT_TRUE(key.parsed) << key.emitted;
+    EXPECT_EQ(key.back, lf);
+    EXPECT_EQ(key.emitted, "\"a\\nb\": 1\n");
+}
+
+/* The PARSED side is untouched: a double-quoted scalar carrying the \r
+ * escape keeps its recorded style and its byte through parse -> serialize
+ * -> parse, and a block scalar over CRLF source keeps normalizing its line
+ * breaks (no CR ever reaches a block scalar's content). */
+TEST(Emit, ParsedCrScalarsKeepTheirSpelling) {
+    const char* cases[] = {
+        "\"a\\rb\"\n", "\"\\ra\"\n", "\"ab\\r\"\n", "\"a\\r\\nb\"\n", "k: \"a\\rb\"\n",
+    };
+    for (const char* y : cases) {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+        ASSERT_EQ(st, YEPTRIS_OK) << y;
+        ASSERT_NE(d, nullptr) << y;
+        size_t len = 0;
+        char* out = yeptris_serialize(d, &len);
+        ASSERT_NE(out, nullptr) << y;
+        const std::string s1(out, len);
+        YeptrisStatus st2 = YEPTRIS_OK;
+        YeptrisDocument back = yeptris_parse(out, len, &st2);
+        ASSERT_EQ(st2, YEPTRIS_OK) << y;
+        ASSERT_NE(back, nullptr) << y;
+        size_t len2 = 0;
+        char* out2 = yeptris_serialize(back, &len2);
+        ASSERT_NE(out2, nullptr) << y;
+        const std::string s2(out2, len2);
+        yeptris_document_free(back);
+        free(out2);
+        free(out);
+        yeptris_document_free(d);
+        EXPECT_EQ(s2, s1) << y;
+        EXPECT_EQ(s1.find(std::string("\r", 1)), std::string::npos) << y;
+    }
+    {
+        /* a literal block over CRLF lines: the parser normalizes the breaks
+         * to LF, so the re-emit is the LF document — no CR to carry */
+        const char y[] = "k: |\r\n  a\r\n  b\r\n";
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse(y, sizeof y - 1, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(d, nullptr);
+        YeptrisNode root = yeptris_document_root(d, 0);
+        ASSERT_NE(root, nullptr);
+        YeptrisNode got = yeptris_node_map_get(root, "k", 1);
+        ASSERT_NE(got, nullptr);
+        size_t vlen = 0;
+        const char* vp = yeptris_node_value(got, &vlen);
+        ASSERT_NE(vp, nullptr);
+        const std::string v(vp, vlen);
+        size_t len = 0;
+        char* out = yeptris_serialize(d, &len);
+        ASSERT_NE(out, nullptr);
+        const std::string s1(out, len);
+        free(out);
+        yeptris_document_free(d);
+        EXPECT_EQ(v, std::string("\na\nb\n"));
+        EXPECT_EQ(s1, std::string("k: |2\n  \n  a\n  b\n"));
+    }
+}
+
+/* The SSOT pin behind that matrix: a content CR is a member of the
+ * dq-forced byte set — the ONE predicate the emitter's route check and the
+ * DOM's parse-time fact bit both read — and the fused fact walk hands the
+ * byte to that verdict instead of answering "no exotic byte" from its
+ * all-ASCII early return (a CR is ASCII and c-printable, so only the walk's
+ * own break reject keeps that return from hiding it). */
+TEST(Emit, ContentCrIsInTheDqForcedSet) {
+    struct {
+        const char* v;
+        uint32_t len;
+        int forced;   /* yep_scan_dq_forced */
+        int plain_ok; /* the fused walk's plain-safety verdict */
+    } cases[] = {
+        {"a\rb", 3, 1, 0},
+        {"\ra", 2, 1, 0},
+        {"ab\r", 3, 1, 0},
+        {"\r", 1, 1, 0},
+        {"a\r\nb", 4, 1, 0},
+        {"a\nb\rc", 5, 1, 0},
+        {"ab", 2, 0, 1},
+        {"a\xc3"
+         "\xa9"
+         "b",
+         4, 0, 1},
+        {"a\nb", 3, 0, 0}, /* a break, but not a forced one */
+        {"a\tb", 3, 0, 0}, /* plain-unsafe, stable in every quoted style */
+    };
+    for (const auto& c : cases) {
+        const int forced = yep_scan_dq_forced(c.v, c.len);
+        EXPECT_EQ(forced, c.forced) << "[" << c.v << "] len=" << c.len;
+        int plain_ok = 1;
+        const int no_exotic = yep_scan_scalar_facts(c.v, c.len, &plain_ok);
+        /* the fused fact: no_exotic is the dq-forced complement, and the
+         * CR — an ASCII, c-printable byte — must reach that verdict rather
+         * than ride the walk's all-ASCII early return */
+        EXPECT_EQ(no_exotic, c.forced ? 0 : 1) << "[" << c.v << "] len=" << c.len;
+        EXPECT_EQ(plain_ok, c.plain_ok) << "[" << c.v << "] len=" << c.len;
+    }
+    /* the long-span arm of the same predicate: the gate's word loop must
+     * stop on a CR past the first word too */
+    const std::string far = std::string(64, 'x') + "\r" + std::string(64, 'y');
+    const int far_forced = yep_scan_dq_forced(far.data(), (uint32_t)far.size());
+    EXPECT_EQ(far_forced, 1);
 }
 
 TEST(Emit, ByteStableAcrossRoundtrips) {

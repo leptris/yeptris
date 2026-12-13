@@ -195,7 +195,9 @@ int yep_scan_dq_forced(const char* p, uint32_t len) {
      * class — a C0 control or DEL, the bytes c-printable excludes — because
      * those force the escape from INSIDE an all-ASCII span. The masks are
      * the same two the plain walk rides (a byte < 0x20, the DEL splat), so
-     * the gate stays one branch per word. */
+     * the gate stays one branch per word. #1881 adds the one c-printable
+     * member of that byte class, CR: the word mask already stops on it, so
+     * only the tail's byte loop names it. */
     {
         const uint64_t ONES = 0x0101010101010101ull;
         const uint64_t HIGH = 0x8080808080808080ull;
@@ -208,7 +210,7 @@ int yep_scan_dq_forced(const char* p, uint32_t len) {
             }
             k += 8;
         }
-        while (k < len && ((unsigned char)p[k] & 0x80u) == 0 &&
+        while (k < len && (unsigned char)p[k] != 0x0Du && ((unsigned char)p[k] & 0x80u) == 0 &&
                yep_ascii_printable((unsigned char)p[k])) {
             k++;
         }
@@ -226,9 +228,18 @@ int yep_scan_dq_forced(const char* p, uint32_t len) {
          * validator), read only on the path where it decides. This arm reads
          * ONE byte, so the loop runs to the span's last byte: the old
          * pair-shaped bound (k + 1 < len) would have missed a trailing DEL,
-         * which is exactly where a suffix leaves it. */
+         * which is exactly where a suffix leaves it.
+         *
+         * #1881: CR is the one byte that is c-printable AND a line break
+         * (b-break ::= CR | LF | CRLF). It rides this arm because the table
+         * clears it, so the break test is named here, where the byte is
+         * already in hand: a raw CR in scalar content is folded by the
+         * single-quoted style (to a space — silent data loss as a value) and
+         * cannot sit in a simple key at all (the re-parse dies), while a
+         * block scalar normalizes its line breaks away — only the
+         * double-quoted \r escape hands the byte back. */
         if (c < 0x20u || c == 0x7fu) {
-            return !yep_ascii_printable(c);
+            return c == 0x0Du || !yep_ascii_printable(c);
         }
         if (c < 0x80u) {
             continue;
