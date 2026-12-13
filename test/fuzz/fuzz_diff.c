@@ -29254,13 +29254,27 @@ static int fc_selftest_dir(const char* dir) {
                 mn = n + 1;
                 break;
             }
-            case 4: { /* a tag spliced into the first member */
+            case 4: { /* a VERBATIM tag spliced into the first member
+                       * (`!<t> `, the r433 round). The splice used to carry
+                       * the named local tag `!t ` — but the r433 tag-member
+                       * law governs that shape byte-exact now: the MAP slot's
+                       * tag-led member is measured on both engines (the bare
+                       * tag + a run drops by style, a named tag renders its
+                       * own bytes) and the classifier rightly claims it, the
+                       * mutant-3/mutant-6 precedent. The remaining violation
+                       * carries the VERBATIM `!<...>` form, which neither
+                       * model admits: fc_uri_char excludes `<` on the
+                       * yeptris side and l_scan_tag declines the verbatim
+                       * form outright (it resolves the tag text instead of
+                       * copying it). */
                 memcpy(m, buf, 1);
                 m[1] = '!';
-                m[2] = 't';
-                m[3] = ' ';
-                memcpy(m + 4, buf + 1, n - 1);
-                mn = n + 3;
+                m[2] = '<';
+                m[3] = 't';
+                m[4] = '>';
+                m[5] = ' ';
+                memcpy(m + 6, buf + 1, n - 1);
+                mn = n + 5;
                 break;
             }
             case 5: { /* an anchor spliced into the first member */
