@@ -107,13 +107,22 @@ static inline int yep_scan_prop_char(unsigned char c) {
 size_t yep_scan_prop_end(const char* p, size_t len, size_t pos);
 
 /* The dq-forced byte set (issue #352 lane 2): NEL, LS/PS, the BOM, the
- * noncharacters — and (#1877) every code point OUTSIDE c-printable: the
- * C0 controls save TAB/LF/CR, DEL, and the C1 controls. The bytes whose
- * only stable spelling is the double-quoted escape. One home for the
- * emitter's route check AND the DOM's parse-time fact bit, so the two
- * cannot drift; the printable half of the set is encoding/'s own table
- * (yep_ascii_printable — the same predicate the input validator enforces),
- * so the emitter can never write what the parser rejects. */
+ * noncharacters — (#1877) every code point OUTSIDE c-printable: the
+ * C0 controls save TAB/LF/CR, DEL, and the C1 controls — and (#1881) the
+ * content CR. The bytes whose only stable spelling is the double-quoted
+ * escape. One home for the emitter's route check AND the DOM's parse-time
+ * fact bit, so the two cannot drift; the printable half of the set is
+ * encoding/'s own table (yep_ascii_printable — the same predicate the
+ * input validator enforces), so the emitter can never write what the
+ * parser rejects.
+ *
+ * CR is in the set because it is a line break (b-break ::= CR | LF | CRLF)
+ * even though it is c-printable: a single-quoted scalar folds a raw CR to a
+ * space and cannot carry one in a simple key, and a block scalar normalizes
+ * its line breaks — so a content CR (a lone one, or the CR of a CRLF pair:
+ * both fold) leaves the double-quoted \r escape as its only round-trip
+ * spelling, whatever style was requested (LF is NOT in the set: the
+ * single-quoted and block styles spell a line feed stably). */
 int yep_scan_dq_forced(const char* p, uint32_t len);
 
 /* The plain-safety truth table (issue #352 lane 3): 1 when the span
@@ -137,7 +146,12 @@ int yep_scan_plain_safe(const char* p, uint32_t len);
  * span the walk caught carrying a non-printable: those are ASCII bytes
  * (DEL, the C0 controls), so the walk's own reject is what keeps the
  * all-ASCII early return from hiding them. Same verdicts as the two
- * entries called in sequence, by construction. */
+ * entries called in sequence, by construction.
+ *
+ * #1881: a content CR reaches the second scan too — it is the ASCII member
+ * of the forced set that c-printable CLEARS, so the plain walk rejects the
+ * span on its break rule and never takes the all-ASCII early return that
+ * would hide the byte from the dq verdict. */
 int yep_scan_scalar_facts(const char* p, uint32_t len, int* plain_ok);
 
 /* The JSON-clean fact (#739): 1 when the span carries no byte that

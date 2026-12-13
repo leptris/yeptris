@@ -1245,8 +1245,9 @@ enum { YEP_SC_NOTHING = 0, YEP_SC_PLAIN, YEP_SC_SQ, YEP_SC_DQ, YEP_SC_LITERAL, Y
 #define YEP_SC_MEMO_MIN 32u /* bytes; derive-below, memoize-above */
 
 /* U+0085 is a break (only its \\N escape is byte-stable), U+FEFF raw is
- * the BOM (re-parse would strip it), and U+2028/29 plus the
- * noncharacters are their twins: content carrying any of these forces
+ * the BOM (re-parse would strip it), U+2028/29 plus the
+ * noncharacters are their twins, and (#1881) so is the content CR: content
+ * carrying any of these forces
  * the double-quoted route BEFORE the plain fast path can take it (the
  * nightly's fuzz_roundtrip crashers). The NEL scan matches the UTF-8
  * PAIR only — a lone 0x85 is a continuation byte (U+315B = E3 85 9B).
