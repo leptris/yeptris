@@ -673,6 +673,20 @@ static void emit_plain_folded(yep_writer* w, const char* p, uint32_t n, int fold
         wr_put_nonl(w, p, n); /* plain-safe: no break in the span */
         return;
     }
+    /* THE ENTRY SKIP: the first fold needs a whole width of run too — a
+     * candidate's column is col + run, so no position below width - col + 1
+     * can decide anything (the post-fold skip's arithmetic, at entry). The
+     * long plain members paid the per-byte walk for that prefix. */
+    {
+        int64_t need = (int64_t)w->best_width - w->col + 1;
+        uint32_t skip = need > 0 ? (uint32_t)need : 0u;
+        uint32_t left = n - 1; /* the last candidate sits at n - 2 */
+        if (skip > left) {
+            skip = left;
+        }
+        i = skip;
+        run = skip;
+    }
     while (i < n) {
         if (p[i] == ' ' && i > 0 && i + 1 < n && w->col + (int)run > w->best_width &&
             p[i - 1] != ' ' && p[i + 1] != ' ' && p[i - 1] != '\t' && p[i + 1] != '\t') {
@@ -2021,13 +2035,21 @@ static int flow_tok(const yep_writer* w, const yep_dnode* n, yep_view* v) {
     return YEP_TOK_PLAIN;
 }
 
-/* The segment leaves through wr_put: one reservation, one column update
- * (the update's own '\n' law prices the wrap's break inside the put). */
+/* The segment leaves through ONE raw put. The assembler runs only on
+ * pure-ASCII documents (bytes are columns there), and a segment carries a
+ * break only as the wrap's own trailing ",\n" (every token class is
+ * break-free) — so the column is arithmetic here too: wr_put's own update
+ * would walk the whole segment for that one possible break. */
 static inline void seg_flush(yep_writer* w) {
     uint32_t n = w->seg_len;
     if (n != 0) {
+        const char* p = w->seg;
         w->seg_len = 0;
-        wr_put(w, w->seg, n);
+        w->last = p[n - 1];
+        if (!w->skip_col) {
+            w->col = p[n - 1] == '\n' ? 0 : w->col + (int)n; /* the wrap resets */
+        }
+        wr_put_raw(w, p, n);
     }
 }
 
@@ -2546,7 +2568,7 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
                     val_col = vn0->kind == 1 ? content_col : content_col + w->indent;
                     f_total += (uint32_t)val_col + 1u;
                 } else {
-                    f_total += 3u;
+                    f_total += 3u; /* arm 5 */
                 }
                 /* ONE reservation covers the whole member line (the plain
                  * arm's law); a NULL room is the dry pass, a failed growth
