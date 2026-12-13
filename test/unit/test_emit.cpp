@@ -1783,6 +1783,278 @@ TEST(EmitFold1257, FoldedRoundtripByteStable) {
     yeptris_document_free(d2);
 }
 
+/* #1890: the unwrap mode (block_fold = 0, best_width < 0) writes a
+ * CONTENT line break as a multi-line scalar — no WIDTH-driven fold, but
+ * the continuation indent of a break that is already in the data stays.
+ * The flat single-line writers copy a break raw, and a raw break is not
+ * a continuation: `k: 'a\nb'` is a document yeptris itself rejects
+ * ("inconsistent indentation") while the document root `'a\nb'`
+ * re-parses as "a b" — a silent data change. The default and the
+ * block_fold = 1 bytes are the reference (EmitFold903/EmitFold1257
+ * above) and must not move. */
+
+namespace {
+
+/* the two unwrap doors of #1890: an explicit block_fold = 0, and a
+ * negative width (Psych's line_width: -1). Width 0 rides the default 80,
+ * so the block_fold = 0 row keeps a LIVE width — the content break must
+ * still come out multi-line with that width off. */
+yeptris_emit_options opts1890(int block_fold, int width) {
+    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0};
+    o.best_width = width;
+    o.block_fold = block_fold;
+    return o;
+}
+
+/* the positions of the #1890 matrix */
+enum {
+    POS1890_ROOT = 0,
+    POS1890_SEQ,
+    POS1890_MAP_VALUE,
+    POS1890_NESTED,
+    POS1890_KEY,
+    POS1890_COUNT
+};
+
+const char* const pos1890_name[POS1890_COUNT] = {"root", "seq item", "map value",
+                                                 "nested map value", "map key"};
+
+/* a BUILT document carrying `v` in style `sty` at `pos`, serialized
+ * under `opts` (the builder is the WASM fidelity door's own path) */
+std::string built1890(const char* v, size_t vlen, YeptrisScalarStyle sty, int pos,
+                      const yeptris_emit_options& opts) {
+    YeptrisDocument d = yeptris_document_new();
+    YeptrisNode s = yeptris_node_new_scalar(d, v, vlen, sty);
+    YeptrisNode root = nullptr;
+    if (pos == POS1890_ROOT) {
+        root = s;
+    } else if (pos == POS1890_SEQ) {
+        root = yeptris_node_new_sequence(d);
+        yeptris_node_seq_add(root, s);
+    } else if (pos == POS1890_MAP_VALUE) {
+        root = yeptris_node_new_mapping(d);
+        yeptris_node_map_add(root, "k", 1, s);
+    } else if (pos == POS1890_NESTED) {
+        root = yeptris_node_new_mapping(d);
+        YeptrisNode inner = yeptris_node_new_mapping(d);
+        yeptris_node_map_add(inner, "k", 1, s);
+        yeptris_node_map_add(root, "outer", 5, inner);
+    } else { /* POS1890_KEY: the broken scalar IS the key */
+        root = yeptris_node_new_mapping(d);
+        yeptris_node_map_add_node(root, s, yeptris_node_new_scalar(d, "v", 1, YEPTRIS_STYLE_PLAIN));
+    }
+    yeptris_document_set_root(d, root);
+    size_t len = 0;
+    char* out = yeptris_serialize_ex(d, &opts, &len);
+    yeptris_document_free(d);
+    std::string r = out ? std::string(out, len) : std::string("<emit-failed>");
+    free(out);
+    return r;
+}
+
+/* the scalar AT `pos` of a re-parse of `emitted`: ok carries the
+ * re-parse verdict, hit says the value node was found. The document is
+ * freed in here — no EXPECT ever holds a live parse. */
+struct at1890 {
+    int ok;
+    int hit;
+    std::string value;
+};
+
+at1890 reparse1890(const std::string& emitted, int pos) {
+    at1890 r;
+    r.ok = 0;
+    r.hit = 0;
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d = yeptris_parse(emitted.data(), emitted.size(), &st);
+    if (d == nullptr) {
+        return r;
+    }
+    r.ok = 1;
+    YeptrisNode root = yeptris_document_root(d, 0);
+    YeptrisNode v = nullptr;
+    if (pos == POS1890_ROOT) {
+        v = root;
+    } else if (pos == POS1890_SEQ) {
+        v = yeptris_node_seq_at(root, 0);
+    } else if (pos == POS1890_MAP_VALUE) {
+        v = yeptris_node_map_get(root, "k", 1);
+    } else if (pos == POS1890_NESTED) {
+        v = yeptris_node_map_get(yeptris_node_map_get(root, "outer", 5), "k", 1);
+    } else {
+        /* the key row: the key's bytes survive iff the broken key is
+         * still the key (the value is a plain "v" either way) */
+        v = yeptris_node_map_get(root, "a\nb", 3);
+        if (v != nullptr) {
+            r.value = "a\nb";
+            r.hit = 1;
+        }
+        yeptris_document_free(d);
+        return r;
+    }
+    size_t vlen = 0;
+    const char* vb = v ? yeptris_node_value(v, &vlen) : nullptr;
+    if (vb != nullptr) {
+        r.value = std::string(vb, vlen);
+        r.hit = 1;
+    }
+    yeptris_document_free(d);
+    return r;
+}
+
+} // namespace
+
+/* (pin a) the built matrix: PLAIN and SINGLE_QUOTED content "a\nb" in
+ * every position, serialized under block_fold = 0 — the emission
+ * re-parses and the value comes back BYTE-equal. The bytes are the
+ * default mode's own (a 3-byte value folds nowhere), so the unwrap door
+ * hands back the reference multi-line scalar, not a flat quoted line. */
+TEST(EmitUnwrap1890, BuiltContentBreakRoundTrips) {
+    /* the continuation indent is parent_col + best_indent per position */
+    const char* const want[POS1890_COUNT - 1] = {
+        "'a\n\n  b'\n",                /* root: fold col 0 + 2 */
+        "- 'a\n\n  b'\n",              /* seq item: the dash column + 2 */
+        "k: 'a\n\n  b'\n",             /* map value: the key column + 2 */
+        "outer:\n  k: 'a\n\n    b'\n", /* nested: the nested key column + 2 */
+    };
+    const YeptrisScalarStyle styles[2] = {YEPTRIS_STYLE_PLAIN, YEPTRIS_STYLE_SINGLE_QUOTED};
+    const char* const style_name[2] = {"PLAIN", "SINGLE_QUOTED"};
+    const std::string a_nb = std::string("a\nb", 3);
+    const std::string a_sp_b = "a b";
+    yeptris_emit_options unwrap = opts1890(0, 0); /* width: the default 80 */
+    yeptris_emit_options ref = opts1890(1, 0);    /* the default mode */
+    for (int si = 0; si < 2; si++) {
+        for (int pos = 0; pos < POS1890_COUNT; pos++) {
+            std::string out = built1890(a_nb.data(), a_nb.size(), styles[si], pos, unwrap);
+            std::string keep = built1890(a_nb.data(), a_nb.size(), styles[si], pos, ref);
+            /* the unwrap bytes are the reference bytes (no fold fires) */
+            EXPECT_EQ(out, keep) << style_name[si] << " at " << pos1890_name[pos];
+            if (pos < POS1890_KEY) {
+                EXPECT_EQ(out, want[pos]) << style_name[si] << " at " << pos1890_name[pos];
+            }
+            at1890 got = reparse1890(out, pos);
+            EXPECT_TRUE(got.ok) << style_name[si] << " at " << pos1890_name[pos] << " [" << out
+                                << "]";
+            EXPECT_TRUE(got.hit) << style_name[si] << " at " << pos1890_name[pos];
+            EXPECT_EQ(got.value, a_nb) << style_name[si] << " at " << pos1890_name[pos];
+            /* the root row's silent-change shape, spelled out: the
+             * value is "a\nb", NOT the folded "a b" */
+            EXPECT_NE(got.value, a_sp_b) << style_name[si] << " at " << pos1890_name[pos];
+        }
+    }
+}
+
+/* (pin b) parse -> serialize_ex(block_fold = 0) -> parse for every
+ * multiline style the parser can produce: the VALUE survives the unwrap
+ * emission byte for byte. */
+TEST(EmitUnwrap1890, ParsedMultilineScalarsRoundTrip) {
+    struct src1890 {
+        const char* y;
+        const char* style;
+        const char* v;
+    };
+    const src1890 cases[] = {
+        {"k: 'a\n\n  b'\n", "single-quoted", "a\nb"},
+        {"k: a\n\n  b\n", "plain", "a\nb"},
+        {"k: |\n  a\n\n  b\n", "literal", "a\n\nb\n"},
+        {"k: >\n  a\n\n  b\n", "folded", "a\nb\n"},
+        {"k: \"a\n\n  b\"\n", "double-quoted", "a\nb"},
+        {"- 'a\n\n  b'\n", "seq single-quoted", "a\nb"},
+    };
+    yeptris_emit_options unwrap = opts1890(0, 0);
+    for (const src1890& c : cases) {
+        /* value 1: the source document's own */
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d1 = yeptris_parse(c.y, strlen(c.y), &st);
+        ASSERT_NE(d1, nullptr) << c.style << " [" << c.y << "]";
+        size_t l1 = 0;
+        char* out = yeptris_serialize_ex(d1, &unwrap, &l1);
+        yeptris_document_free(d1);
+        ASSERT_NE(out, nullptr) << c.style;
+        const std::string emitted(out, l1);
+        free(out);
+        /* the unwrap emission must be a document yeptris can read */
+        YeptrisDocument d2 = yeptris_parse(emitted.data(), emitted.size(), &st);
+        ASSERT_NE(d2, nullptr) << c.style << " emitted [" << emitted << "]";
+        YeptrisNode root2 = yeptris_document_root(d2, 0);
+        YeptrisNode v2 = (root2 && yeptris_node_kind(root2) == YEPTRIS_NODE_MAPPING)
+                             ? yeptris_node_map_get(root2, "k", 1)
+                             : yeptris_node_seq_at(root2, 0);
+        ASSERT_NE(v2, nullptr) << c.style << " emitted [" << emitted << "]";
+        size_t vl2 = 0;
+        const char* vb2 = yeptris_node_value(v2, &vl2);
+        ASSERT_NE(vb2, nullptr) << c.style;
+        const std::string got(vb2, vl2);
+        yeptris_document_free(d2);
+        /* the value the source carried, spelled out (a folded "a b"
+         * would pass a naive round-trip: both parses would agree) */
+        EXPECT_EQ(got, std::string(c.v)) << c.style << " emitted [" << emitted << "]";
+    }
+}
+
+/* (pin c) best_width < 0 is the same unwrap door: the content break is
+ * written multi-line whether the caller unwrapped with block_fold = 0,
+ * with the negative width, or with both at once — and all three agree
+ * byte for byte (no width is in play in any of them). */
+TEST(EmitUnwrap1890, NegativeWidthIsTheSameDoor) {
+    const std::string a_nb = std::string("a\nb", 3);
+    const yeptris_emit_options doors[3] = {
+        opts1890(0, 0),  /* block_fold = 0, width = the default 80 */
+        opts1890(0, -1), /* block_fold = 0 AND width < 0 */
+        opts1890(1, -1), /* the default fold route, width < 0 */
+    };
+    const char* const door_name[3] = {"block_fold=0", "block_fold=0 width=-1",
+                                      "block_fold=1 width=-1"};
+    const YeptrisScalarStyle styles[2] = {YEPTRIS_STYLE_PLAIN, YEPTRIS_STYLE_SINGLE_QUOTED};
+    for (int di = 0; di < 3; di++) {
+        for (int si = 0; si < 2; si++) {
+            for (int pos = 0; pos < POS1890_COUNT; pos++) {
+                std::string out = built1890(a_nb.data(), a_nb.size(), styles[si], pos, doors[di]);
+                at1890 got = reparse1890(out, pos);
+                EXPECT_TRUE(got.ok)
+                    << door_name[di] << " at " << pos1890_name[pos] << " [" << out << "]";
+                EXPECT_EQ(got.value, a_nb)
+                    << door_name[di] << " at " << pos1890_name[pos] << " [" << out << "]";
+            }
+        }
+    }
+    /* and the three doors hand back the SAME bytes */
+    for (int si = 0; si < 2; si++) {
+        std::string a =
+            built1890(a_nb.data(), a_nb.size(), styles[si], POS1890_MAP_VALUE, doors[0]);
+        std::string b =
+            built1890(a_nb.data(), a_nb.size(), styles[si], POS1890_MAP_VALUE, doors[1]);
+        std::string c =
+            built1890(a_nb.data(), a_nb.size(), styles[si], POS1890_MAP_VALUE, doors[2]);
+        EXPECT_EQ(a, b);
+        EXPECT_EQ(a, c);
+    }
+}
+
+/* (pin d) "unwrapped" still means no WIDTH fold: a value whose content
+ * break AND whose width both ask for a line break keeps its long line
+ * and gains only the break's continuation indent — while block_fold = 1
+ * at the same width folds it, so this is not a vacuous equality. */
+TEST(EmitUnwrap1890, UnwrapStillNeverWidthFolds) {
+    const std::string words = "aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp";
+    const std::string v = words + "\nb";
+    yeptris_emit_options unwrap = opts1890(0, 20);
+    yeptris_emit_options fold = opts1890(1, 20);
+    std::string flat =
+        built1890(v.data(), v.size(), YEPTRIS_STYLE_SINGLE_QUOTED, POS1890_MAP_VALUE, unwrap);
+    EXPECT_EQ(flat, "k: '" + words + "\n\n  b'\n");
+    std::string folded =
+        built1890(v.data(), v.size(), YEPTRIS_STYLE_SINGLE_QUOTED, POS1890_MAP_VALUE, fold);
+    EXPECT_NE(folded, flat) << "the width-20 fold must fire under block_fold = 1";
+    /* ... and both carry the same data back */
+    at1890 g1 = reparse1890(flat, POS1890_MAP_VALUE);
+    at1890 g2 = reparse1890(folded, POS1890_MAP_VALUE);
+    EXPECT_TRUE(g1.ok);
+    EXPECT_TRUE(g2.ok);
+    EXPECT_EQ(g1.value, v);
+    EXPECT_EQ(g2.value, v);
+}
+
 /* (pin c) canonical mode stays byte-stable under both new options —
  * and the options cannot alter the fixed canonical form. */
 TEST(EmitFold903, CanonicalByteStableUnderBothOptions) {
