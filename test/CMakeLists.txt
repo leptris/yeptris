@@ -13554,6 +13554,121 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-agree2.bin
     )
 
+    # r434 (issue #1870 -- an ENGINE FIX: a flow mapping's JSON-like key
+    # takes its adjacent value whatever separation precedes the ':'). Found
+    # by the r433 drill's six-seed replay (the nightly's own diff leg, seed
+    # 429). The floor is one-minimal at 13 B, `{[] :a,a: []}`; the unit is
+    # the 37 B crash `{ &a [a, &b b] :*b, *a : [c, *b, d]}<LF>`.
+    #
+    # THE DEFECT (measured on the standalone differential, main 9ec65a54):
+    # yeptris `+MAP +SEQ -SEQ =VAL : :a =VAL : =VAL : =VAL : a +SEQ -SEQ
+    # -MAP` where libyaml reads `+MAP +SEQ -SEQ =VAL : a =VAL : a +SEQ -SEQ
+    # -MAP` -- the ':' was lexed into a plain ":a" and a stray empty entry
+    # appeared. The colon gate in e_flow_node sniffed the closer's OWN BYTE
+    # (`p[pos-1]` is ']' or '}'), so only the GLUED form was recognized.
+    #
+    # THE LAW (YAML 1.2.2, the fetched spec text): [160] c-flow-json-node ::=
+    # ( c-ns-properties s-separate )? c-flow-json-content, and [157] makes a
+    # flow sequence or mapping JSON-like content exactly as a quoted scalar
+    # is; [148] c-ns-flow-map-json-key-entry ::= c-flow-json-node (
+    # ( s-separate? c-ns-flow-map-adjacent-value ) | e-node ) and [149]
+    # c-ns-flow-map-adjacent-value ::= c-mapping-value ( ( s-separate?
+    # ns-flow-node ) | e-node ) -- BOTH separations are optional. A PLAIN
+    # key rides [145] -> [147] c-ns-flow-map-separate-value, whose
+    # [ lookahead != ns-plain-safe(c) ] forbids exactly the adjacent ":b" --
+    # so `{a :b}` is ONE plain key with an empty value on both engines and
+    # is THE CONTROL.
+    #
+    # THE FIX (src/yeptris/parse/engine.c, e_flow_node): the gate asks the
+    # frame's own just_closed fact instead of the byte -- the seat where the
+    # glued form already lived, so one law covers glued, blank-, tab-, break-
+    # and comment-separated spellings alike (the quoted key's cross-line law
+    # in the node-colon test is the same law). No second branch.
+    #
+    # THE MATRIX BEFORE -> AFTER (the two-engine dumps, dump2; the libyaml
+    # side byte-identical throughout): `{[] :a}`, `{[a] :b}`, `{&x [] :a}`,
+    # `{!!seq [] :a}`, `{[] :&y a}`, `{[a] :!!str b}`, the floor and the unit
+    # -- DIFFER -> EQUAL. The law's own near shapes moved with it and are
+    # EQUAL too: `{{} :a}`, `{[]<TAB>:a}`, `[[a] :b]` (the sequence's
+    # single-pair form, [139] ns-flow-seq-entry -> [150] ns-flow-pair) and
+    # `[?[] :b]` (the explicit '?' entry carries the same implicit entry,
+    # [143] -- the r46 qflow arm's own documented shape, now libyaml's
+    # reading). Unchanged: `{[]:a}`,
+    # `{[a]:b}`, `{[] : a}`, `{[] :}`, `{"a" :b}`, `{'a' :b}`,
+    # `{"a" :1, "c": 2}` and THE CONTROL `{a :b}`. Across the 113-shape
+    # probe set every yeptris dump that moved is a closed-collection-before-
+    # the-':' shape; nothing else moved.
+    #
+    # THE LAW'S BOUNDARY (libyaml REJECTS each of these -- one-sided splits
+    # before AND after, so they are NOT pins here; the standalone walker
+    # aborts on an unledgered split): the separation may be a line break, a
+    # CRLF or a comment line (`{[]<LF>:a}`, `{[]<CR><LF>:a}`, `{[] #c<LF>:a}`,
+    # `{[<LF>a] :b}` -- yeptris reads the pair, as it already did for
+    # `{[]<LF>: a}` and for the quoted key `{"a"<LF>:b}`); a collection key
+    # spanning lines inside a SEQUENCE now errors like every other cross-line
+    # sequence key (`[[a]<LF>:b]` -- libyaml errors too, so both engines
+    # agree); a value collection followed by ':' now reads exactly as its
+    # glued twin does (`{a: [b] :c}` == `{a: [b]:c}`); `{[] ::}` rejects as
+    # `{a: ::}` always did.
+    #
+    # THE COMPARATOR'S BLIND SPOT (measured BEFORE the fix, the claims
+    # probe): the standalone harness was SILENT on the anchored, the tagged
+    # AND the bare single-entry spellings -- 84 arms evaluated, ONE claimant:
+    # yd_qflow_divergence, its dump-only "VALUE-position colon rider" branch
+    # (fuzz_diff.c, "the nightly's round 46") plus the in-map null-pair
+    # spill. That arm takes (ydump, ldump) only, so the four-argument arm
+    # table never evaluated it. Its documented law is the EXPLICIT-key shape
+    # `[?[] :b]` ("after an explicit key's value, libyaml consumes the
+    # leading ':' of a plain-first ':b' as the pair separator while the
+    # suite pins the WHOLE ':b' as the plain"); the branch has no gate for
+    # that context, so it also swallowed the IMPLICIT JSON-key entry
+    # `{[] :a}` -- where 1.2.2 [148]/[149] make yeptris plainly wrong. AN
+    # OVER-CLAIM, recorded for the next comparator round: no dump-side gate
+    # can tell the two spellings apart (their dumps are identical), and
+    # after the engine fix every variant is EQUAL and no arm is consulted.
+    #
+    # PINS (20, `flow-json-key-adjacent-r434-*`, all EQUAL post-fix with
+    # ZERO arms consulted -- measured on the claims probe): the floor, the
+    # unit, the six diverging rows, five near shapes; the seven controls were
+    # EQUAL BEFORE the fix too (no arm consulted on either build). PRE on the
+    # thirteen non-controls: 5 red (rc 134, unclaimed -- the floor, the unit,
+    # `[[a] :b]`, `{[a] :!!str b}`, the two-entry row) and 8 swallowed by
+    # yd_qflow_divergence. The name matches none of the comparator snapshot's
+    # 94 standing `-name` globs (replayed by fnmatch over the seed list: all
+    # 20 survive, 0 collateral), so the pins ride the nightly's diff leg as
+    # seeds. (The `{[]:a}` control was first spelled `control-glued` -- the
+    # standing `*glue*` glob silently dropped it from the snapshot; it is
+    # `control-nosep` now. Replay the chain whenever a pin is named.)
+    add_test(
+        NAME fuzz-diff-r434-flow-json-key-adjacent
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-unit.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-seqkey.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-seqkey-ne.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-anchor-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-tag-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-anchor-val.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-tag-val.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-mapkey.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-tab.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-seqpair.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-explicit-seqpair.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-var-two-entries.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r434-flow-json-key-adjacent-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-plain-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-dq-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-sq-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-dq-pair.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-nosep.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-both-sides.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-empty-val.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)

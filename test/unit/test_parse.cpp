@@ -7432,6 +7432,176 @@ TEST(Parse, FlowEmptyKeyPairCompletesAcrossTheEntrySeparator) {
     }
 }
 
+/* issue #1870: a flow mapping's JSON-like KEY — a flow collection, with or
+ * without leading properties (1.2.2 [160] c-flow-json-node) — takes its
+ * ADJACENT value ([149]) whatever separation precedes the ':' ([148]: both
+ * s-separate are optional, the quoted key's own law). The colon gate used to
+ * sniff the closer's own byte, so only the GLUED form was recognized and
+ * "{[] :a}" lexed the ':' into a plain ":a" plus a stray empty entry. One
+ * line per node event, '|'-joined, so the pair structure reads at a glance:
+ * "+MAP"/"-MAP"/"+SEQ"/"-SEQ", then a scalar's or an alias's anchor, tag,
+ * quoting style and value; stream and document events are not the subject.
+ * The parse runs here and the recorder is freed BEFORE the caller asserts. */
+static std::string flow1870_trace(const char* y, int* status) {
+    std::string out;
+    YeptrisRecorder rec = yeptris_recorder_new();
+    if (rec == nullptr) {
+        *status = -1;
+        return out;
+    }
+    *status = (int)yeptris_recorder_feed(rec, y, strlen(y), 1);
+    if (*status == YEPTRIS_OK) {
+        size_t n = 0;
+        const YeptrisEventRecord* rs = yeptris_recorder_records(rec, &n);
+        size_t alen = 0;
+        const char* arena = yeptris_recorder_arena(rec, &alen);
+        (void)alen;
+        for (size_t i = 0; i < n; i++) {
+            const YeptrisEventRecord* r = &rs[i];
+            std::string s;
+            switch ((YeptrisEventType)r->type) {
+            case YEPTRIS_EV_MAPPING_START:
+                s = "+MAP";
+                break;
+            case YEPTRIS_EV_MAPPING_END:
+                s = "-MAP";
+                break;
+            case YEPTRIS_EV_SEQUENCE_START:
+                s = "+SEQ";
+                break;
+            case YEPTRIS_EV_SEQUENCE_END:
+                s = "-SEQ";
+                break;
+            case YEPTRIS_EV_SCALAR:
+                s = "=VAL";
+                break;
+            case YEPTRIS_EV_ALIAS:
+                s = "=ALI";
+                break;
+            default:
+                continue;
+            }
+            if (r->anchor_len != 0) {
+                s += " &" + std::string(arena + r->anchor_off, r->anchor_len);
+            }
+            if (r->tag_len != 0) {
+                s += " <" + std::string(arena + r->tag_off, r->tag_len) + ">";
+            }
+            if (r->type == YEPTRIS_EV_SCALAR || r->type == YEPTRIS_EV_ALIAS) {
+                if (r->style == YEPTRIS_STYLE_DOUBLE_QUOTED) {
+                    s += " dq";
+                } else if (r->style == YEPTRIS_STYLE_SINGLE_QUOTED) {
+                    s += " sq";
+                }
+                s += " \"" + std::string(arena + r->value_off, r->value_len) + "\"";
+            }
+            if (!out.empty()) {
+                out += "|";
+            }
+            out += s;
+        }
+    }
+    yeptris_recorder_free(rec);
+    return out;
+}
+
+/* the rows: separation on neither / either / both sides of the ':'; a
+ * flow-sequence key and a flow-mapping key; leading anchor, tag, both on
+ * the key; properties on the value; the empty adjacent value; a tab, a
+ * line break and a comment line as the separation (s-separate spans breaks
+ * in flow — the quoted key's own cross-line law); the sequence's
+ * single-pair form ([139] ns-flow-seq-entry -> [150] ns-flow-pair) and the
+ * explicit '?' entry ([143] carries the same implicit entry); the floor and
+ * the crash unit the nightly's seed 429 produced. Every expected trace is
+ * libyaml's reading, measured on the standalone differential. */
+TEST(Parse, FlowJsonKeyTakesItsAdjacentValueWhateverSeparationPrecedesTheColon) {
+    struct Row {
+        const char* y;
+        const char* trace;
+    };
+    const char* seq_null = "+MAP|+SEQ|-SEQ|=VAL \"\"|-MAP";
+    const char* seq_a = "+MAP|+SEQ|-SEQ|=VAL \"a\"|-MAP";
+    const Row rows[] = {
+        {"{[]:a}", seq_a},
+        {"{[] :a}", seq_a},
+        {"{[]: a}", seq_a},
+        {"{[] : a}", seq_a},
+        {"{[]  :  a}", seq_a},
+        {"{[]\t:a}", seq_a},
+        {"{[]\t:\ta}", seq_a},
+        {"{[x] :y}", "+MAP|+SEQ|=VAL \"x\"|-SEQ|=VAL \"y\"|-MAP"},
+        {"{{} :a}", "+MAP|+MAP|-MAP|=VAL \"a\"|-MAP"},
+        {"{{x: y} :z}", "+MAP|+MAP|=VAL \"x\"|=VAL \"y\"|-MAP|=VAL \"z\"|-MAP"},
+        {"{&k [] :a}", "+MAP|+SEQ &k|-SEQ|=VAL \"a\"|-MAP"},
+        {"{!!seq [] :a}", "+MAP|+SEQ <tag:yaml.org,2002:seq>|-SEQ|=VAL \"a\"|-MAP"},
+        {"{&k !!seq [] :a}", "+MAP|+SEQ &k <tag:yaml.org,2002:seq>|-SEQ|=VAL \"a\"|-MAP"},
+        /* properties on the VALUE ride [149]'s ns-flow-node */
+        {"{[] :&v a}", "+MAP|+SEQ|-SEQ|=VAL &v \"a\"|-MAP"},
+        {"{[x] :!!str y}", "+MAP|+SEQ|=VAL \"x\"|-SEQ|=VAL <tag:yaml.org,2002:str> \"y\"|-MAP"},
+        {"{[] :&v !!str a}", "+MAP|+SEQ|-SEQ|=VAL &v <tag:yaml.org,2002:str> \"a\"|-MAP"},
+        /* the empty adjacent value ([149]'s e-node) and a collection one */
+        {"{[] :}", seq_null},
+        {"{[] : }", seq_null},
+        {"{[]:}", seq_null},
+        {"{[] :[]}", "+MAP|+SEQ|-SEQ|+SEQ|-SEQ|-MAP"},
+        /* the separation may be a line break or a comment line */
+        {"{[]\n:a}", seq_a},
+        {"{[] #c\n:a}", seq_a},
+        {"{[\na] :b}", "+MAP|+SEQ|=VAL \"a\"|-SEQ|=VAL \"b\"|-MAP"},
+        /* two entries, the second one glued: one law, one reading */
+        {"{[a] :b, [c] :d}",
+         "+MAP|+SEQ|=VAL \"a\"|-SEQ|=VAL \"b\"|+SEQ|=VAL \"c\"|-SEQ|=VAL \"d\"|-MAP"},
+        {"{[a] :b,[c]:d}",
+         "+MAP|+SEQ|=VAL \"a\"|-SEQ|=VAL \"b\"|+SEQ|=VAL \"c\"|-SEQ|=VAL \"d\"|-MAP"},
+        {"[[a] :b]", "+SEQ|+MAP|+SEQ|=VAL \"a\"|-SEQ|=VAL \"b\"|-MAP|-SEQ"},
+        {"[?[] :b]", "+SEQ|+MAP|+SEQ|-SEQ|=VAL \"b\"|-MAP|-SEQ"},
+        /* the nightly's floor (13 B) and its crash unit (37 B) */
+        {"{[] :a,a: []}", "+MAP|+SEQ|-SEQ|=VAL \"a\"|=VAL \"a\"|+SEQ|-SEQ|-MAP"},
+        {"{ &a [a, &b b] :*b, *a : [c, *b, d]}",
+         "+MAP|+SEQ &a|=VAL \"a\"|=VAL &b \"b\"|-SEQ|=ALI \"b\"|=ALI \"a\"|+SEQ|=VAL "
+         "\"c\"|=ALI \"b\"|=VAL \"d\"|-SEQ|-MAP"},
+    };
+    for (const Row& r : rows) {
+        int status = 0;
+        std::string got = flow1870_trace(r.y, &status);
+        ASSERT_EQ(status, YEPTRIS_OK) << r.y;
+        EXPECT_EQ(got, r.trace) << r.y;
+    }
+}
+
+/* THE CONTROLS. A PLAIN key rides [145] -> [147], whose lookahead forbids
+ * the adjacent ":b": "{a :b}" is ONE plain key with an empty value on both
+ * engines, and must not move with the JSON-key law. The quoted JSON key
+ * was already right (the node colon law this fix carries to the collection
+ * key); its rows are what they were, byte for byte. */
+TEST(Parse, FlowPlainKeySeparationStaysOnePlainAndTheQuotedKeyIsUnchanged) {
+    struct Row {
+        const char* y;
+        const char* trace;
+    };
+    const Row rows[] = {
+        {"{a :b}", "+MAP|=VAL \"a :b\"|=VAL \"\"|-MAP"},
+        {"{a: b}", "+MAP|=VAL \"a\"|=VAL \"b\"|-MAP"},
+        {"{a :b, c: d}", "+MAP|=VAL \"a :b\"|=VAL \"\"|=VAL \"c\"|=VAL \"d\"|-MAP"},
+        {"{\"a\" :b}", "+MAP|=VAL dq \"a\"|=VAL \"b\"|-MAP"},
+        {"{'a' :b}", "+MAP|=VAL sq \"a\"|=VAL \"b\"|-MAP"},
+        {"{\"a\":b}", "+MAP|=VAL dq \"a\"|=VAL \"b\"|-MAP"},
+        {"{\"a\" : b}", "+MAP|=VAL dq \"a\"|=VAL \"b\"|-MAP"},
+        {"{\"a\" :}", "+MAP|=VAL dq \"a\"|=VAL \"\"|-MAP"},
+        {"{\"a\" :1, \"c\": 2}", "+MAP|=VAL dq \"a\"|=VAL \"1\"|=VAL dq \"c\"|=VAL \"2\"|-MAP"},
+        /* a bare collection key (no ':' at all) keeps its implicit null
+         * value on both engines */
+        {"{[]}", "+MAP|+SEQ|-SEQ|=VAL \"\"|-MAP"},
+        {"{[a], b}", "+MAP|+SEQ|=VAL \"a\"|-SEQ|=VAL \"\"|=VAL \"b\"|=VAL \"\"|-MAP"},
+    };
+    for (const Row& r : rows) {
+        int status = 0;
+        std::string got = flow1870_trace(r.y, &status);
+        ASSERT_EQ(status, YEPTRIS_OK) << r.y;
+        EXPECT_EQ(got, r.trace) << r.y;
+    }
+}
+
 TEST(TagResolve, SecondarySurvivesPrimaryRedefinition) {
     /* the nightly's round 52 (crash-763bb852): after "%TAG ! !p/"
      * redefines the PRIMARY handle, a '!!'-led tag resolved through
