@@ -992,9 +992,11 @@ TEST(Emit, ContentCrIsInTheDqForcedSet) {
         EXPECT_EQ(plain_ok, c.plain_ok) << "[" << c.v << "] len=" << c.len;
     }
     /* the long-span arm of the same predicate: the gate's word loop must
-     * stop on a CR past the first word too */
-    const std::string far = std::string(64, 'x') + "\r" + std::string(64, 'y');
-    const int far_forced = yep_scan_dq_forced(far.data(), (uint32_t)far.size());
+     * stop on a CR past the first word too. (Not `far`: the Windows SDK
+     * headers define far/near as empty macros, and MSVC expands the name
+     * to nothing.) */
+    const std::string far_span = std::string(64, 'x') + "\r" + std::string(64, 'y');
+    const int far_forced = yep_scan_dq_forced(far_span.data(), (uint32_t)far_span.size());
     EXPECT_EQ(far_forced, 1);
 }
 
