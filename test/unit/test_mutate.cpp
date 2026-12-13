@@ -789,7 +789,7 @@ TEST(Build, IllFormedUtf8ScalarIsRejectedInEveryStyle) {
             YeptrisNode n = yeptris_node_new_scalar(doc, kIllFormed[c].v.data(),
                                                     kIllFormed[c].v.size(), kBuildStyles[s].style);
             /* nothing was created: the document is still empty */
-            const uint32_t count = yeptris_document_count(doc);
+            const size_t count = yeptris_document_count(doc);
             yeptris_document_free(doc);
             EXPECT_EQ(n, nullptr) << kIllFormed[c].name << " / " << kBuildStyles[s].name;
             EXPECT_EQ(count, 0u) << kIllFormed[c].name << " / " << kBuildStyles[s].name;
@@ -868,7 +868,7 @@ TEST(Build, IllFormedUtf8SliceRejectsTheBulkBuild) {
         ASSERT_NE(empty, nullptr);
         const YeptrisStatus st = yeptris_document_build(empty, key_shape.data(), key_shape.size(),
                                                         blob.data(), blob.size());
-        const uint32_t count = yeptris_document_count(empty);
+        const size_t count = yeptris_document_count(empty);
         YeptrisNode root = count > 0 ? yeptris_document_root(empty, 0) : nullptr;
         yeptris_document_free(empty);
         EXPECT_EQ(st, YEPTRIS_ERROR_ENCODING) << kIllFormed[c].name;
@@ -922,7 +922,7 @@ TEST(Build, RejectedBulkBuildLeavesTheDocumentAsItWas) {
                                    yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN)),
               YEPTRIS_OK);
     const std::string before = ser(doc);
-    const uint32_t count_before = yeptris_document_count(doc);
+    const size_t count_before = yeptris_document_count(doc);
 
     /* a well-formed first entry, then the ill-formed slice: the nodes the
      * walk placed before the failure must not reach the document */
@@ -936,7 +936,7 @@ TEST(Build, RejectedBulkBuildLeavesTheDocumentAsItWas) {
     const YeptrisStatus st =
         yeptris_document_build(doc, es.data(), es.size(), blob.data(), blob.size());
     const std::string after = ser(doc);
-    const uint32_t count_after = yeptris_document_count(doc);
+    const size_t count_after = yeptris_document_count(doc);
     yeptris_document_free(doc);
 
     EXPECT_EQ(st, YEPTRIS_ERROR_ENCODING);
@@ -1663,9 +1663,12 @@ TEST(Build, TheNameGateIsTheScannerAndTheValidator) {
                     snprintf(hex, sizeof hex, "%02X ", p[i]);
                     first += hex;
                 }
-                snprintf(hex, sizeof hex, "(owners=%d anchor=%d alias=%d)", (int)v.owners,
+                /* sized for the whole line: CI's compilers treat a snprintf
+                 * that must truncate as an error (-Wformat-truncation) */
+                char tail[48];
+                snprintf(tail, sizeof tail, "(owners=%d anchor=%d alias=%d)", (int)v.owners,
                          (int)v.anchor_taken, (int)v.alias_taken);
-                first += hex;
+                first += tail;
             }
         }
         if (v.anchor_taken) {
@@ -1674,18 +1677,20 @@ TEST(Build, TheNameGateIsTheScannerAndTheValidator) {
     };
 
     for (unsigned b = 0; b < 256; b++) {
-        probe((const unsigned char[1]){(unsigned char)b}, 1);
+        const unsigned char one[1] = {(unsigned char)b};
+        probe(one, 1);
     }
     for (size_t i = 0; i < np; i++) {
         for (size_t j = 0; j < np; j++) {
-            probe((const unsigned char[2]){pair_alpha[i], pair_alpha[j]}, 2);
+            const unsigned char two[2] = {pair_alpha[i], pair_alpha[j]};
+            probe(two, 2);
         }
     }
     for (size_t i = 0; i < nt; i++) {
         for (size_t j = 0; j < nt; j++) {
             for (size_t k = 0; k < nt; k++) {
-                probe((const unsigned char[3]){triple_alpha[i], triple_alpha[j], triple_alpha[k]},
-                      3);
+                const unsigned char three[3] = {triple_alpha[i], triple_alpha[j], triple_alpha[k]};
+                probe(three, 3);
             }
         }
     }
