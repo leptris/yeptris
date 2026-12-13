@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -322,18 +323,200 @@ TEST(Emit, TrustedOversizeReportsExactNeedAndRetryMatches) {
     ASSERT_NE(ref, nullptr);
     size_t need = yeptris_serialize_into(d, NULL, 0);
     EXPECT_EQ(need, ref_len);
-    /* undersized: ret >= cap reports the exact need */
-    std::vector<char> buf(need + 2, 'Z');
+    /* undersized: ret >= cap reports the exact need. The block is EXACTLY
+     * need bytes (#1876): the document needs need + 1 with its terminator,
+     * so this cap is undersized by one — under ASan a write at or past
+     * buf + cap is a report, which a need + 2 vector could never see. */
+    std::vector<char> buf(need + 1, 'Z');
     size_t ret = yeptris_serialize_into_trusted(d, NULL, &buf[0], need);
     EXPECT_EQ(ret, need);
+    EXPECT_EQ(buf[need], 'Z'); /* the terminator never lands past cap */
     /* the retry writes identical bytes */
     size_t wrote = yeptris_serialize_into_trusted(d, NULL, &buf[0], ret + 1);
     EXPECT_EQ(wrote, ref_len);
     EXPECT_EQ(memcmp(&buf[0], ref, ref_len), 0);
-    EXPECT_EQ(buf[need + 1], 'Z');
+    EXPECT_EQ(buf[need], '\0');
     free(ref);
     yeptris_document_free(d);
 }
+
+/* ---- #1876: the bounded law in EVERY write primitive -------------------- */
+
+/* An EXACT cap-byte heap block, filled with a byte no YAML face emits:
+ * under ASan one write at or past its end is a report, and the first
+ * sentinel byte left measures how much of the document actually landed
+ * (the partial output must be a PREFIX of the whole, never a splice). */
+namespace {
+
+struct ExactBuf {
+    char* p;
+    size_t cap;
+    explicit ExactBuf(size_t n) : p((char*)malloc(n)), cap(n) {
+        memset(p, (char)0xAA, n);
+    }
+    ~ExactBuf() {
+        free(p);
+    }
+    ExactBuf(const ExactBuf&) = delete;
+    ExactBuf& operator=(const ExactBuf&) = delete;
+    /* the bytes the writer landed: everything before the first sentinel */
+    size_t written() const {
+        size_t k = 0;
+        while (k < cap && (unsigned char)p[k] != 0xAAu) {
+            k++;
+        }
+        return k;
+    }
+};
+
+const char* const kBoundedDocs[] = {
+    /* the flow segment assembler: seg_flush hands the whole line to
+     * wr_put_raw — the shape the guard-page probe faulted on */
+    "{\"glued\": [1, 2, 3], \"k\": \"v\"}\n",
+    "a: [1, 2, {b: c}]\nb: [[x, {y: [z]}]]\n",
+    "a: [aaaaaaaaaa, bbbbbbbbbb, cccccccccc, dddddddddd, eeeeeeeeee]\n",
+    /* the fused block member and the sequence item line (fused_room) */
+    "k: a very long scalar value that the fused member write carries\n",
+    "- one\n- two\n- three\n- four\n- five\n- six\n",
+    /* the quoted writers: emit_dq / emit_sq through wr_byte and wr_put */
+    "k: \"quoted: with, indicators\"\ns: 'single quoted'\n",
+    /* block scalars, indent, anchors, aliases, tags, explicit markers */
+    "lit: |\n  line one\n  line two\nfold: >\n  folded text\n  runs on\n",
+    "anchor: &x value\nref: *x\ntag: !!str tagged\n",
+    "---\na: 1\n---\nb: [2, 3]\n",
+    /* deep nesting: the indent is most of the output */
+    "a:\n  b:\n    c:\n      d:\n        e:\n          f: leaf\n",
+    /* the smallest document, and one that fits in a handful of bytes */
+    "k: v\n",
+};
+
+/* One document through every cap the contract names: the overflow must
+ * stop AT cap, report the exact total, leave a prefix behind, and the
+ * retry with cap >= ret + 1 must write the one-pass route's bytes. */
+void bounded_law_holds(const char* y) {
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(d, nullptr);
+    size_t ref_len = 0;
+    char* ref = yeptris_serialize(d, &ref_len);
+    ASSERT_NE(ref, nullptr);
+    ASSERT_GT(ref_len, 1u);
+    size_t need = yeptris_serialize_into(d, nullptr, 0);
+    ASSERT_EQ(need, ref_len);
+
+    std::vector<size_t> caps;
+    caps.push_back(need / 2);
+    caps.push_back(need - 1);
+    caps.push_back(need);
+    for (size_t c = 1; c <= 8 && c < need + 1; c++) {
+        caps.push_back(c);
+    }
+    for (size_t cap : caps) {
+        if (cap == 0 || cap > need) {
+            continue;
+        }
+        ExactBuf b(cap);
+        size_t ret = yeptris_serialize_into_trusted(d, nullptr, b.p, cap);
+        /* the exact total, and the report that it did not fit */
+        EXPECT_EQ(ret, need) << "cap=" << cap << " doc=" << y;
+        EXPECT_GE(ret, cap) << "cap=" << cap << " doc=" << y;
+        EXPECT_LT(b.written(), cap) << "cap=" << cap << " doc=" << y;
+        /* a PREFIX of the full output: the bytes that landed are the
+         * reference's own first bytes, in order, and nothing else */
+        size_t k = b.written();
+        EXPECT_EQ(memcmp(b.p, ref, k), 0) << "cap=" << cap << " doc=" << y;
+    }
+    /* the retry: cap >= ret + 1 writes the one-pass route's bytes and the
+     * terminator at buf[ret] */
+    {
+        ExactBuf b(need + 1);
+        size_t wrote = yeptris_serialize_into_trusted(d, nullptr, b.p, need + 1);
+        EXPECT_EQ(wrote, need) << "doc=" << y;
+        EXPECT_LT(wrote, need + 1);
+        EXPECT_EQ(memcmp(b.p, ref, need), 0) << "doc=" << y;
+        EXPECT_EQ(b.p[need], '\0') << "doc=" << y;
+    }
+    free(ref);
+    yeptris_document_free(d);
+}
+
+} // namespace
+
+TEST(Emit, TrustedBoundedLawHoldsInEveryPrimitive) {
+    for (const char* y : kBoundedDocs) {
+        bounded_law_holds(y);
+    }
+}
+
+/* The builder path reaches the same primitives with no parse in the way:
+ * a document built through the API, serialized into an undersized buffer. */
+TEST(Emit, TrustedBoundedLawHoldsForBuiltDocuments) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+    YeptrisNode seq = yeptris_node_new_sequence(doc);
+    for (int i = 0; i < 12; i++) {
+        std::string v = "member number " + std::to_string(i);
+        ASSERT_EQ(yeptris_node_seq_add(
+                      seq, yeptris_node_new_scalar(doc, v.data(), v.size(), YEPTRIS_STYLE_PLAIN)),
+                  YEPTRIS_OK);
+    }
+    ASSERT_EQ(yeptris_node_map_add_node(
+                  root, yeptris_node_new_scalar(doc, "list", 4, YEPTRIS_STYLE_PLAIN), seq),
+              YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_map_add(root, "k", 1,
+                                   yeptris_node_new_scalar(doc, "v", 1, YEPTRIS_STYLE_PLAIN)),
+              YEPTRIS_OK);
+    size_t ref_len = 0;
+    char* ref = yeptris_serialize(doc, &ref_len);
+    ASSERT_NE(ref, nullptr);
+    ASSERT_GT(ref_len, 1u);
+    size_t need = yeptris_serialize_into(doc, nullptr, 0);
+    ASSERT_EQ(need, ref_len);
+    for (size_t cap = 1; cap <= need; cap++) {
+        ExactBuf b(cap);
+        size_t ret = yeptris_serialize_into_trusted(doc, nullptr, b.p, cap);
+        EXPECT_EQ(ret, need) << "cap=" << cap;
+        EXPECT_EQ(memcmp(b.p, ref, b.written()), 0) << "cap=" << cap;
+    }
+    free(ref);
+    yeptris_document_free(doc);
+}
+
+/* The sized-buffer form's own contract (the audit #1876 asked for): a cap
+ * too small for the document writes NOTHING and returns the needed size —
+ * the route serializes into a document-owned scratch and crosses the
+ * bytes only when the caller's buffer holds them. */
+TEST(Emit, SerializeIntoNeverTouchesAnUndersizedBuffer) {
+    for (const char* y : kBoundedDocs) {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(d, nullptr);
+        size_t need = yeptris_serialize_into(d, nullptr, 0);
+        ASSERT_GT(need, 1u);
+        for (size_t cap = 1; cap <= need && cap <= 24; cap++) {
+            ExactBuf b(cap);
+            size_t ret = yeptris_serialize_into(d, b.p, cap);
+            EXPECT_EQ(ret, need) << "cap=" << cap << " doc=" << y;
+            EXPECT_EQ(b.written(), 0u) << "cap=" << cap << " doc=" << y;
+        }
+        /* the fit: cap == need + 1 writes the document and its terminator */
+        ExactBuf b(need + 1);
+        size_t wrote = yeptris_serialize_into(d, b.p, need + 1);
+        EXPECT_EQ(wrote, need) << "doc=" << y;
+        EXPECT_EQ(b.p[need], '\0') << "doc=" << y;
+        yeptris_document_free(d);
+    }
+}
+
+/* The streaming route against the same law lives with the other stream
+ * contracts (EmitStream.WiderThanTheWindowScalarsChunkInsideIt, below):
+ * its window is the writer's own, and a scalar wider than the window
+ * must CHUNK (wr_put_raw's window-sized pieces with a flush between)
+ * rather than ride past it. */
 
 TEST(Emit, ByteStableAcrossRoundtrips) {
     const char* cases[] = {
@@ -830,6 +1013,33 @@ TEST(EmitStream, IdenticalToBuffered) {
         free(buffered);
         yeptris_document_free(doc);
     }
+}
+
+/* #1876's audit of the streaming route: its window is the writer's own
+ * (2 x the watermark), and a scalar WIDER than the window must chunk —
+ * wr_put_raw's window-sized pieces with a flush between — rather than
+ * ride past it. Three arms hand wr_put a span the window cannot hold:
+ * the plain value, the double-quoted value and a block body. */
+TEST(EmitStream, WiderThanTheWindowScalarsChunkInsideIt) {
+    std::string huge(300000, 'x');
+    std::string y = "plain: " + huge + "\nquoted: \"" + huge + "\"\nlit: |\n";
+    for (int i = 0; i < 200; i++) {
+        y += "  " + huge.substr(0, 2000) + "\n";
+    }
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(y.c_str(), y.size(), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    size_t blen = 0;
+    char* buffered = yeptris_serialize(doc, &blen);
+    ASSERT_NE(buffered, nullptr);
+    SinkAcc acc;
+    size_t slen = yeptris_serialize_stream(doc, nullptr, sink_append, &acc);
+    EXPECT_EQ(slen, blen);
+    EXPECT_EQ(acc.out.size(), blen);
+    EXPECT_EQ(memcmp(acc.out.data(), buffered, blen), 0);
+    free(buffered);
+    yeptris_document_free(doc);
 }
 
 TEST(EmitStream, LargeDocumentFlushes) {

@@ -123,6 +123,17 @@ static void WR_NOINLINE wr_col_update_mb(yep_writer* w, const char* p, uint32_t 
 
 void wr_reserve(yep_writer* w, size_t need);
 
+/* The writer gives up through ONE door (#1876). oom means "count on,
+ * touch nothing" — and the primitives consult w->reserve BEFORE they
+ * consult oom (wr_byte and wr_put_raw both refill only when the
+ * reservation is exhausted), so a reservation left standing behind a
+ * refused write is a write past the buffer. Every site that sets oom
+ * goes through here; the invariant is oom => reserve == 0. */
+static inline void wr_oom(yep_writer* w) {
+    w->oom = 1;
+    w->reserve = 0;
+}
+
 void wr_grow(yep_writer* w, size_t need) {
     if (w->oom || w->p == NULL) {
         w->oom = w->p == NULL;
@@ -138,7 +149,7 @@ void wr_grow(yep_writer* w, size_t need) {
          * a failed allocation is the route's oom — the count runs on */
         char* own = (char*)yep_alloc(w->scr_sys, want);
         if (own == NULL) {
-            w->oom = 1;
+            wr_oom(w);
             return;
         }
         memcpy(own, w->p, w->len);
@@ -153,7 +164,7 @@ void wr_grow(yep_writer* w, size_t need) {
      * own either, or the host's free() breaks */
     char* np = (char*)realloc(w->p, want);
     if (np == NULL) {
-        w->oom = 1;
+        wr_oom(w);
         return;
     }
     w->p = np;
@@ -269,10 +280,28 @@ static inline void wr_put_nonl(yep_writer* w, const char* p, uint32_t n) {
  * checks move from every byte to every refill; the watermark law is
  * unchanged in spirit (append-only output — any crossing is a safe
  * cut, a sink just sees chunks up to one reserve past the mark).
- * ONLY the growing routes hold a reservation: the caller-buffer and
- * trusted-count routes keep cap bookkeeping that is not the writer's
- * to reason about (several set cap=0), so their writes stay exactly
- * the old per-call trust. */
+ * ONLY the growing routes hold a reservation: the cap==0 trusted-count
+ * routes keep cap bookkeeping that is not the writer's to reason about,
+ * so their writes stay exactly the old per-call trust.
+ *
+ * #1876 — THE BOUNDED LAW lives here, in the one primitive every write
+ * that is not a fused span goes through (wr_put_raw behind wr_put /
+ * wr_put_nonl / seg_flush, wr_byte, wr_indent). The fused writers carry
+ * their own copy of the same test because they bypass the primitives
+ * (fused_room, emit_dq_json_raw, the JSON pair); a route with
+ * bounded=1 is a CALLER-OWNED buffer, so a write that does not fit
+ * stops there: oom is set, the count keeps running (the caller reads
+ * the exact size off the same pass) and not one byte lands past cap.
+ * Before this the route fell into the `reserve = 0` arm below, which
+ * let wr_put_raw/wr_byte memcpy straight on and the entry put the
+ * terminator at buf + cap — a heap out-of-bounds write on the
+ * documented partial-document path (a guard page one byte past the
+ * buffer faulted on every flow shape at cap = need / 2).
+ *
+ * The reservation the law leaves behind is the room that is actually
+ * writable (cap - len - 1: the -1 is the terminator slot), so the
+ * primitives stop re-entering this function per write — the bounded
+ * route pays the bound ONCE per refill, not per byte. */
 void wr_reserve(yep_writer* w, size_t need) {
     /* the FLUSH runs for every route: the fixed-window streaming route
      * (grow=0) has no reservation, so this refill path is its ONLY
@@ -282,6 +311,15 @@ void wr_reserve(yep_writer* w, size_t need) {
      * allocator freed-corrupted, macOS's slack absorbed it). */
     wr_maybe_flush(w);
     if (!w->grow || w->bounded) {
+        if (w->bounded) {
+            /* the bounded law (#1876): oversized is oom, counting goes on */
+            if (w->oom || w->len + need + 1 > w->cap) {
+                wr_oom(w);
+                return;
+            }
+            w->reserve = w->cap - w->len - 1;
+            return;
+        }
         w->reserve = 0;
         return;
     }
@@ -986,7 +1024,7 @@ void emit_dq_json_raw(yep_writer* w, const char* p, uint32_t n) {
     if (w->grow && w->bounded) {
         /* the caller-buffer route: oversized is oom, counting goes on */
         if (w->len + total + 1 > w->cap) {
-            w->oom = 1;
+            wr_oom(w);
             w->len += total;
             return;
         }
@@ -1879,7 +1917,7 @@ static char* fused_room(yep_writer* w, uint32_t total) {
     }
     if (w->grow && w->len + (size_t)total + 1 > w->cap) {
         if (w->bounded) {
-            w->oom = 1; /* keep counting: the trusted caller reads the size */
+            wr_oom(w); /* keep counting: the trusted caller reads the size */
             return NULL;
         }
         wr_grow(w, total);
@@ -2456,7 +2494,8 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
                 } else {
                     if (w->grow && w->len + f_total + 1 > w->cap) {
                         if (w->bounded) {
-                            w->oom = 1; /* keep counting: the trusted caller reads the size */
+                            wr_oom(w); /* keep counting: the trusted caller reads
+                                        * the size */
                         } else {
                             wr_grow(w, f_total);
                         }
@@ -3163,7 +3202,7 @@ static int emit_json_pair_fused(yep_writer* w, const yep_dnode* kn, const yep_dn
             }
             w->reserve = w->cap - w->len - 1;
         } else if (w->grow && w->bounded && w->len + (size_t)total + 1 > w->cap) {
-            w->oom = 1;
+            wr_oom(w);
             w->len += total;
             return 1;
         }
