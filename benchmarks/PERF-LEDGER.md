@@ -5310,3 +5310,314 @@ KEPT. Against main, one direct run: the hot walk is 2.284x on flow-json, 2.201x 
   `dom_set_value`'s one pass could accumulate "no quote, no backslash,
   no C0" the way #1846's cut A accumulated the ASCII fact, and the
   assembler would skip its per-token scan.
+
+## 2026-12-13 — the generation lane vs ryml: the materializer's fused replay, the node block's exact size, the span memo (WIN: the generation lane 1.985 -> 1.755 ms, 1.29x -> 1.14x behind ryml in the serialbench-c pair; the materializer 1.500x on medium.yaml)
+
+The #1846 row left the lazy materializer at 0.56 ms of the 2.08 ms
+generation lane and named its levers `dom_open_node` ~25% of the phase and
+the dispatch ~16%, with the fused PAIR replay bounded at ~2.7% of the lane
+by the 2026-11-15 `dom_place_pair` wash. This front re-measured the phase
+first, and the measurement moved the design three times: the levers named
+were not where the time was.
+
+### The referee (main 798c1782 — #1875's emit front is IN this baseline; medium.yaml 205,758 B, 48,014 tape words, 21,003 nodes)
+
+The serialbench-c harness pair (ryml v0.7.2; two binaries that differ only
+in the engine archive; 15 alternating rounds; the box at load 24-29, the
+quietest window of the session — ryml's own generation column held at
+1.535 / 1.537 ms across the two harnesses, so this pair's absolute cells
+compare; the in-pair ratio is still the reading):
+
+| lane (medium.yaml, per op) | before (main) | after | ratio |
+|---|---|---|---|
+| yeptris generation | 1.985 ms (503.9 ips) | **1.755 ms (569.8 ips)** | **1.131x** |
+| ryml generation — the base harness / the cut harness | 1.535 / 1.537 ms | | |
+| yeptris BEHIND ryml, in-pair | 1.293x | **1.142x** | |
+| yeptris behind ryml against the common referee (1.536 ms) | 1.292x | **1.143x** | |
+| yeptris parsing — control | 1.137 ms | 1.134 ms | 1.003x |
+| ryml's own parse column, the same pair | 1.211 ms | 1.234 ms | 0.981x |
+| yeptris generation, large.yaml | 27.087 ms | 24.952 ms | 1.086x (1.280x -> 1.185x behind ryml) |
+
+Three more 15-round pairs were taken across the session, all under heavier
+load (42-66): on this tree's predecessor in sizing 2.015 -> 1.784 ms
+(1.129x; 1.270x -> 1.086x in-pair), and on the final tree twice — 2.142 ->
+1.812 ms (1.182x; 1.357x -> 1.076x in-pair) and, under a concurrent
+sanitizer gate, 2.079 -> 1.885 ms (1.103x; 1.262x -> 1.215x in-pair, the
+cut harness's ryml column reading 6% fast in that one). large.yaml on the
+clean pair: 27.087 -> 24.952 ms (1.086x; 1.280x -> 1.185x behind).
+**The target (<= 1.15x behind ryml v0.7.2) is met on the clean pair and on
+the median of the four (1.11x); one of the four, polluted by this round's
+own gate, sits at 1.215x.**
+The lane is `yeptris_parse` → `yeptris_serialize` (the lazy materialize
+runs inside the first tree access) → `yeptris_free(out)` →
+`yeptris_document_free`.
+
+### The instruments
+
+Wall time was VOID for most of the session (the box ran at load 110-280:
+10-30x the CPU time even at the interactive QoS class). The row's numbers
+are CPU-time fields: per-section CPU medians in the lane harness
+(`root_cpu` / `ser_cpu` / `free_cpu`), and an isolated probe (`matbench`:
+parse once, snapshot the record tape, loop create → `dom_from_ytape` →
+destroy) that arbitrates the replay alone and prints a whole-tree hash.
+The serialbench pairs ran when the load fell (24-66).
+
+### The profile (sample, the isolated replay on medium.yaml)
+
+`plain_safe_walk` 42% | `dom_from_ytape` self 17.5% | `dom_tape_pair` self
+11% | `yep_scan_dq_forced` 7.6% | `dom_tape_scalar_impl` 6.6% |
+`yep_core12_plain` 5.5% + its wrapper 0.7% | `dom_tape_place` 4% |
+`yep_scan_scalar_facts` 3.8%.
+
+**The two emit facts and the resolver are 61% + 8% of the phase** — the
+differential: the same tree with the facts walk removed from the arms
+reads 0.187 ms against 0.484 (the resolver removed: 0.444). The decode +
+node build + placement + links are the remaining 31%. The first run of
+that differential read 1.00x for both and nearly sent the round after a
+phantom: the scratch flow had named its object `<label>_dom.c.o`, so `ar r`
+ADDED a member and the linker still resolved the arms from the original
+dom.c.o. The disassembly is the check (the pair arm: two
+`bl _yep_scan_scalar_facts` + two `blr`; the variants: none).
+
+**The document-free leg was 99% `madvise`** — 216 of its 217 samples:
+`yep_dom_destroy` → `free_medium` → `mvm_madvise_free`. And the node block
+is priced by its VIRTUAL size, not the bytes the build touches
+(`allocbench`: malloc, touch 1 MB, free, per op): at or under 1.5 MiB
+7-14 us; 1.9 MB 175 us; 2 MiB 136 us; 6.29 MiB 124-326 us; 94 MiB 1,665
+us. macOS malloc `madvise()`s a freed medium chunk strictly over 1.5 MiB
+and the next parse re-faults every page it touches; a smaller block keeps
+its pages warm. `yep_dom_prepare_len` reserved `len/2 + 64` NODES (half a
+node a byte) for the YAML tape: medium.yaml 103,005 → a power-of-two
+131,072 → 6.29 MiB for 21,003 nodes.
+
+### The cuts (`dom.c`, `dom.h`, `ytape.c`; each measured alone)
+
+- **A — the fused replay arms.** `dom_tape_pair` / `_scalar` / `_item` /
+  `_open` / `_start` / `_end` / `_alias`: the node composed in registers
+  (the header bits with `bfi`/`orr` and ONE `strh`; the body plain wide
+  moves — no bitfield read-modify-write after a template store), a pair's
+  two links in one placement round-trip, the `yep_event` built only when
+  an arm declines. Every law is the generic path's — `dom_open_node`'s
+  template, `dom_set_value`'s encode + facts, `dom_place`'s pairing, the
+  event sink's push and pop — and an arm answers 0 having touched no tree
+  state on any shape but its own, so the caller runs the generic builder
+  on exactly the state it had.
+- **E — the node block's size.** `dom_reserve_total`: an EXACT
+  reservation (a tape's count is a bound, not a guess; the power-of-two
+  rounding was only block the document never touched). The YAML replay
+  seeds `min(len/2 + 64, 32,704 nodes)` = 96 x 16 KiB = 1.5 MiB — under the
+  threshold — and when the seed runs out grows ONCE: the tape's own node
+  density so far prices the rest (`built + built * rest / i * 1.25 + 64`,
+  the bounded-parse cap applied — no walk over the records. A FLOW record
+  hides its subtree behind a re-walk, so a tape that OPENS with one (its
+  first 64 words) keeps the builders' own single-block sizing
+  (`yep_dom_prepare_len`), and a flow record met later reserves the length
+  guess where it exceeds the room: a flow document never doubles up from
+  the seed. The arena is reserved AFTER the node block, every other
+  builder's order. The JSON tape route (#1815 cut 2) takes the exact
+  reservation too.
+- **M — the span memo.** The two facts and the implicit tag are functions
+  of a span's BYTES, and table-shaped documents repeat a handful of short
+  spans (medium.yaml: 21,003 nodes from 14 distinct). A 128-entry
+  direct-mapped table per document keyed by the span's EXACT bytes
+  (zero-padded to 16 by a mask table, with its length — never a hash: a
+  hit IS the same bytes), carrying the facts and the tag (the tag only for
+  a ctx-less resolver). Not memoizable: under four bytes (the walk is the
+  probe's own price — deep-nesting's two-byte keys read 0.98x ungated),
+  past 16 bytes, or under 16 bytes of headroom in the input window. A
+  MISS is not free (the probe's latency sits in front of the walk it meant
+  to spare), so the table keeps a MISS-MINUS-HIT balance and stands down
+  64 behind; the replay loop is compiled once WITH the memo and once
+  WITHOUT (two `always_inline` wrappers pass the constant — a single call
+  site with a loop-carried flag compiled one copy with a runtime test),
+  and the copies hand off at the bit and at a re-arm clock (every 8,192
+  words: a unique-key header can precede a table body).
+- **F — the facts priced by the style.** A single- or double-quoted scalar
+  is never written plain (`sc_route` and every member arm read `plain_ok`
+  behind a `style == 1` guard — on this baseline's emit code too), so it
+  carries the no-exotic verdict alone (the dq-forced sweep an ASCII span
+  answers without a byte visit) and `plain_ok` stays 0 = unknown = derive,
+  the value every mutation-built node has. At the choke point
+  (`dom_facts_of`, `dom_set_value`): every builder path agrees, and
+  `no_exotic` is byte-for-byte what it was.
+
+### Measured (CPU time per op; interleaved pairs; the band is the per-pair ratios' range)
+
+Attribution on the pre-#1875 main (60fdbe47), each step against the one before:
+
+| cut | instrument / shape | before | after | ratio (band) |
+|---|---|---|---|---|
+| A | the materializer, medium (lane `root_cpu`) | 0.6269 ms | 0.5308 ms | **1.172x** (1.155-1.221) |
+| E | the document free, medium (lane `free_cpu`) | 36.4 us | 1.5 us | **23x** (16-28x) |
+| M, ungated | the materializer, medium (probe) | 0.4904 ms | 0.3896 ms | **1.252x** (1.241-1.275) |
+| F | the materializer, medium (probe) | 0.4019 ms | 0.3551 ms | **1.115x** (1.091-1.144) |
+
+The final tree against ITS baseline (main 798c1782), paired CPU:
+
+| lane (per op) | main | this tree | ratio (band) |
+|---|---|---|---|
+| the materializer, medium (`root_cpu`) | 0.6047 ms | 0.3979 ms | **1.500x** (1.3960-1.5642) |
+| the document free, medium (`free_cpu`) | 23.0 us | 1.1 us | **20.127x** (17.3045-22.1163) |
+| parse + materialize + free (`ymat` cpu) | 1.8975 ms | 1.6867 ms | 1.125x (1.0671-1.1663) |
+| THE GENERATION LANE (`ylane` cpu) | 1.9969 ms | 1.7746 ms | **1.115x** (1.0734-1.1410) |
+| its serialize section (`ser_cpu`) — the control | 0.2352 ms | 0.2347 ms | 1.008x (0.9716-1.0291) |
+| parse + free, the tape never materialized (control) | 1.2377 ms | 1.2452 ms | 0.983x (0.9508-1.0602) |
+
+The heads (`ymat`):
+
+| shape | the materializer (`root_cpu`), main -> this tree | the document free (`free_cpu`), main -> this tree |
+|---|---|---|
+| deep-nesting | 0.2395 ms -> 0.2102 ms = 1.119x (1.1064-1.2182) | 1.7 us -> 9.4 us = 0.167x (0.1123-0.2291) |
+| scalar-heavy | 4.4610 ms -> 3.9727 ms = 1.122x (1.0876-1.1259) | 224.5 us -> 134.0 us = 1.580x (1.4378-1.8298) |
+| anchor-heavy | 5.7330 ms -> 5.8960 ms = 0.962x (0.9518-0.9995) | 71.9 us -> 65.3 us = 1.016x (1.0084-1.1306) |
+| wide-mapping | 10.2745 ms -> 8.2487 ms = 1.269x (1.2147-1.2982) | 455.8 us -> 4.0 us = 113.950x (108.5238-124.4202) |
+| block-heavy | 16.7803 ms -> 13.2704 ms = 1.264x (1.2603-1.2825) | 596.6 us -> 4.7 us = 117.368x (115.4602-193.2563) |
+
+The serialize control on the nine matrix shapes (`yser ser_cpu`, a serialize on one fixed tree, at one heap offset):
+
+| shape | serialize on one fixed tree (`ser_cpu`), main -> this tree | ratio (band) |
+|---|---|---|
+| block-heavy | 6.6806 ms -> 6.5028 ms | 1.029x (1.0100-1.0443) |
+| flow-json | 6.3720 ms -> 6.5562 ms | 0.959x (0.9479-0.9914) |
+| flow-single | 1.0584 ms -> 1.0745 ms | 0.986x (0.9777-0.9927) |
+| json-doc | 8.5883 ms -> 8.7772 ms | 0.972x (0.9710-0.9838) |
+| json-users | 12.2016 ms -> 12.4130 ms | 0.974x (0.9557-0.9884) |
+| scalar-heavy | 4.3449 ms -> 4.3346 ms | 0.983x (0.9735-1.0232) |
+| anchor-heavy | 3.3091 ms -> 3.3586 ms | 0.954x (0.9385-0.9982) |
+| deep-nesting | 0.1966 ms -> 0.1948 ms | 0.999x (0.8979-1.0105) |
+| wide-mapping | 3.1183 ms -> 3.0534 ms | 1.013x (0.9886-1.0434) |
+
+The matrix's own best-of emit loops (two single `--quick` runs, main then this tree; ryml's cells moved -8%..+15% between them, so only the yeptris column is readable here):
+
+| shape | yeptris emit loop, main (MB/s) | this tree | ratio |
+|---|---|---|---|
+| block-heavy | 743.07 | 743.38 | 1.000x |
+| flow-json | 435.69 | 448.58 | 1.030x |
+| flow-single | 397.36 | 412.37 | 1.038x |
+| json-doc | 1168.36 | 1159.70 | 0.993x |
+| json-users | 549.49 | 563.99 | 1.026x |
+| scalar-heavy | 970.93 | 942.71 | 0.971x |
+| anchor-heavy | 569.62 | 561.23 | 0.985x |
+| deep-nesting | 2154.71 | 2101.29 | 0.975x |
+| wide-mapping | 1346.91 | 1353.43 | 1.005x |
+
+### Gates
+- Byte parity on the rebased tree (main 798c1782 vs this tree): the
+  round-dir FNV gate (a full DOM dump + 13 serialize faces) over 1,974
+  files in the 10 corpus groups (the matrix corpora, the serialbench
+  fixtures, the libyaml snapshots, psych-pure, the fuzz seed corpora, the
+  pinned yaml-test-suite and JSONTestSuite) — every line identical — and
+  identical again through the same tool built with ASan + UBSan: zero
+  sanitizer reports.
+- Release ctest **855/855**; Debug + ASan + UBSan ctest **855/855** (the
+  855th is the new pin).
+- `leaks --atExit` on the generation lane x3 and once each on the
+  deep-nesting, wide-mapping, block-heavy, scalar-heavy and anchor-heavy
+  lanes: 0 leaks every time.
+- clang-format (LLVM 18 and 22) clean on the four files.
+- The UBSan gate earned its keep twice: `1ull << (len * 8)` at `len == 8`
+  in the memo's key (UB; a ZERO key on arm64, so every 8-byte span
+  false-hit the first one and inherited its tag and facts — the node dump
+  on the pin's document shows `k: ab<TAB>cdefg` emitted RAW where base and
+  the fixed tree emit `k: "ab\tcdefg"`), and then, in the first fix, a
+  table index past its end for a span over eight bytes. The Release parity
+  corpus passed on BOTH. `YTape.SpanMemoIsExactAtEightBytes` pins the
+  consequence: three 8-byte scalars of different tag, one the emitter must
+  quote, and 12-byte pairs that differ in their LAST byte only — the lazy
+  route against the EAGER build (the existing differential's two sides are
+  both lazy since #378 made it the default; the eager entry is the
+  oracle) plus the serialize bytes.
+
+### Verdict
+KEPT. The generation lane on the serialbench-c harness pair: 1.985 ->
+1.755 ms, **1.293x -> 1.142x behind ryml v0.7.2 in-pair** on the clean
+pair (four 15-round pairs across the session read 1.076x, 1.086x, 1.142x
+and 1.215x — the last under a concurrent sanitizer gate; the target of
+<= 1.15x is met on three of four and on the median of them). The
+materializer is 1.500x on medium.yaml and the document free leg 20x; the
+heads' materializer reads wide-mapping 1.269x, block-heavy 1.265x,
+scalar-heavy 1.122x, deep-nesting 1.119x, anchor-heavy flat (0.999x, the
+median over six heap offsets); the document free leg reads wide-mapping
+114x, block-heavy 117x, scalar-heavy 1.6x, anchor-heavy 1.02x, and
+deep-nesting 1.7 -> 9.4 us (below). The
+parse leg is untouched (the serialbench control 1.003x; the lane control
+0.983x, 0.951-1.060).
+
+**The serialize control is address-sensitive, and the row says so
+plainly.** The emit code is not touched and no arm on this baseline reads
+a bit cut F changes (every `plain_ok` read sits behind a `style == 1`
+guard). A heap-shift probe (`YEP_LANE_PAD`: a dummy block held before the
+first parse) moved the same binary pair's serialize section 0.85x-1.10x
+across five offsets on IDENTICAL node bytes. Two placement choices were
+made for it and are in the cut on principle, not as tunings: the arena is
+reserved AFTER the node block (every other builder's order), and a
+flow-rooted tape keeps the builders' own single-block sizing (the
+records cannot size its subtree). After both, the nine-shape control at
+one offset reads 0.954x-1.029x (median 0.983x) and the matrix's own
+best-of emit loops 0.971x-1.038x (median 1.000x) — ryml's own cells moved
+-8%..+15% between the two single matrix runs, so that table resolves
+nothing finer; the CI pair carries the column.
+
+### Four reverts on the way (the measure-and-revert law)
+- **The ungated memo: 0.708x on wide-mapping** (three pairs,
+  0.70-0.71: 8.68 -> 12.25 ms on the isolated replay; 400,001 nodes,
+  200,000 DISTINCT keys). A probe costs about what the walk costs on a
+  miss. -> the length gate, the miss-minus-hit balance, the stand-down.
+- **The per-span "is the memo live?" load: 4-5% on the shapes that repeat
+  nothing** (c6: wide-mapping 0.953x, 0.948-0.977; deep-nesting 0.957x;
+  block-heavy 0.960x; anchor-heavy 0.927x) — its latency sat in front of
+  the walk. -> the replay compiled twice; the copies hand off.
+- **A kind-counting pre-pass for the re-grow: anchor-heavy's lane
+  materializer 0.892x (0.890-0.921)** — a switch per word over the rest
+  of the tape (~640k words there, 1.39M on block-heavy), on a document
+  whose 50 MiB block sat below the size class where the over-reservation
+  it removed was dear. -> the tape's own node density prices the rest.
+- **`always_inline` on the arms: a wash** (the ablation: two copies with
+  the arms out of line — medium 0.995x, 0.935-1.009; wide-mapping 0.978x;
+  deep-nesting 1.000x). Dropped from the arms; it stays where it is
+  load-bearing (the replay's two copies: without it the optimizer folds
+  the wrappers back into ONE copy with a runtime flag).
+- **The ungated memo on two-byte keys: deep-nesting 0.978x** — the walk
+  is the probe's own price under four bytes.
+- **The first differentials: void** (the scratch tooling fault above).
+- **Wall time as an instrument: void** at this load (10-30x the CPU time
+  at the interactive QoS class); the serialbench pair waited for the
+  load to fall.
+
+### What remains (for whoever reopens this lane)
+- **emit/ — the flat-tape YAML serialize (the #1815 cut-1 twin).** The
+  generation lane materializes a tree only to walk it once. A
+  `yeptris_serialize` that walks the RECORDS (the arms this row already
+  decodes) and never builds the tree removes the whole phase from the
+  lane: ceiling = the materializer's remaining 0.40 ms = 18% of the lane
+  -> ~1.38 ms = 0.90x ryml. JSON's cut 1 measured 2.54x on its lane for
+  the same trade.
+- **scan/ — the facts walk's short-span kernel.** After the memo,
+  medium.yaml still pays ~0.18 ms of `plain_safe_walk` on UNIQUE spans
+  (its 17- and 20-byte values). The head + all-boring + exact passes
+  collapse into one word under 8 bytes and two under 16 IF the kernel may
+  read past the span: the caller knows the input window's end, so a
+  `yep_scan_scalar_facts_bounded(p, len, end, &plain_ok)` entry is the
+  shape. Not cut here: bytes->facts is scan/'s alone.
+- **memory/ — a reusable node slab.** The seed keeps a block's pages warm
+  only up to 32,704 nodes; block-heavy (640k nodes, 30 MB) re-faults its
+  whole node block every parse. A per-allocator parked block (one deep,
+  flushed where `leaks --atExit` sees a clean exit) is the structural
+  fix; allocation is memory/'s alone.
+- **parse/ — medium.yaml bails the fused block runner** (single-quoted
+  values are an engine-route shape): the parse leg is 1.13 ms = 62% of
+  the lane after this row. The runner owns wide-mapping at 10x ryml.
+- **Two dom-side facts from the emit front, verified in code, not cut**:
+  (a) the flow walker leaves `plain_ok` at 0 for its number/literal and
+  escaped-string arms (dom_on_flow_build) — every emit read of the bit
+  sits behind a plain-style guard, so what it costs is an emit-side
+  derive on flow PLAIN scalars; setting it at materialize time is the
+  same walk moved, unless the JSON grammar is trusted to imply it (a
+  scan/-owner call). Non-escaped flow strings are DQ-styled, where cut F
+  now leaves the bit 0 by design. (b) `json_clean` is set only by the
+  JSON builders; a YAML materialization would pay a scan per scalar for a
+  different face's gain.
+- **deep-nesting's document free leg** reads 1.7 -> 9.4 us (its
+  materializer 1.119x; net -20 us on materialize + free): the old 12.6
+  MiB block sat in the cheap large zone and the flow arm's length guess
+  adds a second block there.
