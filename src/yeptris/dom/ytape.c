@@ -714,7 +714,7 @@ int dom_from_ytape(yep_dom* d, const yep_ytape* t) {
  * compiles ONE copy with a runtime test instead. Returns 0 = the tape is
  * built, -1 = a builder refused, 1 = switch. */
 YEP_DOM_ARM static inline int yt_replay(yep_dom* d, const yep_ytape* t, uint32_t* at, int* sized_p,
-                                 const int memo) {
+                                        const int memo) {
     const uint64_t* w = t->w;
     const uint32_t count = t->count;
     uint32_t i = *at;
@@ -1031,11 +1031,13 @@ YEP_DOM_ARM static inline int yt_replay(yep_dom* d, const yep_ytape* t, uint32_t
     return i < count ? 1 : 0;
 }
 
-YEP_DOM_ARM static inline int yt_replay_memo(yep_dom* d, const yep_ytape* t, uint32_t* at, int* sized_p) {
+YEP_DOM_ARM static inline int yt_replay_memo(yep_dom* d, const yep_ytape* t, uint32_t* at,
+                                             int* sized_p) {
     return yt_replay(d, t, at, sized_p, 1);
 }
 
-YEP_DOM_ARM static inline int yt_replay_plain(yep_dom* d, const yep_ytape* t, uint32_t* at, int* sized_p) {
+YEP_DOM_ARM static inline int yt_replay_plain(yep_dom* d, const yep_ytape* t, uint32_t* at,
+                                              int* sized_p) {
     return yt_replay(d, t, at, sized_p, 0);
 }
 
