@@ -6,6 +6,15 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **build: the builder rejects ill-formed UTF-8 at the boundary (#1882, fixed by #1886)** — a scalar value, a mapping key or a bulk-builder slice carrying an overlong form, a lone continuation byte, a truncated sequence, a UTF-16 surrogate, a code point above U+10FFFF or a raw `FE`/`FF` was copied into the document, which then serialized to a stream yeptris itself refuses. The builder is the system boundary, so it validates there with the library's single validator: `yeptris_node_new_scalar` returns NULL, the insertion calls return their argument error, and `yeptris_document_build` returns `ERROR_ENCODING` with the document untouched. **A deliberate behaviour change at the API boundary** — callers that passed arbitrary bytes were already producing unreadable documents. Tag slices are intentionally not gated (the emitter percent-escapes tags, so they round-trip).
+- **build: the anchor and alias name boundary is the property charset and valid UTF-8 (#1888, fixed by #1889)** — `yeptris_node_set_anchor` and `yeptris_node_new_alias` accepted any bytes. An ill-formed or non-printable name produced a document that fails to re-parse; a name with a space **silently changed the tree** (`&a b` parses as the anchor `a`). Names now go through the parser's own name scan and the printable-charset validator, with the reason and the offending byte on the error channel.
+- **emit: the unwrap mode writes a content line break as a multi-line scalar (#1890)** — with `block_fold = 0` (or a negative `best_width`) a plain- or single-styled scalar whose content carries a line break was written flat, without the continuation indent: the output could not be parsed, and as the document root the value silently changed (`a\nb` came back as `a b`). Unwrapped now means no *width-driven* folding; a break that is in the data keeps its indent. The default and `block_fold = 1` paths are byte-identical to before.
+- **the engine compiles again under MSVC with warnings as errors (#1889)** — a narrowing in the node-block probe (C4244), a test local named `far` that the Windows headers define away as an empty macro, and four test narrowings (C4267). The v0.6.111 Python package's Windows CI, which builds the engine's tests to resolve the library, was blocked on these — which is why the Python package joins this line at `0.6.112.0`.
+
 ## [0.6.111] - 2026-12-13
 
 ### Security
