@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **emit: a builder-made scalar is never emitted in a style its code points cannot take (#1877, fixed by #1880)** — a value created through the builder with DEL or a C1 control was written raw in the plain, single-quoted, literal and folded styles and as a key, producing output that yeptris itself rejects. The printable-character table is now declared once (`encoding/encoding.h`) and read by both the validator and the scanner; such scalars take the double-quoted style with the correct escape.
 - **emit: the flow assembler clears its null-item flag after every sequence item (#1875)** — found by the parity gate inside the performance round.
+- **emit: a content CR forces the double-quoted style (#1881, fixed by #1885)** — a builder-made scalar containing a lone CR was emitted raw in single-quoted and single-line block styles: as a value the break folded to a space (silent data loss), as a key the output could not be parsed. Only the double-quoted `\r` escape preserves it; landed in this release after the changelog text was cut.
 
 ### Performance
 
