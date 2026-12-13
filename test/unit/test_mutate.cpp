@@ -664,3 +664,320 @@ TEST(Mutate, AnchorGrowthKeepsTheMutationTables) {
     EXPECT_EQ(yeptris_node_seq_count(root), 71u);
     yeptris_document_free(doc);
 }
+
+/* ---- #1882: the builder refuses ill-formed UTF-8 at the boundary --------- */
+
+namespace {
+
+/* Bytes from code-point-free hex, so no escape sequence can swallow the
+ * byte that follows it. */
+std::string bytes(std::initializer_list<int> xs) {
+    std::string s;
+    for (int x : xs) {
+        s += (char)(unsigned char)x;
+    }
+    return s;
+}
+
+/* Every ill-formed class of the validator's DFA, with the range edges of
+ * each. Each entry is the content handed to the builder — the ill-formed
+ * sequence sits INSIDE printable ASCII so the rejection cannot be a
+ * head-or-tail accident. */
+const struct {
+    const char* name;
+    std::string v;
+} kIllFormed[] = {
+    {"overlong 2-byte (C0 80)", bytes({0x61, 0xC0, 0x80, 0x62})},
+    {"overlong 2-byte (C1 BF)", bytes({0x61, 0xC1, 0xBF, 0x62})},
+    {"overlong 3-byte (E0 80 80)", bytes({0x61, 0xE0, 0x80, 0x80, 0x62})},
+    {"overlong 3-byte (E0 9F BF)", bytes({0x61, 0xE0, 0x9F, 0xBF, 0x62})},
+    {"overlong 4-byte (F0 80 80 80)", bytes({0x61, 0xF0, 0x80, 0x80, 0x80, 0x62})},
+    {"overlong 4-byte (F0 8F BF BF)", bytes({0x61, 0xF0, 0x8F, 0xBF, 0xBF, 0x62})},
+    {"lone continuation (80)", bytes({0x61, 0x80, 0x62})},
+    {"lone continuation (BF)", bytes({0x61, 0xBF, 0x62})},
+    {"truncated 2-byte at the tail", bytes({0x61, 0xC2})},
+    {"truncated 3-byte at the tail", bytes({0x61, 0xE2, 0x82})},
+    {"truncated 4-byte at the tail", bytes({0x61, 0xF0, 0x9F, 0x98})},
+    {"a continuation where ASCII sits", bytes({0x61, 0xE2, 0x28, 0xA1, 0x62})},
+    {"a surrogate (ED A0 80 = U+D800)", bytes({0x61, 0xED, 0xA0, 0x80, 0x62})},
+    {"a surrogate (ED AF BF = U+DBFF)", bytes({0x61, 0xED, 0xAF, 0xBF, 0x62})},
+    {"a surrogate (ED B0 80 = U+DC00)", bytes({0x61, 0xED, 0xB0, 0x80, 0x62})},
+    {"a surrogate (ED BF BF = U+DFFF)", bytes({0x61, 0xED, 0xBF, 0xBF, 0x62})},
+    {"above U+10FFFF (F4 90 80 80)", bytes({0x61, 0xF4, 0x90, 0x80, 0x80, 0x62})},
+    {"above U+10FFFF (F5 80 80 80)", bytes({0x61, 0xF5, 0x80, 0x80, 0x80, 0x62})},
+    {"above U+10FFFF (F7 BF BF BF)", bytes({0x61, 0xF7, 0xBF, 0xBF, 0xBF, 0x62})},
+    {"a raw FE", bytes({0x61, 0xFE, 0x62})},
+    {"a raw FF", bytes({0x61, 0xFF, 0x62})},
+    {"a lead byte FE at the head", bytes({0xFE, 0x62})},
+    {"a lead byte FF at the tail", bytes({0x61, 0xFF})},
+};
+
+/* The valid neighbours: well-formed, so the builder must ACCEPT them —
+ * including the code points OUTSIDE c-printable (DEL, the C0/C1 controls,
+ * the noncharacters), which are the emitter's to escape (#1877), and NEL
+ * and a mid-content BOM, which the emitter has stable spellings for. */
+const struct {
+    const char* name;
+    std::string v;
+} kWellFormed[] = {
+    {"ASCII", bytes({0x61, 0x62})},
+    {"an astral code point (U+1F600)", bytes({0x61, 0xF0, 0x9F, 0x98, 0x80, 0x62})},
+    {"a 4-byte emoji (U+1F389)", bytes({0xF0, 0x9F, 0x8E, 0x89})},
+    {"NEL (U+0085)", bytes({0x61, 0xC2, 0x85, 0x62})},
+    {"a BOM inside content", bytes({0x61, 0xEF, 0xBB, 0xBF, 0x62})},
+    {"NBSP (U+00A0)", bytes({0x61, 0xC2, 0xA0, 0x62})},
+    {"the 2-byte maximum (U+07FF)", bytes({0xDF, 0xBF})},
+    {"the 3-byte minimum (U+0800)", bytes({0xE0, 0xA0, 0x80})},
+    {"U+FFFD", bytes({0xEF, 0xBF, 0xBD})},
+    {"the maximum code point (U+10FFFF)", bytes({0xF4, 0x8F, 0xBF, 0xBF})},
+    {"DEL (well-formed, not c-printable)", bytes({0x61, 0x7F, 0x62})},
+    {"a C0 control (well-formed, not c-printable)", bytes({0x61, 0x01, 0x62})},
+    {"a C1 control (well-formed, not c-printable)", bytes({0x61, 0xC2, 0x81, 0x62})},
+    {"a noncharacter (U+FFFE)", bytes({0xEF, 0xBF, 0xBE})},
+    {"a noncharacter (U+FFFF)", bytes({0xEF, 0xBF, 0xBF})},
+    {"CR and LF and TAB", bytes({0x61, 0x0D, 0x0A, 0x09, 0x62})},
+    {"the empty value", std::string()},
+};
+
+const struct {
+    YeptrisScalarStyle style;
+    const char* name;
+} kBuildStyles[] = {
+    {YEPTRIS_STYLE_PLAIN, "plain"},          {YEPTRIS_STYLE_SINGLE_QUOTED, "single"},
+    {YEPTRIS_STYLE_DOUBLE_QUOTED, "double"}, {YEPTRIS_STYLE_LITERAL, "literal"},
+    {YEPTRIS_STYLE_FOLDED, "folded"},
+};
+
+/* One bulk-build attempt over a blob: the entry list is a mapping whose
+ * single value slice IS the whole blob. Returns the status; *out receives
+ * the document's serialization ("" when the build refused). */
+YeptrisStatus build_value(const std::string& blob, uint8_t style, std::string* out) {
+    std::vector<YeptrisBuildEntry> es;
+    es.push_back({YEPTRIS_BUILD_MAP, 0, 0, 0, 0});
+    es.push_back({YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, 0, 1}); /* key "k" */
+    es.push_back({YEPTRIS_BUILD_SCALAR, style, 0, 1, (uint32_t)blob.size()});
+    es.push_back({YEPTRIS_BUILD_END, 0, 0, 0, 0});
+    std::string full = std::string("k") + blob;
+    YeptrisDocument doc = yeptris_document_new();
+    YeptrisStatus st = yeptris_document_build(doc, es.data(), es.size(), full.data(), full.size());
+    if (st == YEPTRIS_OK) {
+        size_t len = 0;
+        char* s = yeptris_serialize(doc, &len);
+        out->assign(s ? s : "", s ? len : 0);
+        free(s);
+    } else {
+        out->clear();
+    }
+    yeptris_document_free(doc);
+    return st;
+}
+
+} // namespace
+
+/* The scalar constructor: no style can spell bytes that are not characters,
+ * so every requested style refuses them. */
+TEST(Build, IllFormedUtf8ScalarIsRejectedInEveryStyle) {
+    for (size_t c = 0; c < sizeof kIllFormed / sizeof kIllFormed[0]; c++) {
+        for (size_t s = 0; s < sizeof kBuildStyles / sizeof kBuildStyles[0]; s++) {
+            YeptrisDocument doc = yeptris_document_new();
+            ASSERT_NE(doc, nullptr);
+            YeptrisNode n = yeptris_node_new_scalar(doc, kIllFormed[c].v.data(),
+                                                    kIllFormed[c].v.size(), kBuildStyles[s].style);
+            /* nothing was created: the document is still empty */
+            const uint32_t count = yeptris_document_count(doc);
+            yeptris_document_free(doc);
+            EXPECT_EQ(n, nullptr) << kIllFormed[c].name << " / " << kBuildStyles[s].name;
+            EXPECT_EQ(count, 0u) << kIllFormed[c].name << " / " << kBuildStyles[s].name;
+        }
+    }
+}
+
+/* The error channel carries the reason, with the offending byte. */
+TEST(Build, IllFormedUtf8ReasonRidesTheErrorChannel) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    /* a lone continuation byte: the offending byte IS the ill-formed one
+     * (a truncated sequence reports the byte that broke it, one further) */
+    const std::string v = bytes({0x61, 0x80, 0x62});
+    YeptrisNode n = yeptris_node_new_scalar(doc, v.data(), v.size(), YEPTRIS_STYLE_PLAIN);
+    uint32_t line = 99;
+    uint32_t col = 99;
+    const char* msg = yeptris_last_error(&line, &col);
+    const std::string m = msg ? msg : "";
+    yeptris_document_free(doc);
+    EXPECT_EQ(n, nullptr);
+    EXPECT_NE(m.find("ill-formed UTF-8"), std::string::npos) << "channel says [" << m << "]";
+    EXPECT_NE(m.find("byte 1"), std::string::npos) << "channel says [" << m << "]";
+}
+
+/* The insertion calls: an ill-formed KEY is the documented argument error,
+ * and the mapping is left exactly as it was. */
+TEST(Build, IllFormedUtf8KeyIsRejectedAndTheMapIsUnchanged) {
+    for (size_t c = 0; c < sizeof kIllFormed / sizeof kIllFormed[0]; c++) {
+        YeptrisDocument doc = yeptris_document_new();
+        ASSERT_NE(doc, nullptr);
+        YeptrisNode root = yeptris_node_new_mapping(doc);
+        ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+        YeptrisNode v = yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN);
+        ASSERT_EQ(yeptris_node_map_add(root, "kept", 4, v), YEPTRIS_OK);
+        const std::string before = ser(doc);
+
+        const int add =
+            yeptris_node_map_add(root, kIllFormed[c].v.data(), kIllFormed[c].v.size(), v);
+        const int set =
+            yeptris_node_map_set(root, kIllFormed[c].v.data(), kIllFormed[c].v.size(), v);
+        const size_t pairs = yeptris_node_map_count(root);
+        const std::string after = ser(doc);
+        yeptris_document_free(doc);
+
+        EXPECT_EQ(add, YEPTRIS_ERROR_ARG) << kIllFormed[c].name;
+        EXPECT_EQ(set, YEPTRIS_ERROR_ARG) << kIllFormed[c].name;
+        EXPECT_EQ(pairs, 1u) << kIllFormed[c].name;
+        EXPECT_EQ(after, before) << kIllFormed[c].name;
+    }
+}
+
+/* The bulk builder: an ill-formed slice rejects the whole build with
+ * ERROR_ENCODING, in the value, key and tag positions, and the document is
+ * exactly as it was before the call. */
+TEST(Build, IllFormedUtf8SliceRejectsTheBulkBuild) {
+    for (size_t c = 0; c < sizeof kIllFormed / sizeof kIllFormed[0]; c++) {
+        const std::string v = kIllFormed[c].v;
+        /* (a) as the VALUE slice, in every style */
+        for (size_t s = 0; s < sizeof kBuildStyles / sizeof kBuildStyles[0]; s++) {
+            std::string out;
+            const YeptrisStatus st = build_value(v, (uint8_t)kBuildStyles[s].style, &out);
+            EXPECT_EQ(st, YEPTRIS_ERROR_ENCODING)
+                << kIllFormed[c].name << " / " << kBuildStyles[s].name;
+            EXPECT_TRUE(out.empty()) << kIllFormed[c].name << " / " << kBuildStyles[s].name;
+        }
+        /* (b) as the KEY slice */
+        std::vector<YeptrisBuildEntry> key_shape = {
+            {YEPTRIS_BUILD_MAP, 0, 0, 0, 0},
+            {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, 0, (uint32_t)v.size()},
+            {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, (uint32_t)v.size(), 1},
+            {YEPTRIS_BUILD_END, 0, 0, 0, 0},
+        };
+        const std::string blob = v + std::string("x");
+        YeptrisDocument empty = yeptris_document_new();
+        ASSERT_NE(empty, nullptr);
+        const YeptrisStatus st = yeptris_document_build(empty, key_shape.data(), key_shape.size(),
+                                                        blob.data(), blob.size());
+        const uint32_t count = yeptris_document_count(empty);
+        YeptrisNode root = count > 0 ? yeptris_document_root(empty, 0) : nullptr;
+        yeptris_document_free(empty);
+        EXPECT_EQ(st, YEPTRIS_ERROR_ENCODING) << kIllFormed[c].name;
+        EXPECT_EQ(count, 0u) << kIllFormed[c].name;
+        EXPECT_EQ(root, nullptr) << kIllFormed[c].name;
+    }
+}
+
+/* The gate is for CONTENT — the bytes the emitter must spell back inside the
+ * document. A TAG is not content: the emitter writes it in the verbatim form
+ * and percent-escapes what is not a URI byte, so an ill-formed tag slice
+ * builds a document yeptris itself reads back. Pinning that it is NOT
+ * rejected keeps the boundary of the contract visible, and keeps a later
+ * "fix" from breaking the dump face's tag path. */
+TEST(Build, AnIllFormedTagSliceIsContentFreeAndStillBuilds) {
+    const std::string bad = bytes({0xFF});
+    std::vector<YeptrisBuildEntry> es = {
+        {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, 1, 1}, /* "x" */
+        {YEPTRIS_BUILD_TAG, 0, 0, 0, 1},                      /* the ill-formed byte */
+    };
+    const std::string blob = bad + std::string("x");
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    const YeptrisStatus st =
+        yeptris_document_build(doc, es.data(), es.size(), blob.data(), blob.size());
+    size_t len = 0;
+    char* out = st == YEPTRIS_OK ? yeptris_serialize(doc, &len) : nullptr;
+    const std::string text(out ? out : "", out ? len : 0);
+    YeptrisStatus rst = YEPTRIS_OK;
+    YeptrisDocument back = out ? yeptris_parse(out, len, &rst) : nullptr;
+    const bool parsed = back != nullptr;
+    yeptris_document_free(back);
+    free(out);
+    yeptris_document_free(doc);
+    EXPECT_EQ(st, YEPTRIS_OK);
+    EXPECT_FALSE(text.empty());
+    EXPECT_TRUE(parsed) << "[" << text << "]";
+    /* the verbatim spelling, with the byte percent-escaped */
+    EXPECT_NE(text.find("!<%FF>"), std::string::npos) << "[" << text << "]";
+}
+
+/* The "document exactly as it was" guarantee, on a document that already
+ * holds a tree: a rejected build leaves the root, the pairs and the bytes
+ * untouched. */
+TEST(Build, RejectedBulkBuildLeavesTheDocumentAsItWas) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_map_add(root, "a", 1,
+                                   yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN)),
+              YEPTRIS_OK);
+    const std::string before = ser(doc);
+    const uint32_t count_before = yeptris_document_count(doc);
+
+    /* a well-formed first entry, then the ill-formed slice: the nodes the
+     * walk placed before the failure must not reach the document */
+    std::vector<YeptrisBuildEntry> es = {
+        {YEPTRIS_BUILD_SEQ, 0, 0, 0, 0},
+        {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, 0, 2},
+        {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, 2, 3},
+        {YEPTRIS_BUILD_END, 0, 0, 0, 0},
+    };
+    const std::string blob = std::string("ok") + bytes({0xF0, 0x9F, 0x98});
+    const YeptrisStatus st =
+        yeptris_document_build(doc, es.data(), es.size(), blob.data(), blob.size());
+    const std::string after = ser(doc);
+    const uint32_t count_after = yeptris_document_count(doc);
+    yeptris_document_free(doc);
+
+    EXPECT_EQ(st, YEPTRIS_ERROR_ENCODING);
+    EXPECT_EQ(count_after, count_before);
+    EXPECT_EQ(after, before);
+}
+
+/* The valid side: everything well-formed is accepted, in every style, and
+ * the document it builds re-parses to the same bytes. This is the guard
+ * against "fixing" the gate with the printable validator: DEL, the C0/C1
+ * controls and the noncharacters are NOT c-printable, and they are legal
+ * here — the emitter escapes them (#1877). */
+TEST(Build, WellFormedUtf8IsStillAccepted) {
+    for (size_t c = 0; c < sizeof kWellFormed / sizeof kWellFormed[0]; c++) {
+        for (size_t s = 0; s < sizeof kBuildStyles / sizeof kBuildStyles[0]; s++) {
+            YeptrisDocument doc = yeptris_document_new();
+            ASSERT_NE(doc, nullptr);
+            YeptrisNode n = yeptris_node_new_scalar(doc, kWellFormed[c].v.data(),
+                                                    kWellFormed[c].v.size(), kBuildStyles[s].style);
+            EXPECT_NE(n, nullptr) << kWellFormed[c].name << " / " << kBuildStyles[s].name;
+            yeptris_document_free(doc);
+
+            std::string out;
+            const YeptrisStatus st =
+                build_value(kWellFormed[c].v, (uint8_t)kBuildStyles[s].style, &out);
+            EXPECT_EQ(st, YEPTRIS_OK) << kWellFormed[c].name << " / " << kBuildStyles[s].name;
+            /* the built document is one yeptris itself accepts, and the
+             * value comes back byte-exact */
+            YeptrisStatus rst = YEPTRIS_OK;
+            YeptrisDocument back =
+                out.empty() ? nullptr : yeptris_parse(out.data(), out.size(), &rst);
+            std::string got;
+            if (back != nullptr) {
+                YeptrisNode broot = yeptris_document_root(back, 0);
+                YeptrisNode v = broot ? yeptris_node_map_get(broot, "k", 1) : nullptr;
+                size_t glen = 0;
+                const char* gp = v ? yeptris_node_value(v, &glen) : nullptr;
+                if (gp != nullptr) {
+                    got.assign(gp, glen);
+                }
+            }
+            yeptris_document_free(back);
+            EXPECT_TRUE(back != nullptr || out.empty())
+                << kWellFormed[c].name << " / " << kBuildStyles[s].name << " [" << out << "]";
+            EXPECT_EQ(got, kWellFormed[c].v)
+                << kWellFormed[c].name << " / " << kBuildStyles[s].name << " [" << out << "]";
+        }
+    }
+}
