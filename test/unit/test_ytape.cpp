@@ -449,3 +449,50 @@ TEST(YTape, SixteenMiBLineBailsToTheEngineRecorder) {
         }
     }
 }
+
+/* The replay's span memo keys a span by its EXACT bytes (dom.c). Its first
+ * version masked the low word with `1ull << (len * 8)` — a shift by 64 at
+ * exactly eight bytes: UB, and on arm64 a ZERO key, so every 8-byte span
+ * false-hit the first one and inherited its tag and facts. The UBSan gate
+ * caught the shift; this pins the consequence a shift check cannot: three
+ * 8-byte scalars of different tag (and one the emitter must quote), and
+ * 12- and 13-byte pairs that differ in their LAST byte only, through
+ * the lazy route against the EAGER build, whose generic builders carry no
+ * memo. */
+TEST(YTape, SpanMemoIsExactAtEightBytes) {
+    const char* doc = "12345678: 3.141592\nabcdefgh: 12345678\nlist:\n  - 3.141592\n  - abcdefgh\n"
+                      "  - 99999999\nk: ab\tcdefg\nj: abcdefg\n"
+                      /* past eight bytes: the second word carries the key
+                       * (the fix's first draft masked the low word with an
+                       * index past the table's end) */
+                      "123456789012: abcdefghijkl\nabcdefghijkl: 123456789012\n"
+                      /* the same eleven bytes and length, one last byte and
+                       * one tag apart: only an exact SECOND word tells them */
+                      "12345678901x: 123456789012\n123456789012: 12345678901x\n";
+    size_t len = strlen(doc);
+    YeptrisStatus st = YEPTRIS_OK, st2 = YEPTRIS_OK;
+    YeptrisDocument eager = yeptris_parse_eager_ex(doc, len, NULL, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(eager, nullptr);
+    YeptrisDocument lazy = yeptris_parse_ytape_ex(doc, len, NULL, &st2);
+    ASSERT_EQ(st2, YEPTRIS_OK);
+    ASSERT_NE(lazy, nullptr);
+    const yep_dom* a = yep_doc_dom((yeptris_document*)eager);
+    const yep_dom* b = yep_doc_dom((yeptris_document*)lazy);
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    EXPECT_TRUE(doms_equal(a, b)) << doc;
+    /* the fact bits ride the emission: a plain-unsafe span a false hit
+     * marked clean would write plain and re-parse differently */
+    size_t la = 0, lb = 0;
+    char* sa = yeptris_serialize(eager, &la);
+    char* sb = yeptris_serialize(lazy, &lb);
+    ASSERT_NE(sa, nullptr);
+    ASSERT_NE(sb, nullptr);
+    EXPECT_EQ(la, lb);
+    EXPECT_EQ(0, memcmp(sa, sb, la));
+    yeptris_free(sa);
+    yeptris_free(sb);
+    yeptris_document_free(eager);
+    yeptris_document_free(lazy);
+}
