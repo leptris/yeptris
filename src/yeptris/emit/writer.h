@@ -96,6 +96,15 @@ typedef struct yep_writer {
                                             gates per span (wr_span_ascii); -1 = not yet
                                             computed (yep_emit_run derives it once, shared
                                             dry/wet) */
+    /* The flow segment assembler (writer.c): a line segment of flow output
+     * gathered on yep_emit_run's stack and handed to wr_put in ONE put —
+     * the flow walks' per-token writes (quote, key, ": ", value) were
+     * 60-70% dispatch and primitive-call overhead. NULL = inactive (the
+     * marshal reader's writers never enter the YAML walk). Appended
+     * AFTER doc_ascii on purpose: the hot fields above keep main's exact
+     * offsets and cache-line layout. */
+    char* seg;
+    uint32_t seg_len;
 } yep_writer;
 
 typedef struct yep_emitter {
