@@ -1826,8 +1826,370 @@ static int key_written_over_limit(yep_writer* w, const yep_dnode* kn) {
     return est > 1024u;
 }
 
+/* ============================================================
+ * The flow segment assembler — the flow shapes' lane.
+ *
+ * The profile of every flow shape (flow-json, flow-single, json-users;
+ * PR #1847 left them at 0.43-0.47x ryml) was dispatch, not bytes: per
+ * token the general walk paid emit_node (an id lookup, the kind/flow
+ * ladder, a tag call and an anchor call that both return at once),
+ * emit_scalar, sc_route, emit_dq's loop and three writer primitives
+ * whose own bookkeeping (the reservation, the column, a memcpy CALL for
+ * a two-byte key) cost more than the bytes — 60-70% of the samples.
+ *
+ * So a flow collection gathers its bytes into ONE line segment on
+ * yep_emit_run's stack and hands the segment to wr_put in one put:
+ * separators, keys, ": ", values, brackets. The bytes are exactly the
+ * general walk's, by three laws:
+ *
+ *  1. A token the assembler writes itself is one whose general route is
+ *     PROVEN by its class (flow_tok below): the proof is spelled against
+ *     sc_route's arms and emit_dq's clean arm — anything not proven
+ *     declines.
+ *  2. A declining member FLUSHES the segment first and takes the very
+ *     general member writer (flow_member) — the reference path, not a
+ *     copy of it.
+ *  3. The segment never holds a break except the wrap's own ",\n", so
+ *     wr_put's column update is exact for the whole segment; the live
+ *     column between flushes is w->col + seg_len (pure-ASCII documents
+ *     only: bytes are columns there — a dirty document keeps the
+ *     general walk, whose column is priced in characters).
+ *
+ * Nested flow collections append to the SAME buffer (no per-level
+ * buffer, no flush at their close); the segment flushes at a wrap, when
+ * full, before a general write, and at the outermost collection's close.
+ * ============================================================ */
+
+#define YEP_FLOW_SEG_CAP 512u
+
+static void emit_flow(yep_emitter* em, uint32_t id);
+
+/* A plain token's byte classes + the two attention sets, one table:
+ *   01 a plain-token byte at any interior position
+ *   02 allowed as a plain token's FIRST byte (no leading '.')
+ *   04 an emit_dq attention byte (an escape arm's lead)
+ *   08 an alias-name byte that rides raw in flow context */
+#define YEP_FT_PLAIN 0x01u
+#define YEP_FT_FIRST 0x02u
+#define YEP_FT_DQATT 0x04u
+#define YEP_FT_ALIAS 0x08u
+
+/* [0-9A-Za-z_+.-]: none is a c-indicator, a blank, a break, ':' or '#',
+ * so plain_safe_walk's head switch takes its default arm and its interior
+ * scan rejects nothing — the span is plain-SAFE. Flow context's extra
+ * rule (sc_route's indicator loop: , [ ] { } " \ ' ! & * : ?) rejects
+ * none of them either, and every dq-forced sequence leads a high byte.
+ * So a span of this class routed style-plain is PLAIN in flow, raw. */
+static const uint8_t k_flow_tok[256] = {
+    0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04,
+    0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04,
+    0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x0b, 0x09, 0x00,
+    0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+    0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x00, 0x04, 0x00, 0x00, 0x0b,
+    0x00, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+    0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x04,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x0b, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+
+/* flow_tok's answers: the token's spelling in the segment. */
+enum { YEP_TOK_NONE = 0, YEP_TOK_PLAIN = 1, YEP_TOK_DQ = 2, YEP_TOK_ALIAS = 3 };
+
+/* The token a scalar (or alias) takes in the segment, or NONE:
+ *
+ *  PLAIN — an unpropertied style-plain scalar whose bytes are the plain
+ *          class: sc_route answers PLAIN (the proof at the table) and
+ *          emit_scalar writes the span raw (flow members never fold).
+ *  DQ    — an unpropertied style-double-quoted (or any) scalar with no
+ *          attention byte: sc_route's first arm answers DQ and emit_dq's
+ *          clean arm copies every byte between two quotes.
+ *  ALIAS — an alias whose name is plain-class: emit_alias_ex's flow
+ *          checks (wr_anchor_check's indicator set, the trailing ':')
+ *          reject none of it, so the name rides raw after '*'.
+ * A leading '-' needs a second byte (a lone dash is the dash
+ * indicator), and "---" is the document marker (quoted by the walk). */
+static int flow_tok(const yep_writer* w, const yep_dnode* n, yep_view* v) {
+    if (n->anchor.len != 0 || n->tag.len != 0) {
+        return YEP_TOK_NONE; /* properties write through emit_node */
+    }
+    if (n->kind == 3) {
+        *v = wv(w, n->value);
+        if (v->len == 0) {
+            return YEP_TOK_NONE;
+        }
+        for (uint32_t i = 0; i < v->len; i++) {
+            if ((k_flow_tok[(unsigned char)v->p[i]] & YEP_FT_ALIAS) == 0) {
+                return YEP_TOK_NONE;
+            }
+        }
+        return YEP_TOK_ALIAS;
+    }
+    if (n->kind != 0) {
+        return YEP_TOK_NONE;
+    }
+    *v = wv(w, n->value);
+    if (n->style == 3 || n->style == 0) {
+        if (v->len >= 16) {
+            return wr_dq_clean_run(v->p, v->len) == v->len ? YEP_TOK_DQ : YEP_TOK_NONE;
+        }
+        for (uint32_t i = 0; i < v->len; i++) {
+            if (k_flow_tok[(unsigned char)v->p[i]] & YEP_FT_DQATT) {
+                return YEP_TOK_NONE;
+            }
+        }
+        return YEP_TOK_DQ;
+    }
+    if (n->style != 1 || v->len == 0) {
+        return YEP_TOK_NONE;
+    }
+    const unsigned char* p = (const unsigned char*)v->p;
+    if (p[0] == '-') {
+        if (v->len == 1) {
+            return YEP_TOK_NONE;
+        }
+        if (v->len == 3 && p[1] == '-' && p[2] == '-') {
+            return YEP_TOK_NONE; /* the document marker */
+        }
+    } else if ((k_flow_tok[p[0]] & YEP_FT_FIRST) == 0) {
+        return YEP_TOK_NONE;
+    }
+    for (uint32_t i = 1; i < v->len; i++) {
+        if ((k_flow_tok[p[i]] & YEP_FT_PLAIN) == 0) {
+            return YEP_TOK_NONE;
+        }
+    }
+    return YEP_TOK_PLAIN;
+}
+
+/* The segment leaves through wr_put: one reservation, one column update
+ * (the update's own '\n' law prices the wrap's break inside the put). */
+static inline void seg_flush(yep_writer* w) {
+    uint32_t n = w->seg_len;
+    if (n != 0) {
+        w->seg_len = 0;
+        wr_put(w, w->seg, n);
+    }
+}
+
+static inline void seg_byte(yep_writer* w, char c) {
+    if (w->seg_len == YEP_FLOW_SEG_CAP) {
+        seg_flush(w);
+    }
+    w->seg[w->seg_len++] = c;
+}
+
+static inline void seg_lit2(yep_writer* w, char a, char b) {
+    if (w->seg_len + 2 > YEP_FLOW_SEG_CAP) {
+        seg_flush(w);
+    }
+    char* q = w->seg + w->seg_len;
+    q[0] = a;
+    q[1] = b;
+    w->seg_len += 2;
+}
+
+/* One token into the segment (its lead byte, its bytes, its trail
+ * byte). A token longer than the whole buffer goes out through the
+ * piecewise writes — the same bytes emit_dq / the plain route write. */
+static void seg_tok(yep_writer* w, const yep_view* v, int tok) {
+    uint32_t lead = tok == YEP_TOK_DQ ? 2u : (tok == YEP_TOK_ALIAS ? 1u : 0u);
+    if (v->len > YEP_FLOW_SEG_CAP - lead) {
+        seg_flush(w);
+        if (tok == YEP_TOK_DQ) {
+            wr_byte(w, '"');
+        } else if (tok == YEP_TOK_ALIAS) {
+            wr_byte(w, '*');
+        }
+        wr_put_nonl(w, v->p, v->len); /* the token classes carry no break */
+        if (tok == YEP_TOK_DQ) {
+            wr_byte(w, '"');
+        }
+        return;
+    }
+    if (w->seg_len + v->len + lead > YEP_FLOW_SEG_CAP) {
+        seg_flush(w);
+    }
+    char* q = w->seg + w->seg_len;
+    if (tok == YEP_TOK_DQ) {
+        *q++ = '"';
+    } else if (tok == YEP_TOK_ALIAS) {
+        *q++ = '*';
+    }
+    if (v->len > 0) {
+        memcpy(q, v->p, v->len);
+        q += v->len;
+    }
+    if (tok == YEP_TOK_DQ) {
+        *q++ = '"';
+    }
+    w->seg_len = (uint32_t)(q - w->seg);
+}
+
+/* The separator before every member but the first: ", " — or past
+ * best_width the break AFTER the previous value and the re-indent to
+ * the opening bracket's column (the 13B flow wrap, value boundaries
+ * only). The wrap's ",\n" closes the segment (the pad opens the next). */
+static void seg_sep(yep_writer* w, int flow_indent) {
+    if (w->best_width > 0 && w->col + (int)w->seg_len > w->best_width) {
+        seg_lit2(w, ',', '\n');
+        seg_flush(w);
+        if (flow_indent > 0) {
+            if ((uint32_t)flow_indent > YEP_FLOW_SEG_CAP) {
+                wr_indent(w, flow_indent); /* same bytes: the pad is spaces */
+                return;
+            }
+            memset(w->seg, ' ', (size_t)flow_indent);
+            w->seg_len = (uint32_t)flow_indent;
+        }
+        return;
+    }
+    seg_lit2(w, ',', ' ');
+}
+
+/* The general key/value separator behind a flow map's key (the JSON
+ * lanes' spellings included — the general walk serves them). */
+static void flow_key_sep(yep_emitter* em) {
+    yep_writer* w = &em->w;
+    if (w->json_pretty) {
+        wr_put(w, ": ", 2);
+    } else if (w->json_compact) {
+        wr_byte(w, ':');
+    } else {
+        wr_put(w, ": ", 2);
+    }
+}
+
+/* The general flow map member — the REFERENCE path: the explicit
+ * "? key : " form when the key cannot ride simple, else the key and its
+ * separator. The value follows through emit_node at the call site. */
+static void flow_member(yep_emitter* em, uint32_t child, int explicit_key) {
+    yep_writer* w = &em->w;
+    if (explicit_key) {
+        wr_put(w, "? ", 2);
+        emit_node(em, child, 0, 1);
+        /* a collection key is a nested flow collection: its bytes sit in
+           the segment — hand them over before the separator writes */
+        seg_flush(w);
+        wr_put(w, " : ", 3);
+        return;
+    }
+    emit_node(em, child, 0, 1);
+    seg_flush(w);
+    flow_key_sep(em);
+}
+
+static void emit_flow_asm(yep_emitter* em, uint32_t id) {
+    yep_writer* w = &em->w;
+    const yep_dom* d = em->doc->dom;
+    const yep_dnode* n = yep_dom_node(d, id);
+    int saved_flow = w->in_flow;
+    w->in_flow = 1;
+    if (n->tag.len > 0 || n->anchor.len > 0) {
+        seg_flush(w); /* the properties write ahead of the bracket */
+        if (n->tag.len > 0) {
+            emit_tag(w, n);
+        }
+        if (n->anchor.len > 0) {
+            emit_anchor_ex(em, n);
+        }
+    }
+    int map = (n->kind == 2);
+    seg_byte(w, map ? '{' : '[');
+    /* the wrap re-indents to the opening bracket's column: the live one */
+    int flow_indent = w->col + (int)w->seg_len;
+    uint32_t child = n->first_child;
+    uint32_t idx = 0;
+    while (child != UINT32_MAX) {
+        const yep_dnode* cn = yep_dom_node(d, child);
+        if (idx > 0) {
+            seg_sep(w, flow_indent);
+        }
+        if (map) {
+            uint32_t vid = cn->next_sibling;
+            yep_view kv;
+            int kt = flow_tok(w, cn, &kv);
+            if (kt == YEP_TOK_ALIAS) {
+                kt = YEP_TOK_NONE; /* a key is scalar: an alias key rides
+                                      the explicit form (kind != 0) */
+            }
+            if (kt == YEP_TOK_NONE) {
+                int explicit_key = cn->anchor.len > 0 || cn->tag.len > 0 || cn->kind != 0;
+                if (!explicit_key && key_written_over_limit(w, cn)) {
+                    /* the quoted render's span vs the simple-key law
+                     * (the general walk's comment) */
+                    explicit_key = 1;
+                }
+                seg_flush(w);
+                flow_member(em, child, explicit_key);
+            } else {
+                if (kv.len > 255 && key_written_over_limit(w, cn)) {
+                    /* a >1024-token key cannot ride simple (the general
+                     * walk's law): the explicit form carries it */
+                    seg_flush(w);
+                    flow_member(em, child, 1);
+                    kt = YEP_TOK_NONE;
+                } else {
+                    seg_tok(w, &kv, kt);
+                    seg_lit2(w, ':', ' ');
+                }
+            }
+            const yep_dnode* vn = yep_dom_node(d, vid);
+            if (vn != NULL) {
+                if (vn->kind == 1 || vn->kind == 2) {
+                    /* == emit_node for a collection inside flow context
+                     * (the catch-55 law: every nested collection renders
+                     * flow); it appends to the same segment */
+                    emit_flow(em, vid);
+                } else {
+                    yep_view vv;
+                    int vt = flow_tok(w, vn, &vv);
+                    if (vt != YEP_TOK_NONE) {
+                        seg_tok(w, &vv, vt);
+                    } else {
+                        seg_flush(w);
+                        emit_node(em, vid, 0, 0);
+                    }
+                }
+            }
+            /* the next member follows the VALUE (the general walk's step);
+               a key with no value ends the collection */
+            child = vn != NULL ? vn->next_sibling : vid;
+        } else {
+            yep_view vv;
+            int vt = flow_tok(w, cn, &vv);
+            if (vt != YEP_TOK_NONE) {
+                seg_tok(w, &vv, vt);
+            } else {
+                seg_flush(w);
+                w->flow_item = 1; /* a null item must ride '~' */
+                emit_node(em, child, 0, 0);
+                w->flow_item = 0;
+            }
+            child = cn->next_sibling;
+        }
+        idx++;
+    }
+    seg_byte(w, map ? '}' : ']');
+    if (saved_flow == 0) {
+        seg_flush(w); /* the outermost flow collection hands the line over
+                         — the block walks read w->last and w->col next */
+    }
+    w->in_flow = saved_flow;
+}
+
 static void emit_flow(yep_emitter* em, uint32_t id) {
     yep_writer* w = &em->w;
+    if (w->seg != NULL && !w->json && !w->canonical && w->doc_ascii == 1) {
+        emit_flow_asm(em, id);
+        return;
+    }
     int saved_flow = w->in_flow;
     w->in_flow = 1;
     const yep_dom* d = em->doc->dom;
@@ -1877,20 +2239,7 @@ static void emit_flow(yep_emitter* em, uint32_t id) {
                     explicit_key = 1;
                 }
             }
-            if (explicit_key) {
-                wr_put(w, "? ", 2);
-                emit_node(em, child, 0, 1);
-                wr_put(w, " : ", 3);
-            } else {
-                emit_node(em, child, 0, 1);
-                if (w->json_pretty) {
-                    wr_put(w, ": ", 2);
-                } else if (w->json_compact) {
-                    wr_byte(w, ':');
-                } else {
-                    wr_put(w, ": ", 2);
-                }
-            }
+            flow_member(em, child, explicit_key);
             emit_node(em, cn->next_sibling, 0, 0);
             child = cn->next_sibling;
             cn = yep_dom_node(d, child);
@@ -2690,6 +3039,9 @@ static void emit_json_node_p(yep_emitter* em, const yep_dnode* n) {
 size_t yep_emit_run(yep_emitter* em, int dry) {
     yep_writer* w = &em->w;
     const yep_dom* d = em->doc->dom;
+    /* the flow segment assembler's buffer: one line segment, shared by
+     * every nesting level of the pass (the assembler's own comment) */
+    char seg[YEP_FLOW_SEG_CAP];
     /* The doc-level purity fact (#1490's gate, hoisted): an all-ASCII
      * document keeps the byte arithmetic everywhere (the hot loops stay
      * byte-priced, no per-span scans); a multibyte document arms the
@@ -2717,6 +3069,8 @@ size_t yep_emit_run(yep_emitter* em, int dry) {
      * assignment per run covers every em.w init site (the ledger's
      * zero-every-field law). */
     w->skip_col = w->json && !w->json_pretty;
+    w->seg = seg;
+    w->seg_len = 0;
     yep_nametab_clear(&em->canon_names);
     if (w->json) {
         /* JSON has no multi-document streams and no document marker */
@@ -2779,6 +3133,8 @@ size_t yep_emit_run(yep_emitter* em, int dry) {
             wr_byte(w, '\n');
         }
         emit_node(em, d->docs[i], -2, 0); /* root content at column 0 */
+        seg_flush(w);                     /* belt and braces: the outermost flow collection
+                                             already handed its line over */
         if (w->last != '\n') {
             wr_byte(w, '\n');
         }
