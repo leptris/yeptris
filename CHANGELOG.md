@@ -6,6 +6,16 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **parse: a flow mapping's collection key takes its adjacent value whatever separation precedes the colon (#1870, fixed by #1871)** — when a flow mapping's key is a flow collection, yeptris recognized the adjacent value only with the colon glued to the collection's closer: with a space before it, `{[] :a}` lexed the colon into a plain scalar and emitted a stray empty entry, and the same for the anchored-key, tagged-key, anchored-value and tagged-value spellings, where YAML 1.2.2 ([148]/[149] — both `s-separate?` optional after a JSON-like key) requires the pair; libyaml and libfyaml strict 1.2 read it. Quoted JSON keys already read correctly, and the plain-key control (`{a :b}`, which [147]'s lookahead correctly forbids) is byte-for-byte unchanged. Found by the r433 round's six-seed replay; the comparator's context-blind claim branch that had been silently swallowing the anchored and tagged spellings is recorded, not tightened.
+
+### Changed
+
+- **fuzz_diff: the flow `?`/`#` glue soup carries behind four classifier seats (r433, 21 pins, the engine untouched)** — the adjacent-value helper is one SSOT fact at both nested-collection key slots, and the comparator's own battery finds (the tag-led member, the named tag, the glued `?` under the open pair) ride the same seats.
+
 ## [0.6.109] - 2026-12-13
 
 ### Fixed
