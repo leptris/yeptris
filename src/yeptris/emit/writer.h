@@ -71,10 +71,16 @@ typedef struct yep_writer {
     int oom;
     int bounded; /* #352: caller-owned fixed buffer — an oversized write
                     sets oom and keeps counting (the needed size falls
-                    out of the same pass); wr_grow is never called */
+                    out of the same pass); wr_grow is never called.
+                    * #1876: the law holds in EVERY write primitive — the
+                    * fused spans carry their own copy of the same test
+                    * (they bypass wr_reserve), and the terminator never
+                    * lands at or past p + cap */
     /* #739 lane 1: writable bytes guaranteed at w->p + w->len. The
      * grow/flush checks run once per refill instead of once per byte;
-     * 0 at run entry and whenever the guarantee lapses. */
+     * 0 at run entry and whenever the guarantee lapses. The bounded
+     * route holds one too (#1876): cap - len - 1, the room the law
+     * actually allows, so the bound is priced per refill, not per write. */
     size_t reserve;
     int in_flow;                         /* scalars inside flow collections: plain must drop
                                             ',', '[', ']', '{', '}' — flow terminators */
