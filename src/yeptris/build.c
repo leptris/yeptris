@@ -8,8 +8,11 @@
 
 #include <yeptris.h>
 
+#include "common/error.h"
+#include "common/simd_text.h"
 #include "doc.h"
 #include "dom/dom.h"
+#include "encoding/encoding.h"
 #include "memory/allocator.h"
 #include "resolve/resolver.h"
 
@@ -19,6 +22,82 @@ static yeptris_document* doc_of(YeptrisDocument handle) {
 
 static yeptris_node* node_of(YeptrisNode handle) {
     return (yeptris_node*)handle;
+}
+
+/* ---- the encoding gate (issue #1882) ------------------------------------
+ *
+ * The builder is the system boundary: the bytes handed to it are host
+ * input, and until now they went straight into a document that yeptris
+ * itself refused to read back — an overlong form, a lone continuation
+ * byte, a truncated sequence, a surrogate, a code point above U+10FFFF
+ * or a raw FE/FF serialized RAW (plain, or inside the quotes), and the
+ * re-parse died at status 4. YAML 1.2.2 §5.1 requires a processor to
+ * "only produce characters in this printable subset", with "characters
+ * outside this set presented using escape sequences" — and §5.2 defines
+ * every character as a code point written as one or more bytes of the
+ * stream's encoding. A byte sequence that spells no code point is not a
+ * character at all: there is nothing to print and nothing to escape, so
+ * the only answer is to refuse it here, where the caller still has it.
+ *
+ * ONE validator: yep_utf8_validate is the parser front-end's own check
+ * (parse.c's gate, the tape walk's span face, the CBOR decoder's text
+ * strings) — the same rule applied at the other boundary. Well-formedness
+ * ALONE: the charset half (c-printable) is the emitter's business, and a
+ * well-formed but non-printable code point is legal input that rides out
+ * as an escape (#1877 — DEL and the C1 controls are why this must not
+ * call yep_printable_validate).
+ *
+ * The reason lands on the error channel with the offending byte offset,
+ * the same shape the parse route writes for the same bytes.
+ *
+ * Content only: scalar values and mapping keys, the bytes the emitter must
+ * spell back inside the document. A TAG is not content — the emitter writes
+ * it in the verbatim form and percent-escapes what is not a URI byte
+ * (`!<a%FFb>`), so an ill-formed tag round-trips and is left alone (the
+ * bulk builder's TAG slice rides that path, and pinning its acceptance is
+ * part of the matrix). Props with no quoting syntax — an ANCHOR name — are
+ * a different hole: they are written raw and the document does not
+ * re-parse, but that is yeptris_node_set_anchor's boundary, not the
+ * builder's value/key contract this issue states.
+ *
+ * The gate's ASCII fast path is not a second validator: a span with no high
+ * byte is well-formed by construction (every byte below 0x80 is a one-byte
+ * sequence), so it answers from a SWAR sweep and never calls the DFA. That
+ * is the difference between in-band and out-of-band on the bulk builder's
+ * million-slice shapes (json-users: 1,000,005 entries over a 3.9 MB blob,
+ * all ASCII — 1M calls at ~6 ns each was +5% CPU on the whole lane, 8/8
+ * pairs). The verdict for any span that DOES carry a high byte stays
+ * yep_utf8_validate's, unchanged. Same gate shape as the validator's own
+ * START-state ASCII run and scan/'s fact sweeps. */
+static inline int build_span_ascii(const unsigned char* p, size_t len) {
+    size_t k = 0;
+    while (k + 8 <= len) {
+        uint64_t w;
+        memcpy(&w, p + k, 8);
+        if ((w & 0x8080808080808080ull) != 0) {
+            return 0;
+        }
+        k += 8;
+    }
+    for (; k < len; k++) {
+        if ((p[k] & 0x80u) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int build_utf8_ok(const unsigned char* p, size_t len, size_t base) {
+    if (build_span_ascii(p, len)) {
+        return 1;
+    }
+    size_t at = 0;
+    if (yep_utf8_validate(p, len, &at)) {
+        return 1;
+    }
+    yep_error_set(yep_error_tls(), YEP_ERR_ENCODING, 0, 0, base + at,
+                  "ill-formed UTF-8 at byte %zu in a value handed to the builder", base + at);
+    return 0;
 }
 
 YEPTRIS_API YeptrisDocument yeptris_document_new(void) {
@@ -86,12 +165,26 @@ YEPTRIS_API YeptrisNode yeptris_node_new_sequence(YeptrisDocument handle) {
 
 /* Memory: the value is copied into the document (nothing is borrowed
  * from the caller). Plain style types the copy through the resolver,
- * quoted styles force string — identical to parse-time typing. */
+ * quoted styles force string — identical to parse-time typing.
+ *
+ * Returns NULL when the handle is NULL, the style is out of range, or
+ * (#1882) the value is not well-formed UTF-8 — whatever style was
+ * requested, because no style can spell bytes that are not characters.
+ * The error channel carries the offending byte. */
 YEPTRIS_API YeptrisNode yeptris_node_new_scalar(YeptrisDocument handle, const char* value,
                                                 size_t len, YeptrisScalarStyle style) {
     yeptris_document* doc = doc_of(handle);
-    if (doc == NULL || (value == NULL && len > 0) || style < YEPTRIS_STYLE_PLAIN ||
-        style > YEPTRIS_STYLE_FOLDED) {
+    if (doc == NULL || (value == NULL && len > 0)) {
+        return NULL;
+    }
+    /* the encoding gate runs BEFORE the style check: an ill-formed value
+     * is refused whatever style was asked for (the check is one pass over
+     * the caller's span, ahead of the copy — a rejected value is never
+     * copied) */
+    if (!build_utf8_ok((const unsigned char*)value, len, 0)) {
+        return NULL;
+    }
+    if (style < YEPTRIS_STYLE_PLAIN || style > YEPTRIS_STYLE_FOLDED) {
         return NULL;
     }
     uint32_t id = yep_mut_scalar(doc->dom, value, len, (uint8_t)style);
@@ -124,6 +217,11 @@ YEPTRIS_API int yeptris_node_map_add(YeptrisNode handle, const char* key, size_t
     if (m == NULL || key == NULL || !same_doc(handle, value)) {
         return YEPTRIS_ERROR_ARG;
     }
+    /* #1882: a key is content the emitter must spell back — refuse the
+     * bytes the parser would refuse, before anything is linked */
+    if (!build_utf8_ok((const unsigned char*)key, key_len, 0)) {
+        return YEPTRIS_ERROR_ARG;
+    }
     return mut_status(yep_mut_map_add(m->doc->dom, m->id, key, key_len, node_of(value)->id));
 }
 
@@ -134,6 +232,9 @@ YEPTRIS_API int yeptris_node_map_set(YeptrisNode handle, const char* key, size_t
     yeptris_node* m = node_of(handle);
     if (m == NULL || key == NULL || !same_doc(handle, value)) {
         return YEPTRIS_ERROR_ARG;
+    }
+    if (!build_utf8_ok((const unsigned char*)key, key_len, 0)) {
+        return YEPTRIS_ERROR_ARG; /* #1882: the same gate as map_add */
     }
     return mut_status(yep_mut_map_set(m->doc->dom, m->id, key, key_len, node_of(value)->id));
 }
@@ -235,6 +336,14 @@ YEPTRIS_API YeptrisStatus yeptris_document_build(YeptrisDocument handle,
     if (st == NULL) {
         return YEPTRIS_ERROR_MEMORY;
     }
+    /* The blob-level fact of the encoding gate (#1882): a blob whose every
+     * byte is gate-safe ASCII cannot hold an ill-formed slice — one kernel
+     * pass answers for ALL of them, so the dump face's million-slice shapes
+     * pay a predictable branch per entry instead of a sweep (json-users:
+     * 1,000,005 entries over a 3.9 MB all-ASCII blob). A blob that does
+     * carry a high byte keeps the per-slice gate, which is the precise
+     * answer — this only short-circuits a case that cannot be wrong. */
+    const int blob_clean = blob_len > 0 && yep_text_active()->gate_scan(blob, blob_len) == 0;
     int depth = 0;
     uint32_t root = UINT32_MAX;
     uint32_t root_closed = 0;
@@ -258,6 +367,15 @@ YEPTRIS_API YeptrisStatus yeptris_document_build(YeptrisDocument handle,
         uint32_t id = UINT32_MAX; /* set by every arm that reaches the place; MSVC wants the init */
         switch (e->op) {
         case YEPTRIS_BUILD_SCALAR: {
+            /* #1882: the slice is content the emitter must spell back —
+             * the encoding gate runs before the copy, so a rejected build
+             * never places the node (and the root still links only on
+             * success: the document is exactly as it was) */
+            if (!blob_clean &&
+                !build_utf8_ok((const unsigned char*)blob + e->off, e->len, e->off)) {
+                rc = YEPTRIS_ERROR_ENCODING;
+                break;
+            }
             id = yep_mut_scalar(doc->dom, blob + e->off, e->len, e->style);
             if (id == UINT32_MAX) {
                 rc = YEPTRIS_ERROR_MEMORY;

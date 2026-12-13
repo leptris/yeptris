@@ -113,17 +113,29 @@ YEPTRIS_API YeptrisNode yeptris_node_new_sequence(YeptrisDocument doc);
 
 /* Memory: value copied (document lifetime). Plain style types the copy
  * through the schema resolver exactly like parse; quoted/block styles
- * force string. */
+ * force string.
+ *
+ * Returns NULL on a NULL document handle, an out-of-range style, or an
+ * ill-formed UTF-8 value (an overlong form, a lone continuation byte, a
+ * truncated sequence, a UTF-16 surrogate, a code point above U+10FFFF,
+ * raw FE/FF) — whatever the requested style, because no style can spell
+ * bytes that are not characters (YAML 1.2.2 §5.1-§5.2: output carries
+ * the printable subset, escaped where it must be — and an escape spells
+ * a code point). The reason and the offending byte offset ride
+ * yeptris_last_error(). A well-formed value is always accepted,
+ * including code points outside c-printable: the emitter escapes those. */
 YEPTRIS_API YeptrisNode yeptris_node_new_scalar(YeptrisDocument doc, const char* value, size_t len,
                                                 YeptrisScalarStyle style);
 
-/* YEPTRIS_OK, or ERROR_ARG (cross-document/detached misuse),
- * ERROR_MEMORY, ERROR_DEPTH, ERROR_PARSE (duplicate key). */
+/* YEPTRIS_OK, or ERROR_ARG (cross-document/detached misuse; an ill-formed
+ * UTF-8 key — the mapping is left exactly as it was, and the reason rides
+ * yeptris_last_error()), ERROR_MEMORY, ERROR_DEPTH, ERROR_PARSE
+ * (duplicate key). */
 YEPTRIS_API int yeptris_node_map_add(YeptrisNode map, const char* key, size_t key_len,
                                      YeptrisNode value);
 
 /* Replace-or-add: an existing key keeps its position and swaps the
- * value; a new key appends. */
+ * value; a new key appends. Statuses as yeptris_node_map_add. */
 YEPTRIS_API int yeptris_node_map_set(YeptrisNode map, const char* key, size_t key_len,
                                      YeptrisNode value);
 
@@ -174,7 +186,13 @@ _Static_assert(sizeof(YeptrisBuildEntry) == 12, "build entry layout pinned");
  * maps). Returns YEPTRIS_OK, ERROR_ARG (NULL inputs),
  * ERROR_PARSE (imbalanced walk: END on an empty stack, entries after
  * the root closed, an unclosed container, a dangling key, a bad op
- * or out-of-range slice), ERROR_DEPTH, or ERROR_MEMORY. */
+ * or out-of-range slice), ERROR_DEPTH, ERROR_MEMORY, or ERROR_ENCODING
+ * (#1882: a scalar value or key slice is not well-formed UTF-8 — the code
+ * the parse of such a document returns; the reason and the blob byte
+ * offset ride yeptris_last_error()). On EVERY error status the document is
+ * exactly as it was before the call: the root links only when the whole
+ * walk succeeded. A TAG slice is not content: the emitter spells a tag in
+ * the verbatim form with percent-escapes, so it is not gated. */
 YEPTRIS_API YeptrisStatus yeptris_document_build(YeptrisDocument doc,
                                                  const YeptrisBuildEntry* entries, size_t count,
                                                  const char* blob, size_t blob_len);
