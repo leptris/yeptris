@@ -31,24 +31,29 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.108 — live across all five runtimes** (C +
-ruby `0.6.108.0` + py `0.6.108.0` + rs `0.6.107`/ts `0.6.108`, registry-checked
-2026-12-12; the rs crate number trails the engine by one — release-plz
+
+**Latest release: v0.6.109 — live across all five runtimes** (C +
+ruby `0.6.109.0` + py `0.6.109.0` + rs `0.6.108`/ts `0.6.109`, registry-checked
+2026-12-13; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.108 engine, per ENGINE_REF). **v0.6.108** — the YAML write lane's
-materializer and walk, five byte-identical cuts: the one-pass emit facts
-in the materializer, the fused member's width-before-space test, the
-batched indent, the plain fold walk's width skip, and the DQ clean run
-gated at 16 B (#1846) — materializer **1.068x**, hot walk **1.122x**, the
-generation lane 1.044x; the shapes that had never been profiled moved
-the most — deep-nesting **2.99x** (lane 1.63x), scalar-heavy **1.72x**,
-json-doc **1.54x**, wide-mapping **1.38x** — and the emit head-to-head
-vs rapidyaml now reads deep-nesting 0.16 -> **0.67x**, scalar-heavy 0.33
--> **0.50x**, json-doc 0.64 -> **1.56x**, wide-mapping 1.55 -> **2.01x**;
-1,849 corpus files x 14 faces byte-identical. The previous cut:
-v0.6.107 — the YAML write's byte work (1.25x serialize, the ryml h2h
-0.76x -> 0.93x), the exported float printer, the splice carry
-(2026-12-04). The cut before it:
+v0.6.109 engine, per ENGINE_REF). **v0.6.109** — a correctness fix in the
+marshal reader's JSON face (#1863): a bignum of four 16-bit limbs past
+the int64 range (2^63 <= |v| < 2^64) was printed as a wrong number
+instead of the documented `YEPTRIS_ERROR_UNSUPPORTED`, so the Ruby
+binding's `JSON.dump` fell into it on every host without the native dump
+face (`2**63` came out as `-9223372036854775808`); the same arm negated
+`INT64_MIN`, undefined behaviour the nightly's `fuzz_marshal` leg
+flagged. The magnitude now accumulates unsigned, the representable range
+is checked per sign, and wide bignums fall back to the binding's own
+walk; the emitter and the CBOR reader were audited against the same
+boundary matrix. Since the previous cut the fuzz comparator also grew —
+six test-side rounds (r426-r431: the quoted LS/PS family behind a
+two-rung tracker and an escape spelling, the flow alias-name cut, a
+composition orchestrator, the UTF-16BE BOM/NEL lane) — and the nightly
+diff leg's replay red rate went from 5 of 6 seeds to 1 of 6. The previous
+cut:
+v0.6.108 — the YAML write lane's materializer and walk, five cuts
+(1.068x/2.99x; 2026-12-12). The cut before it:
 v0.6.104 — the glibc floor fix, the block carve and the batch API (three
 cuts 0.6.102-0.6.104, 2026-12-02). The cut before it:
 v0.6.101 — the r417 marshal-reader hardening (the length-scaled pre-pass
