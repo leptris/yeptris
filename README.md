@@ -32,28 +32,29 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.109 — live across all five runtimes** (C +
-ruby `0.6.109.0` + py `0.6.109.0` + rs `0.6.108`/ts `0.6.109`, registry-checked
+
+**Latest release: v0.6.110 — live across all five runtimes** (C +
+ruby `0.6.110.0` + py `0.6.110.0` + rs `0.6.109`/ts `0.6.110`, registry-checked
 2026-12-13; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.109 engine, per ENGINE_REF). **v0.6.109** — a correctness fix in the
-marshal reader's JSON face (#1863): a bignum of four 16-bit limbs past
-the int64 range (2^63 <= |v| < 2^64) was printed as a wrong number
-instead of the documented `YEPTRIS_ERROR_UNSUPPORTED`, so the Ruby
-binding's `JSON.dump` fell into it on every host without the native dump
-face (`2**63` came out as `-9223372036854775808`); the same arm negated
-`INT64_MIN`, undefined behaviour the nightly's `fuzz_marshal` leg
-flagged. The magnitude now accumulates unsigned, the representable range
-is checked per sign, and wide bignums fall back to the binding's own
-walk; the emitter and the CBOR reader were audited against the same
-boundary matrix. Since the previous cut the fuzz comparator also grew —
-six test-side rounds (r426-r431: the quoted LS/PS family behind a
-two-rung tracker and an escape spelling, the flow alias-name cut, a
-composition orchestrator, the UTF-16BE BOM/NEL lane) — and the nightly
-diff leg's replay red rate went from 5 of 6 seeds to 1 of 6. The previous
-cut:
-v0.6.108 — the YAML write lane's materializer and walk, five cuts
-(1.068x/2.99x; 2026-12-12). The cut before it:
+v0.6.110 engine, per ENGINE_REF). **v0.6.110** — a conformance fix in
+the flow mapping grammar (#1870): when a flow mapping's key is a flow
+collection, yeptris recognized the adjacent value only with the colon
+glued to the collection's closer — `{[] :a}` lexed the colon into a
+plain scalar and emitted a stray empty entry, and the same for the
+anchored-key, tagged-key, anchored-value and tagged-value spellings —
+where YAML 1.2.2 [148]/[149] make BOTH separations optional; libyaml
+and libfyaml strict 1.2 read the pair. Quoted keys already read
+correctly and the plain-key control (`{a :b}`) is byte-for-byte
+unchanged. The fix rides the frame's own just-closed fact — one law for
+glued, blank, tab, break and comment separation, the same one the
+quoted key's colon rides. Found by the r433 round's six-seed replay;
+the comparator's context-blind claim branch that had been silently
+swallowing the anchored and tagged spellings is recorded, not
+tightened. The previous cut:
+v0.6.109 — the marshal reader's bignum range (wide bignums fall back,
+INT64_MIN by name; pinned in the binding by yeptris-ruby#471;
+2026-12-13). The cut before it:
 v0.6.104 — the glibc floor fix, the block carve and the batch API (three
 cuts 0.6.102-0.6.104, 2026-12-02). The cut before it:
 v0.6.101 — the r417 marshal-reader hardening (the length-scaled pre-pass
