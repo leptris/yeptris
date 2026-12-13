@@ -352,7 +352,7 @@ struct ExactBuf {
     char* p;
     size_t cap;
     explicit ExactBuf(size_t n) : p((char*)malloc(n)), cap(n) {
-        memset(p, (char)0xAA, n);
+        memset(p, 0xAA, n); /* int 170: every byte becomes the sentinel */
     }
     ~ExactBuf() {
         free(p);
