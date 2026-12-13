@@ -6,6 +6,16 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **marshal: the JSON reader's bignum path stays in the int64 range (#1863, fixed by #1864)** — a bignum of four 16-bit limbs past the range (2^63 <= |v| < 2^64) was printed as a wrong number instead of the `YEPTRIS_ERROR_UNSUPPORTED` the API documents, so the Ruby binding's `JSON.dump` fell into it on every host without the native dump face (`{"id"=>2**63}` came out as `{"id":-9223372036854775808}`, no error raised); the same arm negated `INT64_MIN`, undefined behaviour that the nightly's `fuzz_marshal` leg flagged. The magnitude now accumulates unsigned, the representable range is checked per sign, and wide bignums fall back to the binding's own walk. Pinned by a boundary-matrix unit test and four corpus seeds; the emitter and the CBOR reader were audited against the same matrix and are clean.
+
+### Changed
+
+- **fuzz_diff: six comparator rounds (r426–r431), all test-side, the engine untouched** — the quoted LS/PS family carries behind a two-rung tracker and an escape spelling, the flow alias-name cut behind a shared per-site matcher, the per-site transform compositions behind one orchestrator, and the UTF-16BE BOM/NEL lane behind a builder and a plan; the nightly diff leg's replay red rate went from 5 of 6 seeds to 1 of 6.
+
 ## [0.6.108] - 2026-12-12
 
 ### Performance
