@@ -6,6 +6,22 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Security
+
+- **emit: `yeptris_serialize_into_trusted` no longer writes past an undersized caller buffer (#1876, fixed by #1878)** — the documented partial-document path (a too-small `cap` leaves a prefix in the buffer and returns the exact size needed) wrote beyond `buf + cap` on flow-shaped documents: the writer's bounded law was implemented only by the fused primitives, the raw ones copied straight on, and the terminator landed at `buf[wrote]`. The bound now lives in the one reservation primitive every non-fused write goes through, and a second latent hole — a stale reserve surviving an out-of-memory write — is closed with it. Present in every release since the API was added (#352). Every user of the trusted, sized-buffer or streaming emit routes should upgrade.
+
+### Fixed
+
+- **emit: a builder-made scalar is never emitted in a style its code points cannot take (#1877, fixed by #1880)** — a value created through the builder with DEL or a C1 control was written raw in the plain, single-quoted, literal and folded styles and as a key, producing output that yeptris itself rejects. The printable-character table is now declared once (`encoding/encoding.h`) and read by both the validator and the scanner; such scalars take the double-quoted style with the correct escape.
+- **emit: the flow assembler clears its null-item flag after every sequence item (#1875)** — found by the parity gate inside the performance round.
+
+### Performance
+
+- **the emit front against rapidyaml (#1875)** — the profile said dispatch, not bytes. Five cuts: the break-free span write, the flow segment assembler, the block member's anchored/alias/nested/empty arms with a node-pointer walk, the one-pass caller-buffer route (the exact-sizing dry pass is gone), and the assembler's own column pricing. Against rapidyaml v0.16.0 on the CI matrix: flow-json 0.44 -> **1.00x**, json-users 0.47 -> **1.03x**, anchor-heavy 0.57 -> **1.01x**, deep-nesting 0.67 -> **1.02x**, block-heavy 0.94 -> **1.31x**, json-doc 1.56 -> **2.56x**, wide-mapping 2.01 -> **2.03x**; the caller-buffer lanes 0.21-0.49x -> **0.52-2.04x**. Output byte-identical on 3,841 corpora across 13 faces.
+- **the generation lane against rapidyaml (#1879)** — the materializer's cost was two emit facts (61% of it), not the levers the ledger had assumed: fused replay arms with nodes built in registers (the materializer **1.500x**), an exact node reservation that keeps the node block under the `madvise` threshold (document free **20-117x**), a span memo keyed by exact bytes, and facts priced by style. The generation lane reads **1.29x -> 1.14x** behind rapidyaml v0.7.2 in-pair; wide-mapping 1.269x, block-heavy 1.265x, scalar-heavy 1.122x, deep-nesting 1.119x. Output byte-identical on 1,974 files.
+
 ## [0.6.110] - 2026-12-13
 
 ### Fixed
