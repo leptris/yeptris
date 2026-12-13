@@ -5044,3 +5044,269 @@ generation column read 1.476 ms (677 ips) in the base harness and 1.458
 ms (686 ips) in the cut harness — the cut tree reads 1.33x behind ryml
 in-pair against 1.36x before, the remainder being the parse leg the two
 libraries share at parity and the lazy materialization.
+
+## 2026-12-13 — the emit front against ryml: the break-free span write, the flow segment assembler, the block member's arms, the one-pass caller buffer (the flow shapes' lane) (WIN: the hot walk 2.28x flow-json, 2.20x json-users, 2.05x flow-single, 1.78x anchor-heavy, 1.64x json-doc, 1.52x deep-nesting, 1.40x block-heavy against main; the caller-buffer route 1.38-4.71x)
+
+The heads the #1846 row named: the flow shapes (flow-json 0.44x,
+flow-single 0.43x, json-users 0.47x, anchor-heavy 0.57x ryml v0.16.0 on
+the CI matrix) and the caller-buffer route, which paid the exact-sizing
+dry pass everywhere (into-buffer 0.21-0.49x).
+
+### The standing, and the instrument
+
+The CI pair (PR #1847's run 48813990155 against main's 47390270260) is
+the before column: block-heavy 405.32 MB/s (0.94x), flow-json 158.85
+(0.44x), flow-single 162.37 (0.43x), json-doc 554.83 (1.56x), json-users
+220.02 (0.47x), scalar-heavy 531.67 (0.50x), anchor-heavy 240.40
+(0.57x), deep-nesting 1080.71 (0.67x), wide-mapping 1086.53 (2.01x);
+into-buffer 212.62 / 77.93 / 79.59 / 261.36 / 106.99 / 270.48 / 109.58 /
+519.07 / 648.25 MB/s (0.49x / 0.22x / 0.21x / 0.74x / 0.23x / 0.25x /
+0.26x / 0.32x / 1.20x).
+
+The box ran at load 80-400 for the whole round (two other agents
+benchmarking on it), where wall time is 10-15x CPU time and carries no
+signal. Every A/B in this row is the **CPU-time median of interleaved
+pairs** (`getrusage`, the A/B order alternating per pair). The
+same-binary floor (one binary under two labels) read 0.957-1.061x on
+the medians with bands of about +-5%, and it is **lane-biased** —
+wide-mapping's floor median is 0.968x, json-doc's 0.957x, deep-nesting's
+1.061x. A per-cut median inside its lane's floor band is flat, and the
+product of such "flat" medians is not a measurement: the final table is
+ONE direct main-against-final run with a fresh floor run beside it.
+
+### The profile (per-PC leaf samples, `sample`; four shapes)
+
+| leaf | flow-json | scalar-heavy | anchor-heavy | deep-nesting |
+|---|---|---|---|---|
+| wr_put (+ the memcpy call) | 23.5% (+9.4%) | 31.7% (+6.7%) | 19% (+11.5%) | 14% (+4%) |
+| emit_node self (the inlined walk bodies) | 21.5% | 17.7% | 32% | 40% |
+| emit_scalar self | 9.6% | 12.7% | 8% | 7.7% |
+| sc_route (+ plain_safe_walk) | 11.3% (+4.0%) | 11.6% | 4% | 5.3% |
+| emit_dq | 13.2% | — | — | — |
+| emit_anchor_ex / emit_tag (both return at once) | 5.7% | 3.9% | 12.5% | 6.3% |
+| wr_indent (+ the memset call) | — | — | 5% | 19.2% |
+| key_written_over_limit | 2.1% | — | 2.8% | 4.7% |
+
+Not byte work. **Per-node dispatch** (the node ladder, the two guard
+calls, the route derivation, the key-limit probe) is 40-55% of every
+shape and **writer-primitive call overhead** another 25-40%. Three
+specifics:
+
+- `wr_put`'s column update walked EVERY span backward for the last
+  `'\n'`, once per put — and the hot YAML write is a stream of 2-70-byte
+  puts.
+- every put of up to 16 bytes was a `memcpy` CALL (7-10% of the
+  samples); every indent a `memset` CALL.
+- a flow document's plain scalars carry `plain_ok = 0` — the JSON-class
+  flow walker sets `no_exotic` but not the plain fact — so `sc_route`
+  re-derived plain-safety per plain flow scalar on every serialize (4%
+  of flow-json).
+
+### The cuts (each measured alone, interleaved pairs, Release + thin LTO)
+
+- **A — the break-free span write** (`writer.c`). `wr_put` is split
+  into its write half and the bookkeeping; `wr_put_nonl` is the put for
+  a span PROVEN to carry no break (a plain-safe scalar, a
+  double-quoted clean run, a literal body line), where on a pure-ASCII
+  document the column is arithmetic. The write half copies spans of up
+  to 16 bytes inline (#1815 cut 3's law, applied to the YAML walk);
+  `emit_literal` writes its body in lines instead of one `wr_byte` per
+  byte.
+- **B — the flow segment assembler** (`writer.c`, `writer.h`). A flow
+  collection gathers its bytes into ONE line segment on
+  `yep_emit_run`'s stack and hands it to the writer in a single put.
+  Three laws keep the bytes the general walk's: a token the assembler
+  writes itself is one whose general route is PROVEN by its class
+  (`flow_tok`: plain-class bytes are plain-safe and carry no flow
+  indicator; a double-quoted span with no attention byte copies whole;
+  an alias name of that class rides raw) — anything unproven declines;
+  a declining member flushes the segment and takes the very general
+  member writer, not a copy of it; and the segment never holds a break
+  but the wrap's own `",\n"`, so the column is exact for the whole put
+  (pure-ASCII documents only — bytes are columns there; a dirty
+  document keeps the general walk). Nested collections append to the
+  same buffer.
+- **C — the block member's arms, the walk's node pointers, the item
+  line** (`writer.c`). The member gained arms for an anchored plain
+  value (`k: &a v`), an alias value (`k: *a`), a nested collection's
+  line (`k:\n<pad>`) and an inline empty one (`k: []`) — in their own
+  branch, taken only when the value is not a plain-scalar candidate.
+  The walks carry the nodes they already looked up
+  (`emit_node_p`/`emit_block_map_n`/`emit_block_seq_n`/`emit_flow_n`);
+  a sequence's scalar item line (`- value`, or the bare dash) is one
+  write; one reservation law (`fused_room`) serves every fused write.
+- **D — the one-pass caller-buffer route** (`emit.c`, `writer.h`,
+  `writer.c`). `yeptris_serialize_into` writes ONCE into a scratch the
+  document's allocator owns (#904 item 3) and copies across when the
+  caller's buffer holds the bytes; the contract holds by construction
+  (a too-small buffer is never touched, the exact size falls out of the
+  same pass). `wr_grow` gained the owned-scratch branch; every other
+  route keeps the raw-realloc law. The size query keeps the dry pass
+  with no memo and no allocation.
+- **E — the assembler's own flush, and the fold walk's entry skip**
+  (`writer.c`). The segment's flush prices its column arithmetically
+  (it holds a break only as the wrap's trailing byte — `wr_put`'s
+  update walked the whole 60-80-byte segment for it); and
+  `emit_plain_folded` skips the prefix below the width at ENTRY — the
+  first fold needs a whole width of run, the arithmetic the post-fold
+  skip already used.
+
+| cut | flow-json | flow-single | json-users | json-doc | anchor-heavy | scalar-heavy | block-heavy | wide-mapping | deep-nesting |
+|---|---|---|---|---|---|---|---|---|---|
+| A (main -> c1) the break-free span write | **1.106x** (1.050-1.133) | **1.076x** (1.035-1.130) | **1.070x** (1.042-1.110) | **1.068x** (1.031-1.097) | **1.069x** (1.041-1.125) | **1.361x** (1.206-1.505) | **1.160x** (1.107-1.184) | **0.979x** (0.920-1.015) | **1.059x** (1.004-1.204) |
+| B (c1 -> c2) the flow segment assembler | **1.508x** (1.476-1.576) | **1.586x** (1.476-1.683) | **1.857x** (1.810-1.958) | **1.404x** (1.336-1.528) | **1.004x** (0.957-1.058) | **1.003x** (0.953-1.119) | **0.999x** (0.967-1.068) | **1.004x** (0.968-1.039) | **0.991x** (0.926-1.088) |
+| C (c2 -> c4) the member arms, node pointers, item line | **1.067x** (1.028-1.085) | **1.058x** (0.999-1.098) | **1.091x** (1.040-1.269) | **1.022x** (0.979-1.078) | **1.638x** (1.604-1.688) | **0.970x** (0.936-1.067) | **1.269x** (1.200-1.309) | **1.001x** (0.925-1.046) | **1.398x** (1.312-1.448) |
+| D (c4 -> c5) the one-pass caller buffer — the caller-buffer route | **1.838x** (1.791-1.874) | **1.910x** (1.768-1.974) | **1.650x** (1.550-1.801) | **1.467x** (1.354-1.488) | **1.543x** (1.427-1.625) | **1.339x** (1.290-1.436) | **1.304x** (1.287-1.394) | **1.429x** (1.389-1.529) | **1.512x** (1.386-1.750) |
+| E (c5 -> c7) the assembler's flush + the entry skip | **1.266x** (1.156-1.297) | **1.093x** (1.057-1.158) | **0.999x** (0.971-1.067) | **1.075x** (1.035-1.140) | **1.026x** (0.965-1.089) | **1.069x** (0.993-1.109) | **1.015x** (0.946-1.058) | **0.996x** (0.955-1.035) | **1.005x** (0.917-1.079) |
+
+D and E were measured on snapshots that still carried a quoted-value arm
+(reverted below); their margins are an order of magnitude above the
+layout effects that arm produced, and the direct final run below is the
+referee.
+
+Bands: A — scalar-heavy 1.206-1.505, block-heavy 1.107-1.184, flow-json
+1.050-1.133, the rest 1.03-1.13 except wide-mapping (0.920-1.015; its
+floor reads 0.968x). B — json-users 1.810-1.958, flow-single
+1.476-1.683, flow-json 1.476-1.576, json-doc 1.336-1.529. C —
+anchor-heavy 1.604-1.689, deep-nesting 1.312-1.448, block-heavy
+1.200-1.309, scalar-heavy 0.936-1.067. D — flow-single 1.768-1.974,
+flow-json 1.791-1.874, json-users 1.550-1.801, the rest 1.29-1.75. E —
+flow-json 1.156-1.297, flow-single 1.057-1.158, scalar-heavy
+0.993-1.109, json-doc 1.035-1.140, wide-mapping 0.955-1.035.
+
+### The lanes after (the final tree against main, one direct run)
+
+| shape | serialize: main ms | this tree ms | ratio (band) | x ryml: before -> after | into-buffer: main ms | this tree ms | ratio (band) | x ryml: before -> after |
+|---|---|---|---|---|---|---|---|---|
+| block-heavy | 11.4516 | 8.2690 | **1.395x** (1.340-1.480) (floor 1.002x) | 0.94x -> **1.31x** | 21.5560 | 8.8007 | **2.449x** (2.167-2.747) | 0.49x -> **1.20x** |
+| flow-json | 16.3177 | 7.1605 | **2.284x** (2.155-2.403) (floor 0.971x) | 0.44x -> **1.00x** | 33.8451 | 7.0441 | **4.707x** (4.329-5.215) | 0.22x -> **1.04x** |
+| flow-single | 2.3763 | 1.1703 | **2.046x** (1.823-2.183) | 0.43x -> **0.88x** | 4.9139 | 1.1553 | **4.253x** (4.129-4.583) | 0.21x -> **0.89x** |
+| json-doc | 19.3434 | 11.8104 | **1.641x** (1.336-1.749) (floor 1.021x) | 1.56x -> **2.56x** | 40.2600 | 14.3227 | **2.760x** (2.598-2.974) | 0.74x -> **2.04x** |
+| json-users | 34.2648 | 15.5668 | **2.201x** (2.053-2.280) | 0.47x -> **1.03x** | 70.2580 | 17.1027 | **4.024x** (3.925-4.279) | 0.23x -> **0.93x** |
+| scalar-heavy | 7.5946 | 5.8234 | **1.306x** (1.173-1.420) (floor 1.014x) | 0.50x -> **0.65x** | 14.8587 | 7.1613 | **2.068x** (1.727-2.176) | 0.25x -> **0.52x** |
+| anchor-heavy | 6.6162 | 3.7527 | **1.775x** (1.691-1.893) | 0.57x -> **1.01x** | 13.9059 | 3.8921 | **3.527x** (3.240-3.949) | 0.26x -> **0.92x** |
+| deep-nesting | 0.2764 | 0.1833 | **1.523x** (1.298-1.674) | 0.67x -> **1.02x** | 0.6213 | 0.2032 | **3.049x** (2.647-3.255) | 0.32x -> **0.98x** |
+| wide-mapping | 3.2722 | 3.2749 | **1.008x** (0.911-1.067) (floor 0.997x) | 2.01x -> **2.03x** | 5.0862 | 3.6907 | **1.380x** (1.340-1.497) | 1.20x -> **1.66x** |
+| *medium.yaml (205 KB, the earlier rounds' referee)* | 0.2801 | 0.2388 | **1.141x** (1.097-1.306) | | | | | |
+
+The ratios against ryml carry the CI column's own ratios by the local
+CPU-time ratio; the same-commit CI bench pair on the PR is the referee
+that confirms them.
+
+### Three reverts on the way (the measure-and-revert law)
+
+- **C's first shape — one arm switch on the hot path**: dispatching
+  every member through the arm selector read wide-mapping **0.852x**
+  (0.829-0.882) against the tree without it. The plain member is that
+  shape's whole walk — ~100 cycles a member — and five extra
+  well-predicted tests were 15% of it. The plain arm is untouched now;
+  the new arms run only when the value is not a plain-scalar candidate.
+- **a fused dash line in `emit_block_seq`** (E's first shape): c5 -> c6
+  read wide-mapping **0.947x** (0.921-0.970) — a shape that never runs a
+  sequence; the function had just grown, and layout moved. Isolated, the
+  variant WITHOUT it kept the whole flow-json gain (1.267x against
+  1.264x): the dash line bought nothing. Reverted; the segment's flush
+  is the cut.
+- **a double-quoted member arm** (`k: "v"` with no attention byte, in
+  the off-path branch): FLAT on its own targets (scalar-heavy 1.005x,
+  block-heavy 0.980x) and, isolated against the tree without it,
+  **flow-json 0.942x (0.936-0.991)**, flow-single 0.967x — a shape that
+  never calls the function the arm lives in. Layout again. Reverted. The
+  gate caught two slips in it on the way — the closing quote stored
+  before the cursor passed the value, then a byte count that priced the
+  blank and two quotes as four.
+
+The lesson all three carry: on these loops a code-size change in a
+neighbouring function is worth ±5-15%, so a cut is kept only when its
+gain survives a direct isolation and no lane's band sits wholly below
+its floor.
+
+### Faults the gates caught before any number was kept
+
+- B v1: the map loop stepped to the VALUE's id instead of its
+  `next_sibling` — every value re-emitted as a key.
+- B v2: the explicit `"? key : "` member wrote its separator while a
+  collection key's bytes still sat in the segment — five libyaml
+  snapshots diverged (4FJ6, 9MMW, M2N8#2, SBG9, X38W).
+- C: a SEGFAULT — the item line cast its content column to `uint32`,
+  and with `best_indent: 4` a sequence value at its key's column reaches
+  the walk with a NEGATIVE one (the general body survives it because
+  `wr_indent` ignores non-positive depths). The realworld suite under
+  the indent-4/width-40 face.
+- B, again — and this one only the UNIT SUITE could see: the assembler
+  wrote a flow-sequence token item without the general walk's clearing
+  store for `flow_item`, so `[? [a]]` round-tripped `[{? [a] : ~}]` for
+  want of `[{? [a] : }]` (
+  `Parse.FlowExplicitKeyWithoutColonKeepsItsKey`, 853/854 on both the
+  Release and the sanitizer runs). None of the 3,841 parity files
+  carries an explicit flow key with an empty plain value inside a
+  sequence.
+- D (a review pass): the size-query path returned without freeing the
+  canonical anchor table.
+
+### The matrix and the serialbench-c harness pair
+
+The in-repo matrix (`bench_matrix`, ryml v0.16.0; two `--quick` runs — the base engine relinked into the same objects, then the final tree — under a wall kill, from the round dir, load 113-170 from the other agents' runs) fell across a load burst: ryml's own emit cells collapsed to 25-118 MB/s against their CI 355-1,625, and the two runs landed under different load. By the cut-4 precedent those cells are void and are not evidence; the same-commit CI bench pair on the PR is the matrix referee, and the interleaved-pair tables above are this row's instrument.
+
+The serialbench-c harness pair (ryml v0.7.2; two harness binaries that differ only in the engine archive; the owner's fixtures read-only; 25 alternating rounds on medium.yaml, load 117-160): yeptris generation 2.589 ms (386.2 ips) -> 2.553 ms (391.7 ips) = **1.014x** (a first 15-round pass read 1.009x); parsing, the control, 1.341 -> 1.359 ms = 0.987x (that pass read 1.082x — the pair's resolution under this load); ryml's own generation column read 2.348 ms (425.8 ips) in the base harness and 2.522 ms (396.5 ips) in the cut harness, so the tree reads 1.10x behind ryml in-pair before and 1.01x after. The generation lane is parse-dominated — its serialize leg is about an eighth of it — so the hot walk's 1.141x on the same file (the table above) is what this pair can see of it.
+
+### Gates
+
+- Byte parity: the FNV gate (a full DOM dump + 13 serialize faces) over **3,841 files in 454 groups** — the ten matrix corpora, medium/large.yaml, the libyaml snapshot corpus, psych-pure, the yaml-test-suite sources, the fuzz seed corpora — every line identical, main against the final tree; and identical again through the same tool built with **ASan + UBSan** (2,891 lines, zero sanitizer output; one fuzz seed excluded by name — `deep-value-chain.bin`, the pre-existing Debug-ASan stack overflow in the engine's recursive parse that the #1846 row documents).
+- Release ctest **854/854**; Debug + ASan + UBSan ctest **854/854** (the unit suite is what caught the assembler's `flow_item` leak — the last fault above).
+- `leaks --atExit`: **0 leaks** on the caller-buffer lane (json-users), two serialize lanes (flow-json, anchor-heavy), a probe that walks every caller-buffer exit path (the size query plain and canonical, the fitting copy, the too-small buffer, the trusted fit and overflow) on the realworld suite, and the CLI (`yeptris dump` on anchor-heavy).
+- clang-format 22 clean on the three files; warning-clean (Release + thin LTO).
+- The instrument's own floor beside the final run: 0.997x wide-mapping, 1.021x json-doc, 1.002x block-heavy, 0.971x flow-json, 1.014x scalar-heavy.
+
+### Verdict
+
+KEPT. Against main, one direct run: the hot walk is 2.284x on flow-json, 2.201x on json-users, 2.046x on flow-single, 1.775x on anchor-heavy, 1.642x on json-doc, 1.523x on deep-nesting, 1.395x on block-heavy, 1.306x on scalar-heavy and 1.141x on medium.yaml; wide-mapping is flat (1.008x beside a 0.997x same-binary floor). Carried by the CI column's own ratios: block-heavy 0.94 -> 1.31x ryml, flow-json 0.44 -> 1.00x, json-users 0.47 -> 1.03x, anchor-heavy 0.57 -> 1.01x, deep-nesting 0.67 -> 1.02x, json-doc 1.56 -> 2.56x, wide-mapping 2.01 -> 2.03x. Six of the seven losing serialize lanes clear the 0.90x bar or reach parity; flow-single lands at 0.88x (its band 0.78-0.94x) and scalar-heavy at 0.65x, both carried below with their levers. The caller-buffer route is 1.38-4.71x on every lane (into-buffer 0.21-0.49x ryml -> 0.52-2.04x). The must-holds hold: json-doc 2.56x (bar >= 1.5x), wide-mapping 2.03x (bar >= 1.9x), block-heavy 1.31x (bar >= 0.92x). The lane the earlier rounds referee on, medium.yaml, reads 1.141x (1.097-1.306) on the hot walk and 2.076x through the caller buffer.
+
+### What remains (for whoever reopens this lane)
+
+- **scalar-heavy (0.65x ryml)**: the fold-possible members
+  still take the general body (the node ladder, two guard calls,
+  `sc_route`, then the fold walk) — ~14 calls for a line the member arm
+  writes in one. The fused line head for them is WRITTEN
+  (`patch8.py` in the round dir) and was not applied: it adds code to
+  `emit_block_map_n`, the function whose layout cost wide-mapping 5-15%
+  three times in one session. It needs a layout-neutral home.
+- **flow-single (0.88x)**: per token the assembler still
+  scans a double-quoted span for attention bytes because YAML-parsed
+  scalars carry `json_clean = 0` — a dom-side fact (below) removes the
+  scan; a short `key": ` single store is the next emit-side lever.
+- **deep-nesting (1.02x)**: the per-level recursion
+  (`emit_node_p` -> `emit_block_map_n` -> the fused write) against
+  ryml's flat loop.
+- **The `sc_dec` memo is dead code**: after cut D no route allocates it.
+  Its removal is a cleanup for its own change.
+
+### Handoffs (found this round, outside this front's files — not fixed)
+
+- **A HEAP OVERFLOW IN `yeptris_serialize_into_trusted` (pre-existing;
+  reproduces on v0.6.110).** With an undersized cap the route writes
+  PAST the caller's buffer: a guard-page probe (`trusted_guard.c`,
+  round dir) faults on both main and this tree at `cap = need / 2`.
+  Cause: `writer.h`'s `bounded` law — "an oversized write sets oom and
+  keeps counting" — is implemented only by the FUSED writes;
+  `wr_reserve` returns early for the bounded route (`reserve = 0`, no
+  oom), so `wr_put`/`wr_byte` memcpy straight on, and the entry then
+  writes the terminator at `buf[wrote]`. `TrustedOversizeReportsExact
+  NeedAndRetryMatches` passes `cap = need` over a `need + 2` vector,
+  which cannot see it. Fix sketch: the bounded check in the two
+  primitives, plus an exact-cap test under ASan.
+- **`yep_scan_plain_safe` accepts the C1 controls** (C2 80..C2 9F bar
+  NEL): a builder- or mutation-made PLAIN scalar carrying U+0099 is
+  emitted RAW and the output does not re-parse (status 4) —
+  `emit_dq`'s own comment states these are non-printable. Repro:
+  `exotic.c` in the round dir (facts: plain_safe=1, dq_forced=0). The
+  walk, or the dq-forced set, must carry the C1 range.
+- **The JSON-class flow walker leaves `plain_ok = 0`** on the plain
+  scalars it builds (`dom.c`: `no_exotic = 1` only), so `sc_route`
+  re-derives plain-safety for every plain flow scalar on every
+  serialize — 4% of flow-json's profile. Those spans are validated
+  numbers and words: the fact is free there.
+- **`json_clean` is never set for YAML-parsed double-quoted scalars.**
+  `dom_set_value`'s one pass could accumulate "no quote, no backslash,
+  no C0" the way #1846's cut A accumulated the ASCII fact, and the
+  assembler would skip its per-token scan.
