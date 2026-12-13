@@ -2238,6 +2238,12 @@ static void emit_flow_asm(yep_emitter* em, const yep_dnode* n) {
             int vt = flow_tok(w, cn, &vv);
             if (vt != YEP_TOK_NONE) {
                 seg_tok(w, &vv, vt);
+                /* the general walk's per-item law: it sets flow_item around
+                 * EVERY sequence item and clears it after. A token never
+                 * reads the flag, but the member after a sequence KEY does
+                 * — "[? [a]]" renders "{? [a] : }" while "[? {b: 1}]" keeps
+                 * its '~' (Parse.FlowExplicitKeyWithoutColonKeepsItsKey) */
+                w->flow_item = 0;
             } else {
                 seg_flush(w);
                 w->flow_item = 1; /* a null item must ride '~' */
