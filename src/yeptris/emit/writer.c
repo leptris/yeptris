@@ -145,11 +145,9 @@ void wr_grow(yep_writer* w, size_t need) {
     w->cap = want;
 }
 
-void wr_put(yep_writer* w, const char* p, uint32_t n) {
-    if (n > 0) {
-        w->last = p[n - 1];
-    }
-    wr_col_update(w, p, n);
+/* wr_put's write half: everything after the last-byte/column bookkeeping.
+ * The fused span writers below (wr_put_nonl) own that bookkeeping themselves. */
+static void wr_put_raw(yep_writer* w, const char* p, uint32_t n) {
     if (w->dry) {
         w->len += n;
         return;
@@ -206,8 +204,50 @@ void wr_put(yep_writer* w, const char* p, uint32_t n) {
         w->reserve = 0; /* grow=0 trusts the count: the write rides past
                          * the bookkeeping exactly as before */
     }
-    memcpy(w->p + w->len, p, n);
+    /* the short spans inline (#1815 cut 3's law, applied to the YAML
+     * walk): the walk's spans are 2-12 bytes (a key, a quoted word, a
+     * run between folds) and the memcpy CALL was 7-10% of the hot
+     * write's samples on every shape; wr_copy's overlapping moves never
+     * read outside [p, p + n) and never overlap q (the output buffer vs
+     * the input, the arena or a stack scratch — memcpy's own contract) */
+    if (n > 16) {
+        memcpy(w->p + w->len, p, n);
+    } else {
+        wr_copy(w->p + w->len, p, n);
+    }
     w->len += n;
+}
+
+void wr_put(yep_writer* w, const char* p, uint32_t n) {
+    if (n > 0) {
+        w->last = p[n - 1];
+    }
+    wr_col_update(w, p, n);
+    wr_put_raw(w, p, n);
+}
+
+/* A span PROVEN to carry no break (a plain-safe scalar — plain-safety
+ * rejects '\n' and '\r' —, a double-quoted clean run — '\n' is an
+ * attention byte there —, a literal body line, a fixed separator): on a
+ * pure-ASCII document the column is arithmetic. wr_put's own update
+ * walks the span BACKWARD for the last '\n' once per put, and the hot
+ * YAML write is a stream of such puts (wr_put + memcpy were 38% of the
+ * scalar-heavy samples, 33% of flow-json's). The dirty-document twin
+ * keeps wr_put: its column is priced in characters, which is the walk.
+ * Callers hold the no-break proof — never pass a span that may carry
+ * one. */
+static inline void wr_put_nonl(yep_writer* w, const char* p, uint32_t n) {
+    if (w->doc_ascii != 1) {
+        wr_put(w, p, n);
+        return;
+    }
+    if (n > 0) {
+        w->last = p[n - 1];
+    }
+    if (!w->skip_col) {
+        w->col += (int)n;
+    }
+    wr_put_raw(w, p, n);
 }
 
 /* #739 lane 1: refill the writable reservation. The grow and flush
@@ -391,10 +431,10 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
          * byte-instability crasher, "\"1 \\N\"". */
         if (c == 0xc2 && i + 1 < n && (unsigned char)p[i + 1] == 0x85) {
             if (run) {
-                wr_put(w, p + i - run, run);
+                wr_put_nonl(w, p + i - run, run);
                 run = 0;
             }
-            wr_put(w, "\\N", 2);
+            wr_put_nonl(w, "\\N", 2);
             i++;
             continue;
         }
@@ -404,10 +444,10 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
         if (c == 0xe2 && i + 2 < n && (unsigned char)p[i + 1] == 0x80 &&
             ((unsigned char)p[i + 2] == 0xa8 || (unsigned char)p[i + 2] == 0xa9)) {
             if (run) {
-                wr_put(w, p + i - run, run);
+                wr_put_nonl(w, p + i - run, run);
                 run = 0;
             }
-            wr_put(w, (unsigned char)p[i + 2] == 0xa8 ? "\\L" : "\\P", 2);
+            wr_put_nonl(w, (unsigned char)p[i + 2] == 0xa8 ? "\\L" : "\\P", 2);
             i += 2;
             continue;
         }
@@ -421,7 +461,7 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
             (unsigned char)p[i + 1] <= 0x9f) {
             static const char hd[] = "0123456789ABCDEF";
             if (run) {
-                wr_put(w, p + i - run, run);
+                wr_put_nonl(w, p + i - run, run);
                 run = 0;
             }
             wr_byte(w, '\\');
@@ -438,10 +478,10 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
         if (c == 0xef && i + 2 < n && (unsigned char)p[i + 1] == 0xbf &&
             ((unsigned char)p[i + 2] == 0xbe || (unsigned char)p[i + 2] == 0xbf)) {
             if (run) {
-                wr_put(w, p + i - run, run);
+                wr_put_nonl(w, p + i - run, run);
                 run = 0;
             }
-            wr_put(w, (unsigned char)p[i + 2] == 0xbe ? "\\uFFFE" : "\\uFFFF", 6);
+            wr_put_nonl(w, (unsigned char)p[i + 2] == 0xbe ? "\\uFFFE" : "\\uFFFF", 6);
             i += 2;
             continue;
         }
@@ -451,10 +491,10 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
         if (c == 0xef && i + 2 < n && (unsigned char)p[i + 1] == 0xbb &&
             (unsigned char)p[i + 2] == 0xbf) {
             if (run) {
-                wr_put(w, p + i - run, run);
+                wr_put_nonl(w, p + i - run, run);
                 run = 0;
             }
-            wr_put(w, "\\uFEFF", 6);
+            wr_put_nonl(w, "\\uFEFF", 6);
             i += 2;
             continue;
         }
@@ -463,18 +503,18 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
             continue;
         }
         if (run) {
-            wr_put(w, p + i - run, run);
+            wr_put_nonl(w, p + i - run, run);
             run = 0;
         }
         if (c == '"' || c == '\\') {
             wr_byte(w, '\\');
             wr_byte(w, (char)c);
         } else if (c == '\n') {
-            wr_put(w, "\\n", 2);
+            wr_put_nonl(w, "\\n", 2);
         } else if (c == '\r') {
-            wr_put(w, "\\r", 2);
+            wr_put_nonl(w, "\\r", 2);
         } else if (c == '\t') {
-            wr_put(w, "\\t", 2);
+            wr_put_nonl(w, "\\t", 2);
         } else if (c < 0x20 || c == 0x7f) {
             static const char* named[6] = {"\\0", "\\a", "\\b", "\\v", "\\f", "\\e"};
             static const unsigned char code[6] = {0x00, 0x07, 0x08, 0x0b, 0x0c, 0x1b};
@@ -485,16 +525,16 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
                 }
             }
             if (k < 6) {
-                wr_put(w, named[k], 2);
+                wr_put_nonl(w, named[k], 2);
             } else {
                 static const char hd[] = "0123456789abcdef";
                 char hex[4] = {'\\', 'x', hd[(c >> 4) & 0xf], hd[c & 0xf]};
-                wr_put(w, hex, 4);
+                wr_put_nonl(w, hex, 4);
             }
         }
     }
     if (run) {
-        wr_put(w, p + n - run, run);
+        wr_put_nonl(w, p + n - run, run);
     }
     wr_byte(w, '"');
 }
@@ -615,14 +655,14 @@ static void emit_plain_folded(yep_writer* w, const char* p, uint32_t n, int fold
      * sides), where the run is n - 2: at or under the width there, no
      * byte of this scalar can decide anything. */
     if (n < 2 || (int64_t)w->col + (int64_t)n - 2 <= (int64_t)w->best_width) {
-        wr_put(w, p, n);
+        wr_put_nonl(w, p, n); /* plain-safe: no break in the span */
         return;
     }
     while (i < n) {
         if (p[i] == ' ' && i > 0 && i + 1 < n && w->col + (int)run > w->best_width &&
             p[i - 1] != ' ' && p[i + 1] != ' ' && p[i - 1] != '\t' && p[i + 1] != '\t') {
             if (run) {
-                wr_put(w, p + i - run, run);
+                wr_put_nonl(w, p + i - run, run);
                 run = 0;
             }
             wr_fold_break(w, fold_col);
@@ -645,7 +685,7 @@ static void emit_plain_folded(yep_writer* w, const char* p, uint32_t n, int fold
         run++;
     }
     if (run) {
-        wr_put(w, p + n - run, run);
+        wr_put_nonl(w, p + n - run, run);
     }
 }
 
@@ -722,7 +762,7 @@ static void emit_sq_folded(yep_writer* w, const char* p, uint32_t n, int fold_co
          * quoted timestamp, id and path paid a per-byte decision for
          * content that carries none of the three. */
         wr_byte(w, '\'');
-        wr_put(w, p, n);
+        wr_put_nonl(w, p, n); /* the flat scan: no break in the span */
         wr_byte(w, '\'');
         return;
     }
@@ -786,7 +826,7 @@ static void emit_sq_folded_mb(yep_writer* w, const char* p, uint32_t n, int fold
          * break and no space the loop writes one run, and wr_put prices
          * its columns (the multibyte walk is wr_put's) */
         wr_byte(w, '\'');
-        wr_put(w, p, n);
+        wr_put_nonl(w, p, n); /* the flat scan: no break in the span */
         wr_byte(w, '\'');
         return;
     }
@@ -979,14 +1019,27 @@ static void emit_literal(yep_writer* w, const yep_dnode* n, int parent_col) {
     wr_byte(w, '\n');
     int pad = parent_col + w->indent;
     wr_indent(w, pad);
-    for (uint32_t i = 0; i < body; i++) {
-        wr_byte(w, p[i]);
-        if (p[i] == '\n' && i + 1 < body) {
-            if (p[i + 1] == '\n') {
-                continue; /* blank interior lines ride unpadded (libyaml) */
-            }
+    /* the body in LINES: each line is one break-free put (the per-byte
+     * loop paid wr_byte's bookkeeping once per byte — a literal body is
+     * the one place the emitter copies long raw spans one byte at a
+     * time). Bytes and indent law exactly the loop's: the break writes,
+     * then a following blank line rides unpadded, anything else re-pads. */
+    for (uint32_t i = 0; i < body;) {
+        uint32_t j = i;
+        while (j < body && p[j] != '\n') {
+            j++;
+        }
+        if (j > i) {
+            wr_put_nonl(w, p + i, j - i);
+        }
+        if (j >= body) {
+            break;
+        }
+        wr_byte(w, '\n');
+        if (j + 1 < body && p[j + 1] != '\n') {
             wr_indent(w, pad);
         }
+        i = j + 1;
     }
     /* The keep spelling writes exactly the parsed trailing breaks:
      * written N reads N. (The round-32 extra break for tab-carrying
@@ -1391,7 +1444,7 @@ static void emit_scalar(yep_writer* w, const yep_dnode* n, int parent_col, int a
                 emit_plain_folded_mb(w, p, len, parent_col + w->indent);
             }
         } else {
-            wr_put(w, p, len);
+            wr_put_nonl(w, p, len); /* plain-safe: no break in the span */
         }
         break;
     case YEP_SC_SQ:
