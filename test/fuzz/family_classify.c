@@ -118,6 +118,27 @@ static int fc_flow_ind(unsigned char c) {
     return c == ',' || c == '[' || c == ']' || c == '{' || c == '}';
 }
 
+/* The VALUE boundary after a nested-collection KEY at the split-explicit-key
+ * member (the r433 round, issue #1868). A flow collection IS a JSON-like node
+ * (1.2.2 [158] c-flow-json-node ::= (c-flow-sequence | c-flow-mapping)
+ * c-ns-properties?), so its entry is [148] c-ns-flow-map-json-key-entry and the
+ * `:` may take EITHER value form: [147] the SEPARATE value (`:` + blank/break/
+ * flow indicator -- the only form the r310/r351 slots modelled) or [149] the
+ * ADJACENT value (the `:` glued to the value node). Both engines agree on the
+ * glued form outright (measured: `{[a]:b}`, `{[a]: b}`, `{?[a]:a}` all EQUAL on
+ * yeptris, libyaml and libfyaml strict 1.2), and the r310/r351 slots already
+ * derive the whole member -- only this boundary test declined it (measured on
+ * the floor: its `]: a` twin, ONE space, is claimed by this classifier today).
+ * ONE helper: the nested-MAP and nested-SEQ slots are the same law (SSOT), so
+ * both branches below ask it instead of each carrying its own copy. What
+ * FOLLOWS the `:` is the value walk's own question (y_value_node below) -- a
+ * byte that cannot open a node leaves the derivation short of the actual dump,
+ * and the byte-exact firewall declines the input; a `:` at the end of the
+ * input is the parser's inserted empty value. */
+static int fc_jsonkey_value_at(const uint8_t* p, size_t n, size_t stop) {
+    return stop < n && p[stop] == ':';
+}
+
 /* Break length in bytes: LF, CR, CRLF, NEL (C2 85), LS/PS (E2 80 A8/A9).
  * Returns 0 when the byte does not open a break. */
 static int fc_break_len(const uint8_t* p, size_t n, size_t i) {
@@ -1833,8 +1854,10 @@ static int y_question_member(yctx* c, size_t i, size_t* term_at) {
          * node, and the blank/break run after the close rides to the
          * `:` VALUE boundary the same slot walk takes). The same member
          * laws derive the collection recursively (maps only, maps
-         * decline past the depth budget); a glued colon (not a VALUE
-         * boundary) and any other non-boundary byte decline. */
+         * decline past the depth budget); the VALUE boundary is
+         * fc_jsonkey_value_at (the r433 round: the separate AND the
+         * adjacent value forms), and any other non-boundary byte
+         * declines. */
         if (getenv("YD_FC_TRACE") != NULL) {
             fprintf(stderr, "split-key nested map at %zu\n", ks);
         }
@@ -1865,9 +1888,7 @@ static int y_question_member(yctx* c, size_t i, size_t* term_at) {
         key.nest_buf = nf.buf;
         key.nest_len = nf.len;
         stop = fc_skip_blank_break(p, n, after);
-        if (stop < n && p[stop] == ':' &&
-            (stop + 1 >= n || fc_blank(p[stop + 1]) || fc_break_len(p, n, stop + 1) > 0 ||
-             fc_flow_ind(p[stop + 1]))) {
+        if (fc_jsonkey_value_at(p, n, stop)) {
             key.colon = 1; /* the VALUE boundary after the collection
                             * key (the r286 shape); the common colon
                             * path below opens the empty value */
@@ -1923,9 +1944,7 @@ static int y_question_member(yctx* c, size_t i, size_t* term_at) {
         key.nest_buf = nf.buf;
         key.nest_len = nf.len;
         stop = fc_skip_blank_break(p, n, after);
-        if (stop < n && p[stop] == ':' &&
-            (stop + 1 >= n || fc_blank(p[stop + 1]) || fc_break_len(p, n, stop + 1) > 0 ||
-             fc_flow_ind(p[stop + 1]))) {
+        if (fc_jsonkey_value_at(p, n, stop)) {
             key.colon = 1; /* the VALUE boundary after the collection
                             * key (the r286 shape; the common colon
                             * path below opens the empty value) */
@@ -2454,6 +2473,87 @@ static int y_member(yctx* c, size_t i, size_t* term_at) {
         return 1;
     }
     if (ch == '!') {
+        /* THE r433 TAG-MEMBER SEAT (issue #1868; this round's own battery
+         * find -- 2 live DIFFERs in 1823 shapes, both the round's own head
+         * soup with a TAG-led member in the tail). A flat MAP member that
+         * opens with a tag; both engines render the same dump text for the
+         * two measured forms, so the member is an AGREEING composition
+         * riding the dual byte-equality firewall, exactly like the r310/r351
+         * nested-collection key slots. The engine's own tag-char class
+         * (yep_scan_tag_char) is fc_uri_char here; the `!` handle's prefix
+         * is empty, so the RESOLVED tag is the input's own bytes.
+         * MEASURED (yeptris + libyaml agree on every form below):
+         *  - THE BARE TAG + A BLANK/BREAK RUN + A NODE: `{a: 1,! b}` ->
+         *    `=VAL : b` / `=VAL : `; `{a: 1,!<LF>b: 2}`; `{a: 1,!<LF>b,!<LF>c}`;
+         *    the CRLF twin. The non-specific tag resolves by style and
+         *    sem_dump drops it (the same drop the r335 arm below rides), so
+         *    the member IS the node -- the walk re-enters one slot over.
+         *  - THE NAMED TAG + A RUN + A NODE: `{a: 1,!)b<LF>}` -> `=VAL :
+         *    <!)b> ` + the parser's inserted empty; the round's own
+         *    `!) foo ::2` -> `=VAL : <!)> foo ::2`. The node is the FLAT
+         *    PLAIN to the terminator, the same standard piece walk the
+         *    anchor member's shape C takes (the 1.2 fold law, the r279
+         *    comment law, the VALUE-boundary laws ride).
+         * GATES (everything unmeasured declines): the MAP slot only (the
+         * SEQ slot keeps the r335 arm below); the run must be non-empty and
+         * end at a node byte, `,` or the closer (a `[`/`{`/`]` declines --
+         * nesting, unmeasured); the named node's terminator stays `,`/`}`
+         * EXACT; a `!!` handle, a `!<verbatim>` form, a `%XX escape and a
+         * non-ASCII suffix byte are not modelled (they resolve or decode --
+         * fc_uri_char keeps them out); a CHAINED tag declines (the re-entry
+         * below requires a node byte, and `!` is not one), so the recursion
+         * is one level deep by construction. A NAMED tag may also end at the
+         * collect entry with no run at all (libyaml's own law: "in flow only
+         * ',' may end the tag without a blank" -- the round's second battery
+         * row `!)--ba,`, where the whole span IS the tag and both engines
+         * render `=VAL : <!)--ba> ` + the inserted empty); the bare tag keeps
+         * its run requirement, so the SEQ slot's `!,` stays the r335 arm's. */
+        size_t tt = i + 1;
+        while (tt < n && fc_uri_char(p[tt])) {
+            tt++;
+        }
+        if (y_cur_is_map(c) && tt < n &&
+            (fc_blank(p[tt]) || fc_break_len(p, n, tt) > 0 || (p[tt] == ',' && tt > i + 1))) {
+            size_t nn = fc_skip_blank_break(p, n, tt);
+            if (tt == i + 1) {
+                /* the BARE tag: dropped by both engines -- the member is the node */
+                if (nn < n && p[nn] != '!' && p[nn] != ',' && p[nn] != '}' && p[nn] != ']' &&
+                    p[nn] != '[' && p[nn] != '{') {
+                    return y_member(c, nn, term_at);
+                }
+                return y_fail(c);
+            }
+            if (nn < n && (p[nn] == ',' || p[nn] == '}')) {
+                /* the tagged EMPTY: the run is the props separator and the value
+                 * slot stays empty (the parser's insertion) */
+                *term_at = nn;
+                fo_str(&c->out, "=VAL : <");
+                fo_bytes(&c->out, p + i, tt - i);
+                fo_str(&c->out, "> \n=VAL : \n");
+                return 1;
+            }
+            if (nn < n && p[nn] != ']' && p[nn] != '[' && p[nn] != '{' && p[nn] != '!') {
+                fcnode pnd;
+                size_t pstop = 0;
+                int psep = 0;
+                if (!fc_plain_pieces(p, n, nn, n, 0, 0, &pnd, &pstop, &psep)) {
+                    fc_val_drop(&pnd);
+                    return y_fail(c);
+                }
+                if (psep && pstop < n && (p[pstop] == ',' || p[pstop] == '}')) {
+                    *term_at = pstop;
+                    fo_str(&c->out, "=VAL : <");
+                    fo_bytes(&c->out, p + i, tt - i);
+                    fo_str(&c->out, "> ");
+                    fc_render_plain(&c->out, p, pnd.pieces, pnd.n);
+                    fo_str(&c->out, "\n=VAL : \n");
+                    fc_val_drop(&pnd);
+                    return 1;
+                }
+                fc_val_drop(&pnd);
+            }
+            return y_fail(c);
+        }
         /* the r335 non-specific-tag member (the nightly's run
          * 44808502141, main af1bacea): a flow-SEQ member that IS the
          * bare `!` tag (the artifact's `!,` slot — the tag-glued
@@ -2866,7 +2966,18 @@ static int y_pair_member(yctx* c, size_t i, size_t* term_at) {
     memset(&val, 0, sizeof(val));
     size_t stop;
     int sep;
-    if (!fc_plain_pieces(p, n, i, n, 0, 0, &key, &stop, &sep)) {
+    /* the r433 widening (this round's third battery row, the seed-2433
+     * mutant `{<LF>? [?#,:<CR>g,?::,]:2,...`): a GLUED `?` under the open
+     * pair rides the SAME qm colon+flow-indicator boundary the SEQ-rooted
+     * walks take (the r272 `[?::]` floor's KEY-implicit cut) -- the `?::`
+     * member is the plain key `?:` plus the VALUE boundary, and with qm=0
+     * the walk declined the `:`+`,` form, so the whole input stayed red.
+     * Measured: `[?::]` and `[?::,]` alone were already claimed through
+     * y_question_member (libfyaml strict 1.2 reads them exactly as yeptris
+     * does); only the #741 open-pair spelling was missing. Scoped to the
+     * `?`-led member: every other plain member under the open pair keeps
+     * its derivation byte-identical. */
+    if (!fc_plain_pieces(p, n, i, n, ch == '?' ? !y_cur_is_map(c) : 0, 0, &key, &stop, &sep)) {
         return y_fail(c);
     }
     if (key.colon) {

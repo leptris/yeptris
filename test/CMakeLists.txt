@@ -13399,6 +13399,161 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/bom-utf16-nel-r431-control-agree.bin
     )
 
+    # r433 (issue #1868 -- the flow `?`/`#`/glue soup, the LAST of the three
+    # replay reds #1861 listed and the diff leg's one standing red: 1 of 6
+    # seeds over the full comparator snapshot, pre-existing at 83 and 84
+    # arms). The unit is the nightly's own diff-leg crash (41 B, seed
+    # 49005494564, rc 77 -- the libFuzzer DIFFER abort):
+    # `{<LF>?[?#,:<CR>g,?g:",<LF>]:2,<LF>) foo ::2,<LF>)--ba,<LF>}<LF>`.
+    # ZERO claims from the 84 PRE arms (measured on main 7ebdfbef), and it
+    # carries no LS/PS triple and no single quote -- not the quoted family.
+    #
+    # THE FLOOR (the RED gate, 84-arm PRE build): 41 -> 17 B one-minimal
+    # (171 runs; 277 with the simplify pass) `{?[?#,:<LF>a,?a"]:a}`. THE SEAT
+    # gate (PRE red AND POST claimed) lands the SAME 17 one-minimal bytes with
+    # the unit's own spelling (`{?[?#,:<CR>g,?g"]:a}`) -- a plain claim-gate
+    # ddmin over-reduces to 14 B (`{[?#,:<LF>a,?a"]}`, the family's older
+    # seat, PRE-claimed), exactly the over-reduction the r431 handoff named.
+    #
+    # THE THREE-ENGINE VERDICT on the floor (libfyaml 04e0b58 --yaml-1.2, the
+    # tiebreak oracle): yeptris `+SEQ =VAL : ?# +MAP{null:a, ?a":null}`; the
+    # 1.1 libyaml `+SEQ +MAP{a:null} +MAP{a":null}` (its `?` is a KEY token
+    # and the GLUED `#` opens a comment, so the explicit key is the NEXT
+    # line's `a`); libfyaml strict 1.2 ERRORS at 1:3 ("missing comma in flow
+    # mapping"). THE SUB-LAWS, each measured on the floor's own shapes:
+    #  - `?#` and `?a"` are PLAIN SCALARS for yeptris AND libfyaml strict 1.2
+    #    (`[?#]` -> `=VAL : ?#`, `[?a"]` -> `=VAL : ?a"`) -- 1.2.2 [126]
+    #    ns-plain-first admits `?` before a safe char, [129]/[23] make `#`
+    #    plain-safe, and [130]'s second alternative (`[lookbehind = ns-char]
+    #    c-comment`) keeps the glued `#` as content; §6.6 "Comments must be
+    #    separated from other tokens by white space characters."
+    #    => yeptris is 1.2.2-CORRECT and libyaml's 1.1 token dispatch is the
+    #    OUTLIER.
+    #  - the `: ` empty-key compact pair that STAYS OPEN across the `,` (the
+    #    `?a"` member folds into the pair's map) is the DELIBERATE #741 engine
+    #    law (r306; ledgered CFD4 suite-VALID in port/libyaml/ledger.txt,
+    #    unit-pinned in test/unit/test_parse.cpp). libfyaml strict 1.2 reads
+    #    two single-pair maps there and libyaml REJECTS the bare-colon member
+    #    outright -- an adjudicated law the classifier already models, and no
+    #    DIFFER in its pure form (a one-sided split).
+    #  - the `?[` head: 1.2.2 [142] `c-mapping-key # '?' (not followed by
+    #    non-ws char)` -- strict 1.2 rejects it, BOTH engines accept it and
+    #    AGREE on the reading, so it contributes no delta.
+    # => COMPARATOR CARRY. `src/` is untouched.
+    #
+    # THE SEAT (measured before any code): the classifier's yeptris-side walk
+    # of the inner soup `[?#,:<LF>a,?a"]` SUCCEEDS on the PRE build -- the
+    # floor's `]: a` twin (ONE space added) is claimed by yd_family_classify
+    # today. The floor is declined at the head's GLUED `]:` (YD_FC_TRACE:
+    # "yeptris gate at line 1935"): the r310/r351 split-explicit-key slots
+    # modelled only [147] the SEPARATE value (`:` + blank/break/flow
+    # indicator) and not [149] the ADJACENT value. But a flow collection IS a
+    # JSON-like node ([158]), so its entry is [148]
+    # c-ns-flow-map-json-key-entry and the `:` may take EITHER form.
+    #
+    # THE CARRY: fc_jsonkey_value_at -- ONE helper for the nested-MAP and
+    # nested-SEQ key slots (the same law, declared once; SSOT), each branch
+    # asking it instead of carrying its own copy of the boundary test.
+    # Nothing is re-implemented and no earlier arm's claim can move: the old
+    # condition is a SUBSET of the new one, so every previously derived dump
+    # is byte-identical, and the classifier is still consulted only after
+    # every arm gate with BOTH whole dumps demanded byte-exact. What FOLLOWS
+    # the `:` remains the value walk's own question.
+    #
+    # THE CONTROLS (fuzz-diff-r433-flow-glue-soup-controls): the SEPARATE-value
+    # twin `]: a` (green on BOTH builds -- it isolates the widened boundary);
+    # the `:` + FLOW-INDICATOR value form `]:[a]` (the OLD condition's own
+    # other arm, green on both -- it isolates the widening exactly); the
+    # family's older seat with no `?` head (`{[?#,...]}`, green on both); the
+    # #741 law's own r306 pin `[1,?#,7,:\rK ?#,\rm]` (that law must not move);
+    # the nested-MAP key slot's glued form `{?{?#,:<LF>a}:a}` (the shared
+    # helper's OTHER caller -- an earlier arm's claim on both builds; no
+    # DIFFER seat exists there: measured, every nested-map soup is a one-sided
+    # split); and two engines-AGREE inputs (`{[a]:b}`, `{?[a]: a}` -- the
+    # adjacent-value form is not ITSELF a divergence; no arm is consulted).
+    #
+    # MEASURED DECLINES through the widened path (the firewall's own, each
+    # DIFFER on BOTH builds): the adjacent value as a double-quoted multi-line
+    # scalar `{?[?#,:<LF>a,?a"]:"x\ny"}`, as an anchored node
+    # (`:&a b`), and as a tagged node (`:!t b`, `:!!str b`) -- the boundary is
+    # offered, the byte-exact derivation cannot explain those values, and the
+    # input stays red. The one-sided splits stay splits on both builds
+    # (a split can never be claimed: the classifier runs only on DIFFER).
+    #
+    # THE SECOND SEAT -- THE TAG-LED MAP MEMBER (the round's own battery find,
+    # 2 live DIFFERs in 1823 shapes, fixed in-round). Both rows are THIS
+    # round's own head soup with a TAG-led member in the tail, so the
+    # divergence is the same plain-? law and the tail is an AGREEING
+    # composition -- but the classifier's flat-member walk declined a `!`-led
+    # member outright (line "outside the family's flat-member shape"), so the
+    # whole input stayed red. THE CARRY, in the same walk: the MAP slot's
+    # tag-led member, in the two measured forms -- (a) THE BARE TAG + a
+    # blank/break run + a node: the non-specific `!` resolves by style and
+    # sem_dump drops it, so the member IS the node (measured: `{a: 1,! b}` ->
+    # `=VAL : b`/`=VAL : `, `{a: 1,!<LF>b: 2}`, `{a: 1,!<LF>b,!<LF>c}`, the
+    # CRLF twin -- yeptris and libyaml byte-identical on each); (b) THE NAMED
+    # TAG + a run + a node (or the terminator): both engines render the
+    # RESOLVED tag -- the `!` handle's prefix is empty, so the dump carries the
+    # input's own bytes (`{a: 1,!)b<LF>}` -> `=VAL : <!)b> ` + the inserted
+    # empty; `!) foo ::2` -> `=VAL : <!)> foo ::2`). The engine's own tag-char
+    # class (yep_scan_tag_char) is the file's existing fc_uri_char, so no truth
+    # table is re-declared. GATES: the MAP slot only, the run non-empty and
+    # ending at a node byte / `,` / the closer, the named node a FLAT PLAIN to
+    # `,`/`}` EXACT; a `!!` handle, a verbatim `!<...>`, a `%XX` escape and a
+    # non-ASCII suffix byte are not modelled (fc_uri_char keeps them out); a
+    # CHAINED tag declines, so the one-level re-entry is bounded by
+    # construction.
+    #
+    # THE THIRD AND FOURTH SEATS (the same battery's next pass, seeds 1433
+    # and 2433 -- one live DIFFER each, both fixed in-round): (c) the NAMED
+    # tag ending at the collect entry with no run at all (`!)--ba,` -- the
+    # whole span IS the tag, and both engines render `=VAL : <!)--ba> ` +
+    # the inserted empty; libyaml's own law: "in flow only ',' may end the
+    # tag without a blank", so the closer is NOT admitted -- measured,
+    # `{a: 1,!)b}` is a one-sided split); (d) a GLUED `?` under the #741
+    # OPEN pair rides the same qm colon+flow-indicator boundary the
+    # SEQ-rooted walks take (the r272 `[?::]` floor's KEY-implicit cut): the
+    # `?::` member is the plain key `?:` plus the VALUE boundary, and
+    # y_pair_member ran the plain walk with qm=0, so the `:`+`,` form
+    # declined. MEASURED: `[?::]` and `[?::,]` alone were already claimed
+    # through y_question_member, and libfyaml strict 1.2 reads them exactly
+    # as yeptris does (`+MAP{?: null}` where libyaml's 1.1 gives
+    # `+MAP{null: null}`) -- the same plain-? law as the round's own seat.
+    #
+    # THE CHAIN grows by `flow-glue-soup-r433-*` (the twenty-one pins; the
+    # standing `*soup*` / `*glue*` globs already cover the name -- the round
+    # names its own pins anyway, the r370/r403/r412 law).
+    add_test(
+        NAME fuzz-diff-r433-flow-glue-soup
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-seat-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-unit.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-tailmem.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-lead.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-blank.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-deep.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-alias.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-colonval.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-comment.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-tagbrk.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-tagnamed.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-tagspan.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-var-qcc.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r433-flow-glue-soup-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-space.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-flowval.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-nohead.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-r306.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-nestedmap.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-agree.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-glue-soup-r433-control-agree2.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
