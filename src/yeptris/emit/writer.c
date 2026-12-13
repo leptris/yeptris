@@ -132,6 +132,21 @@ void wr_grow(yep_writer* w, size_t need) {
     if (want < w->cap * 2) {
         want = w->cap * 2;
     }
+    if (w->scr_sys != NULL) {
+        /* an OWNED scratch: the bigger block comes from its allocator and
+         * the bytes cross (realloc may not touch what an allocator owns);
+         * a failed allocation is the route's oom — the count runs on */
+        char* own = (char*)yep_alloc(w->scr_sys, want);
+        if (own == NULL) {
+            w->oom = 1;
+            return;
+        }
+        memcpy(own, w->p, w->len);
+        yep_free(w->scr_sys, w->p);
+        w->p = own;
+        w->cap = want;
+        return;
+    }
     /* raw realloc ON PURPOSE (#904 item 3): w->p is either the buffer
      * the serializers RETURN (release contract: the host's free(),
      * emit.h) or the caller's own bytes — no document allocator may

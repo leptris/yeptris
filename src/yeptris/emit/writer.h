@@ -105,6 +105,14 @@ typedef struct yep_writer {
      * offsets and cache-line layout. */
     char* seg;
     uint32_t seg_len;
+    /* The owner of a route's SCRATCH output buffer (#904 item 3): when
+     * set, wr_grow allocates the bigger block through this allocator and
+     * copies — no realloc may touch a block the allocator owns. Only the
+     * caller-buffer route (yeptris_serialize_into) sets it: its buffer is
+     * emitter-internal, never returned, so the document's allocator owns
+     * it and the fail-injection harness reaches it. NULL everywhere else:
+     * the raw-realloc law (returned buffers, the caller's own bytes). */
+    const yep_allocator* scr_sys;
 } yep_writer;
 
 typedef struct yep_emitter {
