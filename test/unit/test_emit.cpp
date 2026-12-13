@@ -518,6 +518,246 @@ TEST(Emit, SerializeIntoNeverTouchesAnUndersizedBuffer) {
  * must CHUNK (wr_put_raw's window-sized pieces with a flush between)
  * rather than ride past it. */
 
+/* ---- #1877: the printable table is the one source of truth ------------- */
+
+namespace {
+
+/* The UTF-8 spelling of a code point (the builder takes bytes). */
+std::string utf8(uint32_t cp) {
+    std::string out;
+    if (cp < 0x80u) {
+        out += (char)cp;
+    } else if (cp < 0x800u) {
+        out += (char)(0xC0u | (cp >> 6));
+        out += (char)(0x80u | (cp & 0x3Fu));
+    } else if (cp < 0x10000u) {
+        out += (char)(0xE0u | (cp >> 12));
+        out += (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out += (char)(0x80u | (cp & 0x3Fu));
+    } else {
+        out += (char)(0xF0u | (cp >> 18));
+        out += (char)(0x80u | ((cp >> 12) & 0x3Fu));
+        out += (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out += (char)(0x80u | (cp & 0x3Fu));
+    }
+    return out;
+}
+
+/* Every code point OUTSIDE c-printable (YAML 1.2.2 [1]) that a scalar value
+ * can carry as a well-formed UTF-8 sequence, with the boundaries of each
+ * excluded range: the C0 controls other than TAB/LF/CR, DEL, and the C1
+ * controls other than NEL. */
+const uint32_t kNotPrintable[] = {
+    0x00, 0x01, 0x08, 0x0B, 0x0C, 0x1F, /* C0 save TAB/LF/CR */
+    0x7F,                               /* DEL: outside [#x20-#x7E] */
+    0x80, 0x84, 0x86, 0x90, 0x99, 0x9F, /* C1 save NEL */
+};
+
+/* The printable neighbours: what the emitter must NOT start quoting.
+ * CR is absent ON PURPOSE: c-printable includes it, but a lone CR is a
+ * BREAK candidate that YAML normalizes on read, so no style but the
+ * double-quoted escape can carry it — the emitter today writes it raw and
+ * the value comes back folded ("a\rb" -> "a b"). That is a round-trip
+ * defect of its own (staged as NEXT.md's CR finding), not #1877's
+ * printability hole; pinning it here would pin the wrong behavior. */
+const uint32_t kPrintable[] = {
+    0x09,    0x0A,    0x20, 0x7E, /* TAB, LF, space, tilde */
+    0x85,    0xA0,                /* NEL and NBSP: printable, NEL still escapes */
+    0x7FF,   0x800,               /* the 2/3-byte boundary */
+    0xFFFD,                       /* the last printable of the BMP */
+    0x10000, 0x1F600,             /* astral */
+};
+
+const struct {
+    YeptrisScalarStyle style;
+    const char* name;
+} kStyles[] = {
+    {YEPTRIS_STYLE_PLAIN, "plain"},          {YEPTRIS_STYLE_SINGLE_QUOTED, "single"},
+    {YEPTRIS_STYLE_DOUBLE_QUOTED, "double"}, {YEPTRIS_STYLE_LITERAL, "literal"},
+    {YEPTRIS_STYLE_FOLDED, "folded"},
+};
+
+/* Build a value carrying `cp` as a scalar, serialize, re-parse through yeptris
+ * itself and compare the value that comes back. `shape` places the code point
+ * INSIDE the value, at its HEAD and at its TAIL — the tail is its own case:
+ * a pair-shaped scan bound stops one byte short of the end, which is exactly
+ * where a trailing DEL hides. `as_key` puts it in the key position. */
+void built_scalar_roundtrips(uint32_t cp, YeptrisScalarStyle style, int as_key, int shape,
+                             std::string* emitted) {
+    const std::string e = utf8(cp);
+    const std::string v = shape == 0 ? ("a" + e + "b") : (shape == 1 ? (e + "b") : ("a" + e));
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+    YeptrisNode s = yeptris_node_new_scalar(doc, v.data(), v.size(), style);
+    ASSERT_NE(s, nullptr);
+    if (as_key) {
+        ASSERT_EQ(yeptris_node_map_add_node(
+                      root, s, yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN)),
+                  YEPTRIS_OK);
+    } else {
+        ASSERT_EQ(yeptris_node_map_add(root, "k", 1, s), YEPTRIS_OK);
+    }
+    size_t len = 0;
+    char* out = yeptris_serialize(doc, &len);
+    ASSERT_NE(out, nullptr);
+    *emitted = std::string(out, len);
+    /* the emitted document must be one yeptris itself accepts: the parser is
+     * the stricter side, and the emitter may never write what it rejects */
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse(out, len, &st);
+    ASSERT_EQ(st, YEPTRIS_OK) << "U+" << std::hex << cp << std::dec << " shape=" << shape
+                              << " re-parse";
+    ASSERT_NE(back, nullptr);
+    YeptrisNode broot = yeptris_document_root(back, 0);
+    ASSERT_NE(broot, nullptr);
+    YeptrisNode got = nullptr;
+    if (as_key) {
+        YeptrisNode val = nullptr;
+        ASSERT_EQ(yeptris_node_map_at(broot, 0, &got, &val), 0);
+    } else {
+        got = yeptris_node_map_get(broot, "k", 1);
+        ASSERT_NE(got, nullptr);
+    }
+    size_t glen = 0;
+    const char* gp = yeptris_node_value(got, &glen);
+    ASSERT_NE(gp, nullptr);
+    EXPECT_EQ(std::string(gp, glen), v)
+        << "U+" << std::hex << cp << std::dec << " shape=" << shape << " value";
+    yeptris_document_free(back);
+    free(out);
+    yeptris_document_free(doc);
+}
+
+} // namespace
+
+/* The acceptance matrix: for every code point that is not c-printable, a
+ * builder-made scalar is emitted in a style that re-parses to the same value
+ * — double-quoted with the correct escape, never the raw bytes — for every
+ * requested style, in the key position too, and with the code point inside,
+ * leading and trailing the value. */
+TEST(Emit, NonPrintableBuilderScalarRoundTrips) {
+    for (size_t c = 0; c < sizeof kNotPrintable / sizeof kNotPrintable[0]; c++) {
+        for (size_t s = 0; s < sizeof kStyles / sizeof kStyles[0]; s++) {
+            for (int as_key = 0; as_key <= 1; as_key++) {
+                for (int shape = 0; shape <= 2; shape++) {
+                    const uint32_t cp = kNotPrintable[c];
+                    const std::string e = utf8(cp);
+                    const std::string v =
+                        shape == 0 ? ("a" + e + "b") : (shape == 1 ? (e + "b") : ("a" + e));
+                    std::string out;
+                    built_scalar_roundtrips(cp, kStyles[s].style, as_key, shape, &out);
+                    ASSERT_FALSE(out.empty());
+                    /* the raw code point may not ride the document: only its
+                     * double-quoted escape re-parses */
+                    EXPECT_EQ(out.find(v), std::string::npos)
+                        << "U+" << std::hex << cp << std::dec << " " << kStyles[s].name
+                        << (as_key ? " key" : " value") << " shape=" << shape << " emitted [" << out
+                        << "]";
+                    EXPECT_NE(out.find('"'), std::string::npos)
+                        << "U+" << std::hex << cp << std::dec << " " << kStyles[s].name
+                        << (as_key ? " key" : " value") << " shape=" << shape << " emitted [" << out
+                        << "]";
+                }
+            }
+        }
+    }
+}
+
+/* The printable side of the table: nothing here may change spelling. */
+TEST(Emit, PrintableBuilderScalarRoundTrips) {
+    for (size_t c = 0; c < sizeof kPrintable / sizeof kPrintable[0]; c++) {
+        for (size_t s = 0; s < sizeof kStyles / sizeof kStyles[0]; s++) {
+            for (int as_key = 0; as_key <= 1; as_key++) {
+                for (int shape = 0; shape <= 2; shape++) {
+                    std::string out;
+                    built_scalar_roundtrips(kPrintable[c], kStyles[s].style, as_key, shape, &out);
+                    ASSERT_FALSE(out.empty());
+                }
+            }
+        }
+    }
+}
+
+/* The PARSED side is untouched: a quoted scalar carrying those escapes keeps
+ * its recorded style and its bytes through parse -> serialize. */
+TEST(Emit, ParsedEscapeScalarsKeepTheirSpelling) {
+    const char* cases[] = {
+        "\"a\\x7Fb\"\n", "\"a\\x99b\"\n",   "\"a\\x01b\"\n",
+        "\"a\\Nb\"\n",   "\"a\\u00A0b\"\n", "\"a\\U0001F600b\"\n",
+    };
+    for (const char* y : cases) {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+        ASSERT_EQ(st, YEPTRIS_OK) << y;
+        ASSERT_NE(d, nullptr) << y;
+        size_t len = 0;
+        char* out = yeptris_serialize(d, &len);
+        ASSERT_NE(out, nullptr) << y;
+        /* a double-quoted scalar stays double-quoted, and the value rides */
+        EXPECT_EQ(out[0], '"') << y;
+        EXPECT_EQ(std::string(out, len).back(), '\n') << y;
+        YeptrisNode root = yeptris_document_root(d, 0);
+        ASSERT_NE(root, nullptr);
+        size_t vlen = 0;
+        const char* vp = yeptris_node_value(root, &vlen);
+        ASSERT_NE(vp, nullptr);
+        /* re-parse the emitted form: the same value comes back */
+        YeptrisStatus st2 = YEPTRIS_OK;
+        YeptrisDocument back = yeptris_parse(out, len, &st2);
+        ASSERT_EQ(st2, YEPTRIS_OK) << y;
+        ASSERT_NE(back, nullptr) << y;
+        YeptrisNode broot = yeptris_document_root(back, 0);
+        ASSERT_NE(broot, nullptr);
+        size_t blen2 = 0;
+        const char* bp = yeptris_node_value(broot, &blen2);
+        ASSERT_NE(bp, nullptr);
+        EXPECT_EQ(std::string(bp, blen2), std::string(vp, vlen)) << y;
+        yeptris_document_free(back);
+        free(out);
+        yeptris_document_free(d);
+    }
+}
+
+/* The flow assembler's side of the same law: a parsed flow collection whose
+ * values carry ESCAPED non-printables must keep them escaped. The assembler's
+ * token classes already decline every such byte (k_flow_tok has 0x7F and the
+ * whole high half as no-class), so the members fall to the general walk and
+ * its DQ route — this pins that they do. */
+TEST(Emit, ParsedFlowNonPrintablesStayEscaped) {
+    const char* cases[] = {
+        "[\"a\\x7Fb\", \"a\\x99b\"]\n",
+        "{k: \"a\\x01b\", j: \"a\\x9Fb\"}\n",
+        "[\"a\\Nb\", {inner: \"a\\x0Bb\"}]\n",
+    };
+    for (const char* y : cases) {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+        ASSERT_EQ(st, YEPTRIS_OK) << y;
+        ASSERT_NE(d, nullptr) << y;
+        size_t len = 0;
+        char* out = yeptris_serialize(d, &len);
+        ASSERT_NE(out, nullptr) << y;
+        const std::string s1(out, len);
+        /* the escapes survive (the emitter spells each code point its own
+         * way — \v for U+000B, \N for NEL, \xNN for the rest), so the
+         * document re-parses and the next render is byte-identical */
+        YeptrisStatus st2 = YEPTRIS_OK;
+        YeptrisDocument back = yeptris_parse(out, len, &st2);
+        ASSERT_EQ(st2, YEPTRIS_OK) << y << " -> [" << s1 << "]";
+        ASSERT_NE(back, nullptr) << y;
+        size_t len2 = 0;
+        char* out2 = yeptris_serialize(back, &len2);
+        ASSERT_NE(out2, nullptr) << y;
+        EXPECT_EQ(std::string(out2, len2), s1) << y;
+        free(out2);
+        yeptris_document_free(back);
+        free(out);
+        yeptris_document_free(d);
+    }
+}
+
 TEST(Emit, ByteStableAcrossRoundtrips) {
     const char* cases[] = {
         "a: 1\nb: [x, y]\nc: \"quoted\"\n", "deep:\n  map:\n    seq:\n      - 1\n      - two\n",

@@ -106,10 +106,14 @@ static inline int yep_scan_prop_char(unsigned char c) {
 /* First offset at/after pos that cannot continue an anchor/alias name. */
 size_t yep_scan_prop_end(const char* p, size_t len, size_t pos);
 
-/* The dq-forced byte set (issue #352 lane 2): NEL, LS/PS, the BOM,
- * and the noncharacters — the bytes whose only stable spelling is
- * the double-quoted escape. One home for the emitter's route check
- * AND the DOM's parse-time fact bit, so the two cannot drift. */
+/* The dq-forced byte set (issue #352 lane 2): NEL, LS/PS, the BOM, the
+ * noncharacters — and (#1877) every code point OUTSIDE c-printable: the
+ * C0 controls save TAB/LF/CR, DEL, and the C1 controls. The bytes whose
+ * only stable spelling is the double-quoted escape. One home for the
+ * emitter's route check AND the DOM's parse-time fact bit, so the two
+ * cannot drift; the printable half of the set is encoding/'s own table
+ * (yep_ascii_printable — the same predicate the input validator enforces),
+ * so the emitter can never write what the parser rejects. */
 int yep_scan_dq_forced(const char* p, uint32_t len);
 
 /* The plain-safety truth table (issue #352 lane 3): 1 when the span
@@ -118,7 +122,9 @@ int yep_scan_dq_forced(const char* p, uint32_t len);
  * The bytes→facts home: the emitter's style chooser AND the DOM's
  * parse-time fact bit read this one walk, so the verdicts cannot
  * drift. Multibyte-aware (raw NEL/LS/PS reject; a leading U+FEFF
- * rejects; mid-token BOMs ride). */
+ * rejects; mid-token BOMs ride). A non-printable code point rejects
+ * too (#1877) — a plain scalar cannot carry one, and neither can any
+ * other style. */
 int yep_scan_plain_safe(const char* p, uint32_t len);
 
 /* Both emit facts in ONE pass (#1846): *plain_ok receives the
@@ -126,9 +132,12 @@ int yep_scan_plain_safe(const char* p, uint32_t len);
  * complement (1 = no exotic byte). The plain-safety walk already loads
  * every byte and already breaks on the first high byte, so it reports
  * whether it observed an all-ASCII span — which is no-exotic by
- * construction (every forced sequence leads with a high byte). Only a
- * non-ASCII or head-rejected span pays the second scan. Same verdicts as
- * the two entries called in sequence, by construction. */
+ * construction (every forced SEQUENCE leads with a high byte). Only a
+ * non-ASCII or head-rejected span pays the second scan — and, #1877, a
+ * span the walk caught carrying a non-printable: those are ASCII bytes
+ * (DEL, the C0 controls), so the walk's own reject is what keeps the
+ * all-ASCII early return from hiding them. Same verdicts as the two
+ * entries called in sequence, by construction. */
 int yep_scan_scalar_facts(const char* p, uint32_t len, int* plain_ok);
 
 /* The JSON-clean fact (#739): 1 when the span carries no byte that
