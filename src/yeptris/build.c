@@ -15,6 +15,7 @@
 #include "encoding/encoding.h"
 #include "memory/allocator.h"
 #include "resolve/resolver.h"
+#include "scan/scan.h"
 
 static yeptris_document* doc_of(YeptrisDocument handle) {
     return (yeptris_document*)handle;
@@ -56,9 +57,7 @@ static yeptris_node* node_of(YeptrisNode handle) {
  * (`!<a%FFb>`), so an ill-formed tag round-trips and is left alone (the
  * bulk builder's TAG slice rides that path, and pinning its acceptance is
  * part of the matrix). Props with no quoting syntax — an ANCHOR name — are
- * a different hole: they are written raw and the document does not
- * re-parse, but that is yeptris_node_set_anchor's boundary, not the
- * builder's value/key contract this issue states.
+ * not content either: they have their own gate, the name gate below.
  *
  * The gate's ASCII fast path is not a second validator: a span with no high
  * byte is well-formed by construction (every byte below 0x80 is a one-byte
@@ -98,6 +97,111 @@ static int build_utf8_ok(const unsigned char* p, size_t len, size_t base) {
     yep_error_set(yep_error_tls(), YEP_ERR_ENCODING, 0, 0, base + at,
                   "ill-formed UTF-8 at byte %zu in a value handed to the builder", base + at);
     return 0;
+}
+
+/* ---- the NAME gate (issue #1888) -----------------------------------------
+ *
+ * An anchor or alias name is the one span the emitter spells with NO
+ * quoting syntax and NO escape: "&name" / "*name" go out raw (YAML 1.2.2
+ * §6.9.2 [101] c-ns-anchor-property ::= '&' ns-anchor-name; §7.1 [104]
+ * c-ns-alias-node ::= '*' ns-anchor-name). Until now the builder stored any
+ * bytes here, and three classes of them built a document yeptris itself
+ * could not read back:
+ *
+ *   - bytes that spell no character, or a code point outside c-printable
+ *     [1] (a raw C0 control, DEL, a C1 control, U+FFFE/U+FFFF): the
+ *     re-parse died at the encoding status. Unlike a scalar value (#1882)
+ *     there is no style to escape those into — §5.7: an escape sequence
+ *     exists in double-quoted scalars only — so the encoding half of this
+ *     gate is the INPUT charset, yep_printable_validate: the parser
+ *     front-end's own validator — the family yep_utf8_validate belongs to,
+ *     with the charset face on. Not a second validator and not a second
+ *     table; it is the rule the parse of the document would have enforced;
+ *   - a byte the name scan stops at — a blank, a break, a flow indicator
+ *     (§5.3 [23]: ',' '[' ']' '{' '}'), a '#': ns-anchor-char [102] ::=
+ *     ns-char - c-flow-indicator, with ns-char [34] ::= nb-char - s-white
+ *     and nb-char [27] ::= c-printable - b-char - c-byte-order-mark. Such a
+ *     name built a document that failed to re-parse;
+ *   - and a BLANK inside the name did not even fail: "&a b" reads back as
+ *     the anchor "a" with "b" as the content — a name that silently
+ *     changed the tree.
+ *
+ * ONE charset with the scanner. Two predicates own the truth and nothing
+ * here re-declares a byte: yep_ascii_printable / yep_cp_printable (encoding/'s
+ * halves of c-printable [1]) and yep_scan_prop_char (scan/'s ns-anchor-char
+ * byte), with the multibyte breaks ending a name too. A name the builder
+ * accepts is a name the parser reads WHOLE.
+ *
+ * The short ASCII name — "x12", the shape every real document uses — never
+ * reaches those walks: one pass vouches for its bytes (printable ASCII, a
+ * one-byte code point, AND an ns-anchor-char) and the name is accepted on
+ * the spot. That is not a second charset and it cannot drift: a name the
+ * pass accepts is, byte for byte, one both whole-span calls accept (no
+ * multibyte break can begin under 0x80); any other name — a high byte, or a
+ * byte one of the two predicates declines — is decided AND reported by the
+ * exact whole-span route, unchanged. The pass only drops two call-bearing
+ * walks from a path the dump face takes once per anchor — and that is the
+ * whole cost of the gate: +7 ns per ASCII name over the ungated call (+19 ns
+ * for a multibyte name, which takes the exact route), against +13 ns for
+ * the two whole-span calls alone (r437's anchor micro-lane: 20,000 anchored
+ * entries with an alias each, interleaved; the anchor-heavy corpus lane —
+ * parse and emit, which never reach this gate — is unchanged at 0.99x).
+ *
+ * An empty name is not in either class, and the two entry points differ on
+ * it: yeptris_node_set_anchor(n, "", 0) is the no-anchor state (nothing is
+ * written and the node reads back with no anchor — it clears the property)
+ * and stays accepted; yeptris_node_new_alias needs its name, because "*"
+ * alone is not a node ([104]; [103] ns-anchor-name ::= ns-anchor-char +).
+ *
+ * The reason lands on the error channel with the offending byte, the same
+ * shape the parse route writes for the same document: the encoding code for
+ * the first class, the parser's "unexpected" code for the second. */
+
+/* The two reasons, each with the offending byte. */
+static void name_not_spellable(const unsigned char* p, size_t len, size_t at, const char* what) {
+    /* the reject route alone pays the second call: it names the class */
+    const char* why =
+        yep_utf8_validate(p, len, NULL) ? "a code point outside c-printable" : "ill-formed UTF-8";
+    yep_error_set(yep_error_tls(), YEP_ERR_ENCODING, 0, 0, at,
+                  "%s at byte %zu in an %s name handed to the builder: a name has no escape "
+                  "syntax",
+                  why, at, what);
+}
+
+static void name_ends_early(const unsigned char* p, size_t at, const char* what) {
+    yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, 0, 0, at,
+                  "an %s name handed to the builder ends at byte %zu (0x%02X): an anchor name "
+                  "carries no blank, break, flow indicator, ',' or '#'",
+                  what, at, (unsigned)p[at]);
+}
+
+/* One byte the fast pass can vouch for: printable ASCII and an
+ * ns-anchor-char — both predicates are the owners' own, neither is restated. */
+static inline int build_name_byte_ok(unsigned char c) {
+    return c < 0x80u && yep_ascii_printable(c) && yep_scan_prop_char(c);
+}
+
+/* Returns 1 when [p, p+len) is a name the parser reads whole. */
+static int build_name_ok(const unsigned char* p, size_t len, const char* what) {
+    size_t i = 0;
+    while (i < len && build_name_byte_ok(p[i])) {
+        i++;
+    }
+    if (i == len) {
+        return 1; /* every byte vouched for: the whole-span route would agree */
+    }
+    /* the exact route: a high byte, or a byte one of them declines */
+    size_t at = 0;
+    if (!yep_printable_validate(p, len, &at)) {
+        name_not_spellable(p, len, at, what);
+        return 0;
+    }
+    const size_t end = yep_scan_prop_end((const char*)p, len, 0);
+    if (end != len) {
+        name_ends_early(p, end, what);
+        return 0;
+    }
+    return 1;
 }
 
 YEPTRIS_API YeptrisDocument yeptris_document_new(void) {
@@ -264,11 +368,17 @@ YEPTRIS_API int yeptris_node_seq_del(YeptrisNode handle, size_t index) {
                                                                      : YEPTRIS_ERROR_PARSE;
 }
 
-/* The removed subtree stays document-owned (arena lifetime); its
- * handle remains valid but unreachable from the root. */
+/* #1888: the name is gated BEFORE the copy — a rejected name returns
+ * YEPTRIS_ERROR_ARG with the reason and the offending byte on
+ * yeptris_last_error(), and the node's anchor is exactly as it was. */
 YEPTRIS_API int yeptris_node_set_anchor(YeptrisNode handle, const char* name, size_t len) {
     yeptris_node* n = node_of(handle);
-    if (n == NULL || name == NULL) {
+    /* the document's string table is 32-bit wide: a longer name could not
+     * be stored whole (the length would narrow) */
+    if (n == NULL || name == NULL || len > UINT32_MAX) {
+        return YEPTRIS_ERROR_ARG;
+    }
+    if (!build_name_ok((const unsigned char*)name, len, "anchor")) {
         return YEPTRIS_ERROR_ARG;
     }
     return yep_mut_set_anchor(n->doc->dom, n->id, name, len) == 0 ? YEPTRIS_OK : YEPTRIS_ERROR_ARG;
@@ -282,11 +392,24 @@ YEPTRIS_API int yeptris_node_set_tag(YeptrisNode handle, const char* tag, size_t
     return yep_mut_set_tag(n->doc->dom, n->id, tag, len) == 0 ? YEPTRIS_OK : YEPTRIS_ERROR_ARG;
 }
 
+/* #1888: the alias NAME is gated before the node exists — a rejected name
+ * returns NULL with the reason on yeptris_last_error() and the document is
+ * exactly as it was. An empty name is refused here (unlike the anchor's:
+ * "*" alone is not a node). */
 YEPTRIS_API YeptrisNode yeptris_node_new_alias(YeptrisDocument handle, YeptrisNode target,
                                                const char* name, size_t len) {
     yeptris_document* doc = doc_of(handle);
     yeptris_node* t = node_of(target);
-    if (doc == NULL || t == NULL || t->doc != doc || name == NULL) {
+    if (doc == NULL || t == NULL || t->doc != doc || name == NULL || len > UINT32_MAX) {
+        return NULL;
+    }
+    if (len == 0) {
+        yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, 0, 0, 0,
+                      "an alias name handed to the builder is empty: '*' alone is not a node "
+                      "(YAML 1.2.2 [104] c-ns-alias-node ::= '*' ns-anchor-name)");
+        return NULL;
+    }
+    if (!build_name_ok((const unsigned char*)name, len, "alias")) {
         return NULL;
     }
     uint32_t id = yep_mut_new_alias(doc->dom, t->id, name, len);

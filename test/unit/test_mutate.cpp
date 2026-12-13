@@ -8,13 +8,18 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 #include <yeptris.h>
 #include <yeptris/json.h>
 #include <yeptris/values.h>
+
+#include "encoding/encoding.h" /* yep_printable_validate (#1888's SSOT pin) */
+#include "scan/scan.h"         /* yep_scan_prop_end (#1888's SSOT pin) */
 
 namespace {
 
@@ -980,4 +985,714 @@ TEST(Build, WellFormedUtf8IsStillAccepted) {
                 << kWellFormed[c].name << " / " << kBuildStyles[s].name << " [" << out << "]";
         }
     }
+}
+
+/* ---- #1888: the anchor and alias NAME boundary ---------------------------- */
+
+namespace {
+
+/* Why a name is refused. ENDS_EARLY: the parser's own name scan stops
+ * before the last byte (a blank, a break, a flow indicator, ',' or '#');
+ * ILL_FORMED / NOT_PRINTABLE: the byte sequence is not something a name
+ * can carry (a name has no escape syntax, so the INPUT charset applies). */
+enum NameClass { NAME_ENDS_EARLY = 0, NAME_ILL_FORMED = 1, NAME_NOT_PRINTABLE = 2 };
+
+struct BadName {
+    const char* label;
+    std::string name;
+    int cls;
+    size_t at; /* the byte the reason names; SIZE_MAX when not pinned */
+};
+
+/* The fixed cells; `at` is the offset of the byte that cannot ride. */
+const BadName kBadNames[] = {
+    /* every flow indicator (YAML 1.2.2 §5.3 [23]) */
+    {"a '[' inside", bytes({0x61, 0x5B, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a ']' inside", bytes({0x61, 0x5D, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a '{' inside", bytes({0x61, 0x7B, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a '}' inside", bytes({0x61, 0x7D, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a ',' inside", bytes({0x61, 0x2C, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a '#' inside", bytes({0x61, 0x23, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a leading '#'", bytes({0x23, 0x61, 0x62}), NAME_ENDS_EARLY, 0},
+    {"a trailing '#'", bytes({0x61, 0x62, 0x23}), NAME_ENDS_EARLY, 2},
+    {"only a '['", bytes({0x5B}), NAME_ENDS_EARLY, 0},
+    {"only a ','", bytes({0x2C}), NAME_ENDS_EARLY, 0},
+    {"only a '#'", bytes({0x23}), NAME_ENDS_EARLY, 0},
+    /* blanks — the class that never failed, it silently changed the tree */
+    {"a space inside (the silent tree change)", bytes({0x61, 0x20, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a leading space", bytes({0x20, 0x61, 0x62}), NAME_ENDS_EARLY, 0},
+    {"a trailing space", bytes({0x61, 0x62, 0x20}), NAME_ENDS_EARLY, 2},
+    {"a tab inside", bytes({0x61, 0x09, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a leading tab", bytes({0x09, 0x61, 0x62}), NAME_ENDS_EARLY, 0},
+    {"a trailing tab", bytes({0x61, 0x62, 0x09}), NAME_ENDS_EARLY, 2},
+    {"only a space", bytes({0x20}), NAME_ENDS_EARLY, 0},
+    {"only a tab", bytes({0x09}), NAME_ENDS_EARLY, 0},
+    /* breaks, and the non-ASCII breaks the name scan also stops at */
+    {"an LF inside", bytes({0x61, 0x0A, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a CR inside", bytes({0x61, 0x0D, 0x62}), NAME_ENDS_EARLY, 1},
+    {"a CRLF inside", bytes({0x61, 0x0D, 0x0A, 0x62}), NAME_ENDS_EARLY, 1},
+    {"NEL (U+0085) inside", bytes({0x61, 0xC2, 0x85, 0x62}), NAME_ENDS_EARLY, 1},
+    {"LS (U+2028) inside", bytes({0x61, 0xE2, 0x80, 0xA8, 0x62}), NAME_ENDS_EARLY, 1},
+    {"PS (U+2029) inside", bytes({0x61, 0xE2, 0x80, 0xA9, 0x62}), NAME_ENDS_EARLY, 1},
+    /* well-formed, but a name has no escape for these (they are not
+     * c-printable [1], so the parser refuses them as input) */
+    {"a C0 control inside", bytes({0x61, 0x01, 0x62}), NAME_NOT_PRINTABLE, 1},
+    {"DEL inside", bytes({0x61, 0x7F, 0x62}), NAME_NOT_PRINTABLE, 1},
+    {"a C1 control (U+0080) inside", bytes({0x61, 0xC2, 0x80, 0x62}), NAME_NOT_PRINTABLE, 1},
+    {"a C1 control (U+009F) inside", bytes({0x61, 0xC2, 0x9F, 0x62}), NAME_NOT_PRINTABLE, 1},
+    {"U+FFFE inside", bytes({0x61, 0xEF, 0xBF, 0xBE, 0x62}), NAME_NOT_PRINTABLE, 1},
+    {"U+FFFF inside", bytes({0x61, 0xEF, 0xBF, 0xBF, 0x62}), NAME_NOT_PRINTABLE, 1},
+    /* ill-formed: three representatives here; the whole DFA matrix rides
+     * kIllFormed (#1882's table) in all_bad_names() */
+    {"a raw FF inside", bytes({0x61, 0xFF, 0x62}), NAME_ILL_FORMED, 1},
+    {"a lone continuation byte inside", bytes({0x61, 0x80, 0x62}), NAME_ILL_FORMED, 1},
+    {"a raw FF at the tail", bytes({0x61, 0xFF}), NAME_ILL_FORMED, 1},
+};
+
+/* The whole refuse matrix: the fixed cells, a bad byte at positions 7, 8 and
+ * 15 of a 16-byte name (where a word-wise gate's seams would sit), a long
+ * name whose bad byte is its last, and every ill-formed class of the
+ * validator's DFA. */
+std::vector<BadName> all_bad_names() {
+    std::vector<BadName> v(kBadNames, kBadNames + sizeof kBadNames / sizeof kBadNames[0]);
+    {
+        std::string n(16, 'x');
+        n[7] = ' ';
+        v.push_back({"a space at byte 7 of 16", n, NAME_ENDS_EARLY, 7});
+    }
+    {
+        std::string n(16, 'x');
+        n[8] = ' ';
+        v.push_back({"a space at byte 8 of 16", n, NAME_ENDS_EARLY, 8});
+    }
+    {
+        std::string n(16, 'x');
+        n[15] = '[';
+        v.push_back({"a '[' at byte 15 of 16", n, NAME_ENDS_EARLY, 15});
+    }
+    {
+        std::string n(300, 'x'); /* 37 words + a 4-byte tail */
+        n.push_back(' ');
+        v.push_back({"a trailing space on a 300-byte name", n, NAME_ENDS_EARLY, 300});
+    }
+    {
+        std::string n(300, 'x');
+        n[299] = '\t';
+        v.push_back({"a tab at byte 299", n, NAME_ENDS_EARLY, 299});
+    }
+    for (size_t c = 0; c < sizeof kIllFormed / sizeof kIllFormed[0]; c++) {
+        v.push_back({kIllFormed[c].name, kIllFormed[c].v, NAME_ILL_FORMED, SIZE_MAX});
+    }
+    return v;
+}
+
+/* The names the builder must ACCEPT: ns-anchor-char throughout, c-printable,
+ * multibyte and astral included. Every one of them round-trips. */
+const struct {
+    const char* label;
+    std::string name;
+} kGoodNames[] = {
+    {"one ASCII byte", std::string("a")},
+    {"ASCII", std::string("abc")},
+    {"word punctuation", std::string("a-b_c.d")},
+    {"digits and hex", std::string("0123456789abcdefABCDEF")},
+    {"'=' '~' '+' ';' '/' '\\'", std::string("a=b~c+d;e/f\\g")},
+    {"a ':' inside", std::string("a:b")},
+    {"a leading ':'", std::string(":ab")},
+    {"'?'", std::string("a?b")},
+    {"'*'", std::string("a*b")},
+    {"'&'", std::string("a&b")},
+    {"'!'", std::string("a!b")},
+    {"'%'", std::string("a%b")},
+    {"'@'", std::string("a@b")},
+    {"'`'", std::string("a`b")},
+    {"single quotes", std::string("a'b")},
+    {"double quotes", std::string("a\"b")},
+    {"'|'", std::string("a|b")},
+    {"'>'", std::string("a>b")},
+    {"'-' '~'", std::string("-~")},
+    {"e-acute (U+00E9)", bytes({0x61, 0xC3, 0xA9, 0x62})},
+    {"CJK (U+4E2D U+6587)", bytes({0xE4, 0xB8, 0xAD, 0xE6, 0x96, 0x87})},
+    {"an astral code point (U+1F600)", bytes({0x61, 0xF0, 0x9F, 0x98, 0x80, 0x62})},
+    {"the maximum code point (U+10FFFF)", bytes({0x61, 0xF4, 0x8F, 0xBF, 0xBF, 0x62})},
+    {"the 2-byte maximum (U+07FF)", bytes({0xDF, 0xBF})},
+    {"the 3-byte minimum (U+0800)", bytes({0xE0, 0xA0, 0x80})},
+    {"U+FFFD", bytes({0xEF, 0xBF, 0xBD})},
+    {"NBSP (U+00A0)", bytes({0x61, 0xC2, 0xA0, 0x62})},
+    {"a BOM inside the name", bytes({0x61, 0xEF, 0xBB, 0xBF, 0x62})},
+    {"a zero-width space (U+200B)", bytes({0x61, 0xE2, 0x80, 0x8B, 0x62})},
+    {"U+FDD0", bytes({0x61, 0xEF, 0xB7, 0x90, 0x62})},
+    {"U+1FFFE", bytes({0x61, 0xF0, 0x9F, 0xBF, 0xBE, 0x62})},
+};
+
+/* Where the node carrying the name sits in the document. */
+enum Slot { SLOT_SEQ0, SLOT_MAP_VALUE0, SLOT_MAP_KEY0 };
+
+/* What the node carrying the name is. */
+enum Shape { SHAPE_SCALAR, SHAPE_SEQ, SHAPE_MAP };
+
+const struct {
+    Shape shape;
+    const char* label;
+    YeptrisNodeKind kind;
+    size_t children; /* yeptris_node_children: a mapping's pairs count twice */
+} kShapes[] = {
+    {SHAPE_SCALAR, "scalar", YEPTRIS_NODE_SCALAR, 0},
+    {SHAPE_SEQ, "sequence", YEPTRIS_NODE_SEQUENCE, 2},
+    {SHAPE_MAP, "mapping", YEPTRIS_NODE_MAPPING, 2},
+};
+
+YeptrisNode make_shape(YeptrisDocument doc, Shape shape) {
+    if (shape == SHAPE_SCALAR) {
+        return yeptris_node_new_scalar(doc, "v", 1, YEPTRIS_STYLE_PLAIN);
+    }
+    if (shape == SHAPE_SEQ) {
+        YeptrisNode s = yeptris_node_new_sequence(doc);
+        yeptris_node_seq_add(s, yeptris_node_new_scalar(doc, "a", 1, YEPTRIS_STYLE_PLAIN));
+        yeptris_node_seq_add(s, yeptris_node_new_scalar(doc, "b", 1, YEPTRIS_STYLE_PLAIN));
+        return s;
+    }
+    YeptrisNode m = yeptris_node_new_mapping(doc);
+    yeptris_node_map_add(m, "k", 1, yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN));
+    return m;
+}
+
+/* One built document: the named node X at `slot`, and — when `with_alias`
+ * — an alias to X right after it (a sequence's second entry, or the
+ * mapping's "a" value). The name goes on X through yeptris_node_set_anchor
+ * (*arc) and on the alias through yeptris_node_new_alias. */
+struct Built {
+    YeptrisDocument doc;
+    YeptrisNode x;
+    YeptrisNode alias; /* NULL when none was asked for or the builder refused */
+    int arc;
+};
+
+Built build_named(const std::string& name, Shape shape, Slot slot, bool with_alias) {
+    Built b;
+    b.doc = yeptris_document_new();
+    b.x = NULL;
+    b.alias = NULL;
+    b.arc = -1;
+    if (b.doc == NULL) {
+        return b;
+    }
+    b.x = make_shape(b.doc, shape);
+    b.arc = yeptris_node_set_anchor(b.x, name.data(), name.size());
+    YeptrisNode root;
+    const int is_seq = (slot == SLOT_SEQ0);
+    root = is_seq ? yeptris_node_new_sequence(b.doc) : yeptris_node_new_mapping(b.doc);
+    if (is_seq) {
+        yeptris_node_seq_add(root, b.x);
+    } else if (slot == SLOT_MAP_KEY0) {
+        yeptris_node_map_add_node(root, b.x,
+                                  yeptris_node_new_scalar(b.doc, "1", 1, YEPTRIS_STYLE_PLAIN));
+    } else {
+        yeptris_node_map_add(root, "k", 1, b.x);
+    }
+    if (with_alias) {
+        b.alias = yeptris_node_new_alias(b.doc, b.x, name.data(), name.size());
+        if (b.alias != NULL) {
+            if (is_seq) {
+                yeptris_node_seq_add(root, b.alias);
+            } else {
+                yeptris_node_map_add(root, "a", 1, b.alias);
+            }
+        }
+    }
+    yeptris_document_set_root(b.doc, root);
+    return b;
+}
+
+/* What the round-trip says: the emitted bytes, the re-parse status, the
+ * twin of the named node in the re-parsed tree, the alias, and the
+ * re-parsed document's own serialization (the byte-stability pin). */
+struct NameRead {
+    std::string text; /* "" when the serialize refused */
+    YeptrisStatus st;
+    bool parsed;
+    bool has_anchor;
+    std::string anchor;
+    YeptrisNodeKind kind;
+    std::string value;
+    size_t children;
+    bool alias_read;     /* an alias node sits where the caller put one */
+    bool alias_resolves; /* ... and its target IS the re-parsed named node */
+    std::string again;
+};
+
+NameRead read_back(const Built& b, Slot slot, bool with_alias) {
+    NameRead r;
+    r.st = YEPTRIS_OK;
+    r.parsed = false;
+    r.has_anchor = false;
+    r.kind = YEPTRIS_NODE_SCALAR;
+    r.children = 0;
+    r.alias_read = false;
+    r.alias_resolves = false;
+    size_t len = 0;
+    char* out = yeptris_serialize(b.doc, &len);
+    if (out == NULL) {
+        return r; /* unserializable: text stays empty */
+    }
+    r.text.assign(out, len);
+    free(out);
+    YeptrisDocument back = yeptris_parse(r.text.data(), r.text.size(), &r.st);
+    if (back == NULL) {
+        return r;
+    }
+    r.parsed = true;
+    YeptrisNode root = yeptris_document_root(back, 0);
+    YeptrisNode node = NULL;
+    YeptrisNode alias = NULL;
+    if (slot == SLOT_SEQ0) {
+        node = yeptris_node_seq_at(root, 0);
+        alias = with_alias ? yeptris_node_seq_at(root, 1) : NULL;
+    } else {
+        YeptrisNode k = NULL;
+        YeptrisNode v = NULL;
+        yeptris_node_map_at(root, 0, &k, &v);
+        node = (slot == SLOT_MAP_KEY0) ? k : v;
+        alias = with_alias ? yeptris_node_map_get(root, "a", 1) : NULL;
+    }
+    if (node != NULL) {
+        size_t alen = 0;
+        const char* ap = yeptris_node_anchor(node, &alen);
+        r.has_anchor = ap != NULL;
+        if (ap != NULL) {
+            r.anchor.assign(ap, alen);
+        }
+        r.kind = yeptris_node_kind(node);
+        size_t vlen = 0;
+        const char* vp = yeptris_node_value(node, &vlen);
+        if (vp != NULL) {
+            r.value.assign(vp, vlen);
+        }
+        r.children = yeptris_node_children(node, NULL, 0);
+    }
+    if (with_alias) {
+        YeptrisNode t = (alias != NULL && yeptris_node_kind(alias) == YEPTRIS_NODE_ALIAS)
+                            ? yeptris_node_alias_target(alias)
+                            : NULL;
+        r.alias_read = t != NULL;
+        r.alias_resolves = t != NULL && node != NULL && yeptris_node_id(t) == yeptris_node_id(node);
+    }
+    len = 0;
+    out = yeptris_serialize(back, &len);
+    r.again.assign(out ? out : "", out ? len : 0);
+    free(out);
+    yeptris_document_free(back);
+    return r;
+}
+
+/* The reason on the channel names the class, the byte and the entry
+ * point. */
+void expect_reason(const BadName& b, const std::string& m, const char* what) {
+    char at[48];
+    snprintf(at, sizeof at, "at byte %zu", b.at);
+    const std::string who = std::string("an ") + what + " name handed to the builder";
+    EXPECT_NE(m.find(who), std::string::npos) << b.label << " [" << m << "]";
+    if (b.cls == NAME_ENDS_EARLY) {
+        EXPECT_NE(m.find(who + " ends at byte"), std::string::npos) << b.label << " [" << m << "]";
+    } else if (b.cls == NAME_ILL_FORMED) {
+        EXPECT_NE(m.find("ill-formed UTF-8 at byte"), std::string::npos)
+            << b.label << " [" << m << "]";
+    } else {
+        EXPECT_NE(m.find("a code point outside c-printable at byte"), std::string::npos)
+            << b.label << " [" << m << "]";
+    }
+    if (b.at != SIZE_MAX) {
+        EXPECT_NE(m.find(at), std::string::npos) << b.label << " [" << m << "]";
+    }
+}
+
+} // namespace
+
+/* The anchor: a name the parser would not read WHOLE is refused with
+ * ERROR_ARG, and the node keeps the anchor it had and the document its
+ * bytes — nothing was replaced, nothing was written. */
+TEST(Build, ANameTheParserWouldNotReadWholeIsRefusedAsAnAnchor) {
+    const std::vector<BadName> bad = all_bad_names();
+    for (size_t c = 0; c < bad.size(); c++) {
+        YeptrisDocument doc = yeptris_document_new();
+        ASSERT_NE(doc, nullptr) << bad[c].label;
+        YeptrisNode root = yeptris_node_new_mapping(doc);
+        YeptrisNode v = yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN);
+        ASSERT_EQ(yeptris_node_set_anchor(v, "kept", 4), YEPTRIS_OK) << bad[c].label;
+        ASSERT_EQ(yeptris_node_map_add(root, "k", 1, v), YEPTRIS_OK) << bad[c].label;
+        ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK) << bad[c].label;
+        const std::string before = ser(doc);
+
+        const int rc = yeptris_node_set_anchor(v, bad[c].name.data(), bad[c].name.size());
+        uint32_t line = 0;
+        uint32_t col = 0;
+        const char* msg = yeptris_last_error(&line, &col);
+        const std::string m = msg ? msg : "";
+        size_t alen = 999;
+        const char* ap = yeptris_node_anchor(v, &alen);
+        const std::string kept = ap ? std::string(ap, alen) : std::string();
+        const std::string after = ser(doc);
+        yeptris_document_free(doc);
+
+        EXPECT_EQ(rc, YEPTRIS_ERROR_ARG) << bad[c].label;
+        EXPECT_EQ(kept, std::string("kept")) << bad[c].label;
+        EXPECT_EQ(alen, 4u) << bad[c].label;
+        EXPECT_EQ(after, before) << bad[c].label;
+        expect_reason(bad[c], m, "anchor");
+    }
+}
+
+/* The alias: the same names create no node at all — NULL comes back, the
+ * sequence is as long as it was and the document keeps its bytes. */
+TEST(Build, ANameTheParserWouldNotReadWholeIsRefusedAsAnAlias) {
+    const std::vector<BadName> bad = all_bad_names();
+    for (size_t c = 0; c < bad.size(); c++) {
+        YeptrisDocument doc = yeptris_document_new();
+        ASSERT_NE(doc, nullptr) << bad[c].label;
+        YeptrisNode root = yeptris_node_new_sequence(doc);
+        YeptrisNode v = yeptris_node_new_scalar(doc, "v", 1, YEPTRIS_STYLE_PLAIN);
+        ASSERT_EQ(yeptris_node_set_anchor(v, "kept", 4), YEPTRIS_OK) << bad[c].label;
+        ASSERT_EQ(yeptris_node_seq_add(root, v), YEPTRIS_OK) << bad[c].label;
+        ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK) << bad[c].label;
+        const std::string before = ser(doc);
+
+        YeptrisNode a = yeptris_node_new_alias(doc, v, bad[c].name.data(), bad[c].name.size());
+        uint32_t line = 0;
+        uint32_t col = 0;
+        const char* msg = yeptris_last_error(&line, &col);
+        const std::string m = msg ? msg : "";
+        const size_t count = yeptris_node_seq_count(root);
+        const std::string after = ser(doc);
+        yeptris_document_free(doc);
+
+        EXPECT_EQ(a, nullptr) << bad[c].label;
+        EXPECT_EQ(count, 1u) << bad[c].label;
+        EXPECT_EQ(after, before) << bad[c].label;
+        expect_reason(bad[c], m, "alias");
+    }
+}
+
+/* The reason, pinned: the three classes, with the offending byte, for both
+ * entry points. */
+TEST(Build, NameReasonRidesTheErrorChannelWithTheByte) {
+    const BadName cells[] = {
+        {"space", bytes({0x61, 0x20, 0x62}), NAME_ENDS_EARLY, 1},
+        {"ill-formed", bytes({0x61, 0x80, 0x62}), NAME_ILL_FORMED, 1},
+        {"not printable", bytes({0x61, 0x7F, 0x62}), NAME_NOT_PRINTABLE, 1},
+    };
+    for (size_t c = 0; c < sizeof cells / sizeof cells[0]; c++) {
+        Built b = build_named(std::string("kept"), SHAPE_SCALAR, SLOT_SEQ0, false);
+        ASSERT_NE(b.doc, nullptr);
+
+        const int arc = yeptris_node_set_anchor(b.x, cells[c].name.data(), cells[c].name.size());
+        uint32_t line = 0;
+        uint32_t col = 0;
+        const char* amsg = yeptris_last_error(&line, &col);
+        const std::string am = amsg ? amsg : "";
+        YeptrisNode alias =
+            yeptris_node_new_alias(b.doc, b.x, cells[c].name.data(), cells[c].name.size());
+        const char* lmsg = yeptris_last_error(&line, &col);
+        const std::string lm = lmsg ? lmsg : "";
+        yeptris_document_free(b.doc);
+
+        EXPECT_EQ(arc, YEPTRIS_ERROR_ARG) << cells[c].label;
+        EXPECT_EQ(alias, nullptr) << cells[c].label;
+        expect_reason(cells[c], am, "anchor");
+        expect_reason(cells[c], lm, "alias");
+    }
+}
+
+/* The valid side, through the full build -> serialize -> parse round-trip:
+ * every ns-anchor-char name reads back under the SAME name, the node's
+ * content is unchanged, the alias RESOLVES to the anchored node, and the
+ * re-parsed document serializes to the same bytes. */
+TEST(Build, EveryAnchorCharNameRoundTripsWithItsAlias) {
+    for (size_t c = 0; c < sizeof kGoodNames / sizeof kGoodNames[0]; c++) {
+        const std::string& name = kGoodNames[c].name;
+        for (size_t s = 0; s < sizeof kShapes / sizeof kShapes[0]; s++) {
+            /* (a) the anchor on X, X the root sequence's first entry */
+            Built a = build_named(name, kShapes[s].shape, SLOT_SEQ0, false);
+            ASSERT_NE(a.doc, nullptr) << kGoodNames[c].label;
+            const NameRead ar = read_back(a, SLOT_SEQ0, false);
+            yeptris_document_free(a.doc);
+            /* (b) the same, plus an alias to X */
+            Built b = build_named(name, kShapes[s].shape, SLOT_SEQ0, true);
+            ASSERT_NE(b.doc, nullptr) << kGoodNames[c].label;
+            const NameRead br = read_back(b, SLOT_SEQ0, true);
+            const bool alias_built = b.alias != NULL;
+            yeptris_document_free(b.doc);
+            /* (c) the anchor as a mapping value, the alias as the next value */
+            Built m = build_named(name, kShapes[s].shape, SLOT_MAP_VALUE0, true);
+            ASSERT_NE(m.doc, nullptr) << kGoodNames[c].label;
+            const NameRead mr = read_back(m, SLOT_MAP_VALUE0, true);
+            const bool alias_built_m = m.alias != NULL;
+            yeptris_document_free(m.doc);
+
+            const std::string tag = std::string(kGoodNames[c].label) + " / " + kShapes[s].label;
+            const NameRead* rs[3] = {&ar, &br, &mr};
+            const bool als[3] = {false, true, true};
+            for (int i = 0; i < 3; i++) {
+                const NameRead& r = *rs[i];
+                EXPECT_EQ(i == 0 ? a.arc : (i == 1 ? b.arc : m.arc), YEPTRIS_OK) << tag;
+                EXPECT_FALSE(r.text.empty()) << tag;
+                EXPECT_TRUE(r.parsed) << tag << " [" << r.text << "]";
+                EXPECT_TRUE(r.has_anchor) << tag << " [" << r.text << "]";
+                EXPECT_EQ(r.anchor, name) << tag << " [" << r.text << "]";
+                EXPECT_EQ(r.kind, kShapes[s].kind) << tag << " [" << r.text << "]";
+                EXPECT_EQ(r.children, kShapes[s].children) << tag << " [" << r.text << "]";
+                if (kShapes[s].shape == SHAPE_SCALAR) {
+                    EXPECT_EQ(r.value, std::string("v")) << tag;
+                }
+                if (als[i]) {
+                    EXPECT_TRUE(alias_built && alias_built_m) << tag;
+                    EXPECT_TRUE(r.alias_read) << tag << " [" << r.text << "]";
+                    EXPECT_TRUE(r.alias_resolves) << tag << " [" << r.text << "]";
+                }
+                EXPECT_EQ(r.again, r.text) << tag;
+            }
+        }
+    }
+}
+
+/* The anchor on a collection used as a mapping KEY rides the explicit-key
+ * spell ("? &name [..]"); the names below are the ones that spell in every
+ * position (an indicator byte or a trailing ':' on a collection key is the
+ * emitter's own loud refusal — wr_anchor_check / anchor_name_unspellable —
+ * and is not this gate's). */
+TEST(Build, AnAnchorCharNameRoundTripsAsACollectionKey) {
+    /* kGoodNames indexes: ASCII, punctuation, ':' inside and leading, and
+     * every multibyte name (astral and the code-point edges included) */
+    const size_t keys[] = {0, 1, 2, 3, 4, 5, 6, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30};
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        const std::string& name = kGoodNames[keys[i]].name;
+        const std::string label = kGoodNames[keys[i]].label;
+        for (size_t s = 1; s < sizeof kShapes / sizeof kShapes[0]; s++) {
+            Built k = build_named(name, kShapes[s].shape, SLOT_MAP_KEY0, false);
+            ASSERT_NE(k.doc, nullptr) << label;
+            const NameRead kr = read_back(k, SLOT_MAP_KEY0, false);
+            const int arc = k.arc;
+            yeptris_document_free(k.doc);
+
+            const std::string tag = label + " / " + kShapes[s].label + " key";
+            EXPECT_EQ(arc, YEPTRIS_OK) << tag;
+            EXPECT_FALSE(kr.text.empty()) << tag;
+            EXPECT_TRUE(kr.parsed) << tag << " [" << kr.text << "]";
+            EXPECT_TRUE(kr.has_anchor) << tag << " [" << kr.text << "]";
+            EXPECT_EQ(kr.anchor, name) << tag << " [" << kr.text << "]";
+            EXPECT_EQ(kr.kind, kShapes[s].kind) << tag << " [" << kr.text << "]";
+            EXPECT_EQ(kr.children, kShapes[s].children) << tag << " [" << kr.text << "]";
+            EXPECT_EQ(kr.again, kr.text) << tag;
+        }
+    }
+}
+
+/* An empty name is the no-anchor state for the anchor (it clears the
+ * property and nothing is written), and is refused for the alias: "*" alone
+ * is not a node. */
+TEST(Build, AnEmptyNameClearsTheAnchorAndIsRefusedForAnAlias) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    YeptrisNode v = yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_map_add(root, "k", 1, v), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+
+    const int set = yeptris_node_set_anchor(v, "", 0);
+    size_t alen0 = 99;
+    const char* ap0 = yeptris_node_anchor(v, &alen0);
+    const std::string bare = ser(doc);
+    ASSERT_EQ(yeptris_node_set_anchor(v, "x", 1), YEPTRIS_OK);
+    const std::string anchored = ser(doc);
+    const int clear = yeptris_node_set_anchor(v, "", 0);
+    size_t alen1 = 99;
+    const char* ap1 = yeptris_node_anchor(v, &alen1);
+    const std::string cleared = ser(doc);
+    YeptrisNode a = yeptris_node_new_alias(doc, v, "", 0);
+    uint32_t line = 0;
+    uint32_t col = 0;
+    const char* msg = yeptris_last_error(&line, &col);
+    const std::string m = msg ? msg : "";
+    const size_t children = yeptris_node_children(root, NULL, 0);
+    yeptris_document_free(doc);
+
+    EXPECT_EQ(set, YEPTRIS_OK);
+    EXPECT_EQ(ap0, nullptr);
+    EXPECT_EQ(alen0, 0u);
+    EXPECT_EQ(bare, std::string("k: 1\n"));
+    EXPECT_EQ(anchored, std::string("k: &x 1\n"));
+    EXPECT_EQ(clear, YEPTRIS_OK);
+    EXPECT_EQ(ap1, nullptr);
+    EXPECT_EQ(alen1, 0u);
+    EXPECT_EQ(cleared, bare);
+    EXPECT_EQ(a, nullptr);
+    EXPECT_NE(m.find("empty"), std::string::npos) << "[" << m << "]";
+    EXPECT_NE(m.find("an alias name handed to the builder"), std::string::npos) << "[" << m << "]";
+    EXPECT_EQ(children, 2u);
+}
+
+/* The length boundaries: around the emitter's implicit-key limit and the
+ * 16-bit line-fact width, and a name far past both. A distinct first and
+ * last byte, so a narrowed or clipped length cannot pass as faithful. */
+TEST(Build, AnchorAndAliasNamesAtTheLengthBoundariesRoundTrip) {
+    const size_t lens[] = {1,   2,    7,    8,    9,     15,    16,    17,      255,
+                           256, 1023, 1024, 1025, 65535, 65536, 65537, 1u << 20};
+    for (size_t i = 0; i < sizeof lens / sizeof lens[0]; i++) {
+        std::string name(lens[i], 'n');
+        name[0] = 'a';
+        if (lens[i] > 1) {
+            name[lens[i] - 1] = 'z';
+        }
+        const std::string label = "len " + std::to_string(lens[i]);
+        Built b = build_named(name, SHAPE_SCALAR, SLOT_SEQ0, true);
+        ASSERT_NE(b.doc, nullptr) << label;
+        const NameRead r = read_back(b, SLOT_SEQ0, true);
+        const int arc = b.arc;
+        const bool alias_built = b.alias != NULL;
+        yeptris_document_free(b.doc);
+
+        EXPECT_EQ(arc, YEPTRIS_OK) << label;
+        EXPECT_TRUE(alias_built) << label;
+        EXPECT_TRUE(r.parsed) << label;
+        EXPECT_EQ(r.anchor, name) << label;
+        EXPECT_EQ(r.value, std::string("v")) << label;
+        EXPECT_TRUE(r.alias_resolves) << label;
+        EXPECT_EQ(r.again, r.text) << label;
+    }
+}
+
+/* The boundary of the gate itself: a name is NOT content that can be
+ * escaped, but a TAG is not a name — yeptris_node_set_tag takes the very
+ * bytes the name gate refuses, the emitter percent-escapes them, and the
+ * document reads back with the tag byte-exact. Pinning it keeps a later
+ * "fix" from gating the tag path (#1882 pinned the bulk builder's slice). */
+TEST(Build, ATagIsNotANameAndStillTakesTheBytesTheNameGateRefuses) {
+    const std::string tags[] = {
+        bytes({0x61, 0xFF, 0x62}), /* ill-formed */
+        bytes({0x61, 0x20, 0x62}), /* a space */
+        bytes({0x61, 0x5B, 0x62}), /* a flow indicator */
+        bytes({0x61, 0x23, 0x62}), /* a '#' */
+        bytes({0x61, 0x7F, 0x62}), /* DEL: not c-printable */
+        bytes({0x61, 0x0A, 0x62}), /* a break */
+    };
+    for (size_t i = 0; i < sizeof tags / sizeof tags[0]; i++) {
+        YeptrisDocument doc = yeptris_document_new();
+        ASSERT_NE(doc, nullptr);
+        YeptrisNode root = yeptris_node_new_mapping(doc);
+        YeptrisNode v = yeptris_node_new_scalar(doc, "1", 1, YEPTRIS_STYLE_PLAIN);
+        const int rc = yeptris_node_set_tag(v, tags[i].data(), tags[i].size());
+        ASSERT_EQ(yeptris_node_map_add(root, "k", 1, v), YEPTRIS_OK);
+        ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+        const std::string text = ser(doc);
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument back =
+            text.empty() ? nullptr : yeptris_parse(text.data(), text.size(), &st);
+        std::string got;
+        const bool parsed = back != nullptr;
+        if (back != nullptr) {
+            YeptrisNode r = yeptris_document_root(back, 0);
+            YeptrisNode kv = r ? yeptris_node_map_get(r, "k", 1) : nullptr;
+            size_t tlen = 0;
+            const char* tp = kv ? yeptris_node_tag(kv, &tlen) : nullptr;
+            if (tp != nullptr) {
+                got.assign(tp, tlen);
+            }
+        }
+        yeptris_document_free(back);
+        yeptris_document_free(doc);
+
+        EXPECT_EQ(rc, YEPTRIS_OK) << i;
+        EXPECT_TRUE(parsed) << i << " [" << text << "]";
+        EXPECT_EQ(got, tags[i]) << i << " [" << text << "]";
+    }
+}
+
+/* The SSOT pin: the builder's verdict IS the two owners' own. For every
+ * byte, every pair over a terminator/edge alphabet and every triple over a
+ * narrower one, the name gate's answer must equal
+ *
+ *   yep_printable_validate(name)  &&  yep_scan_prop_end(name) == len
+ *
+ * — the parser's input charset and its name scan, nothing else. This is
+ * what keeps the gate's ASCII fast pass honest: it may skip the two walks,
+ * it can never disagree with them. (The empty name is the one documented
+ * exception: the no-anchor state for the anchor, refused for the alias.) */
+TEST(Build, TheNameGateIsTheScannerAndTheValidator) {
+    static const unsigned char pair_alpha[] = {
+        0x01, 0x09, 0x0A, 0x0D, 0x20, 0x21, 0x22, 0x23, 0x27, 0x2C, 0x2D, 0x30, 0x3A, 0x3F,
+        0x40, 0x5B, 0x5D, 0x5E, 0x60, 0x61, 0x7B, 0x7D, 0x7E, 0x7F, 0x80, 0x85, 0xA0, 0xA9,
+        0xB7, 0xBB, 0xBF, 0xC2, 0xC3, 0xE2, 0xED, 0xEF, 0xF0, 0xF4, 0xFE, 0xFF};
+    static const unsigned char triple_alpha[] = {0x01, 0x20, 0x23, 0x2C, 0x3A, 0x5B, 0x61, 0x7F,
+                                                 0x80, 0xC2, 0x85, 0xC3, 0xA9, 0xE2, 0xEF, 0xFF};
+    const size_t np = sizeof pair_alpha / sizeof pair_alpha[0];
+    const size_t nt = sizeof triple_alpha / sizeof triple_alpha[0];
+    size_t cells = 0;
+    size_t accepted = 0;
+    size_t anchor_mismatch = 0;
+    size_t alias_mismatch = 0;
+    std::string first;
+
+    /* one cell: the owners' verdict beside the builder's, nothing asserted
+     * until the document is freed */
+    struct Verdict {
+        bool owners;       /* printable AND read whole */
+        bool anchor_taken; /* set_anchor returned YEPTRIS_OK */
+        bool alias_taken;  /* new_alias returned a node */
+    };
+    auto probe = [&](const unsigned char* p, size_t n) {
+        Verdict v;
+        v.owners =
+            yep_printable_validate(p, n, NULL) != 0 && yep_scan_prop_end((const char*)p, n, 0) == n;
+        YeptrisDocument doc = yeptris_document_new();
+        YeptrisNode x = yeptris_node_new_scalar(doc, "v", 1, YEPTRIS_STYLE_PLAIN);
+        v.anchor_taken = yeptris_node_set_anchor(x, (const char*)p, n) == YEPTRIS_OK;
+        v.alias_taken = yeptris_node_new_alias(doc, x, (const char*)p, n) != NULL;
+        yeptris_document_free(doc);
+        cells++;
+        const bool anchor_expect = n == 0 || v.owners;
+        const bool alias_expect = n != 0 && v.owners;
+        if (v.anchor_taken != anchor_expect || v.alias_taken != alias_expect) {
+            if (v.anchor_taken != anchor_expect) {
+                anchor_mismatch++;
+            }
+            if (v.alias_taken != alias_expect) {
+                alias_mismatch++;
+            }
+            if (first.empty()) {
+                char hex[16];
+                for (size_t i = 0; i < n; i++) {
+                    snprintf(hex, sizeof hex, "%02X ", p[i]);
+                    first += hex;
+                }
+                snprintf(hex, sizeof hex, "(owners=%d anchor=%d alias=%d)", (int)v.owners,
+                         (int)v.anchor_taken, (int)v.alias_taken);
+                first += hex;
+            }
+        }
+        if (v.anchor_taken) {
+            accepted++;
+        }
+    };
+
+    for (unsigned b = 0; b < 256; b++) {
+        probe((const unsigned char[1]){(unsigned char)b}, 1);
+    }
+    for (size_t i = 0; i < np; i++) {
+        for (size_t j = 0; j < np; j++) {
+            probe((const unsigned char[2]){pair_alpha[i], pair_alpha[j]}, 2);
+        }
+    }
+    for (size_t i = 0; i < nt; i++) {
+        for (size_t j = 0; j < nt; j++) {
+            for (size_t k = 0; k < nt; k++) {
+                probe((const unsigned char[3]){triple_alpha[i], triple_alpha[j], triple_alpha[k]},
+                      3);
+            }
+        }
+    }
+    const size_t total = 256 + np * np + nt * nt * nt;
+    EXPECT_EQ(cells, total);
+    EXPECT_GT(accepted, 100u);  /* the matrix holds both sides of the gate */
+    EXPECT_LT(accepted, cells); /* ... and is not all-accepting */
+    EXPECT_EQ(anchor_mismatch, 0u) << "first mismatch: " << first;
+    EXPECT_EQ(alias_mismatch, 0u) << "first mismatch: " << first;
 }
