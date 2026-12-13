@@ -2075,6 +2075,173 @@ TEST(EmitFold903, CanonicalByteStableUnderBothOptions) {
     }
 }
 
+/* ---- #1894: the sequence item's own column --------------------------------
+ *
+ * A child collection's content column is derived in ONE place
+ * (child_content_col, writer.c): parent column + the indent option, the
+ * document root at 0. The "val_col - indent" pass-through that places a
+ * key's sequence value at the key's own column lands BELOW the root
+ * sentinel when that column is shallower than the indent option — a
+ * sequence under a root-level key, at any indent > 2 — and the negative
+ * column escaped into the walk: each item's continuation keys came out at
+ * column 0 (the emission re-parsed to a different tree, or not at all) and
+ * from indent 5 up the negative column reached the member pad's memset as
+ * a size_t (SIGSEGV). Both arms are pinned here, across every indent value
+ * the option accepts. */
+
+namespace {
+
+/* A data-only tree shape: kind + value bytes + child structure. Style,
+ * tag and anchor are excluded — the emitter is free to re-style — so two
+ * documents print the same shape iff they carry the same tree. */
+std::string tree_shape1894(YeptrisNode n) {
+    if (n == nullptr) {
+        return "()";
+    }
+    std::string out = "k" + std::to_string((int)yeptris_node_kind(n)) + ":";
+    size_t vlen = 0;
+    const char* v = yeptris_node_value(n, &vlen);
+    if (v != nullptr) {
+        out += "v" + std::to_string(vlen) + ":";
+        out.append(v, vlen);
+    }
+    size_t nkids = yeptris_node_children(n, nullptr, 0);
+    out += "c" + std::to_string(nkids) + "[";
+    std::vector<YeptrisNode> kids(nkids);
+    size_t got = nkids > 0 ? yeptris_node_children(n, kids.data(), nkids) : 0;
+    for (size_t i = 0; i < got; i++) {
+        out += tree_shape1894(kids[i]);
+    }
+    out += "]";
+    return out;
+}
+
+std::string doc_tree1894(YeptrisDocument d) {
+    std::string out;
+    size_t ndocs = yeptris_document_count(d);
+    for (size_t i = 0; i < ndocs; i++) {
+        out += tree_shape1894(yeptris_document_root(d, i));
+    }
+    return out;
+}
+
+/* the input's tree shape — the document is freed before the caller
+ * asserts on the result */
+std::string tree_of1894(const char* y) {
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+    std::string shape = d != nullptr ? doc_tree1894(d) : std::string("<parse-failed>");
+    yeptris_document_free(d);
+    return shape;
+}
+
+/* One matrix cell: parse `y`, emit under `o`, re-parse the emission and
+ * take (a) the re-parsed tree's shape, (b) the same options applied to it
+ * again. Every document and buffer is released before the caller asserts
+ * (the leaks --atExit gate; no parse inside an EXPECT). */
+struct rt1894 {
+    std::string out;   /* the emission under `o` */
+    std::string shape; /* the re-parsed tree's shape; empty when it does not parse */
+    std::string again; /* `o` on the re-parsed tree: the fixpoint bytes */
+};
+
+rt1894 round1894(const char* y, const yeptris_emit_options& o) {
+    rt1894 r;
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+    if (d == nullptr) {
+        r.out = "<parse-failed>";
+        return r;
+    }
+    size_t len = 0;
+    char* out = yeptris_serialize_ex(d, &o, &len);
+    yeptris_document_free(d);
+    if (out == nullptr) {
+        r.out = "<emit-failed>";
+        return r;
+    }
+    r.out.assign(out, len);
+    free(out);
+    YeptrisStatus st2 = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse(r.out.data(), r.out.size(), &st2);
+    if (back == nullptr) {
+        return r; /* the emission is not a document yeptris can read */
+    }
+    r.shape = doc_tree1894(back);
+    size_t len2 = 0;
+    char* out2 = yeptris_serialize_ex(back, &o, &len2);
+    yeptris_document_free(back);
+    if (out2 != nullptr) {
+        r.again.assign(out2, len2);
+        free(out2);
+    }
+    return r;
+}
+
+yeptris_emit_options opts1894(int indent, int block_fold, int width) {
+    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0};
+    o.best_width = width;
+    o.best_indent = indent;
+    o.block_fold = block_fold;
+    return o;
+}
+
+const char* const shapes1894_name[] = {
+    "root key -> sequence of 2-key mappings",
+    "the same, two items",
+    "the same, indentless in the input",
+    "root key -> sequence of 3-key mappings",
+    "ROOT SEQUENCE of 2-key mappings (the #903 pin)",
+    "nested two levels: top: -> k: -> sequence",
+    "nested three levels",
+    "props on the dash: - &x over a 2-key mapping",
+    "tag on the dash: - !!map over a 2-key mapping",
+    "props on the dash over a scalar item, plus an alias item",
+    "a block scalar inside the item",
+    "an empty mapping item after a 2-key item",
+    "a nested sequence inside the item (as a mapping value)",
+    "a sequence item that is a sequence",
+    "a sequence item that is a sequence of 2-key mappings",
+    "a scalar-only sequence under a root key (the shape that was right)",
+    "two root keys, each with a sequence of 2-key mappings",
+    "a long plain value inside the item (fold candidates)",
+    "a null item after a 2-key item",
+    "a deep chain: mapping -> sequence -> mapping -> sequence",
+};
+const char* const shapes1894_yaml[] = {
+    "k:\n  - a: 1\n    b: 2\n",
+    "k:\n  - a: 1\n    b: 2\n  - c: 3\n",
+    "k:\n- a: 1\n  b: 2\n",
+    "k:\n  - a: 1\n    b: 2\n    c: 3\n",
+    "- a: 1\n  b: 2\n- c: 3\n",
+    "top:\n  k:\n  - a: 1\n    b: 2\n",
+    "top:\n  mid:\n    k:\n    - a: 1\n      b: 2\n",
+    "k:\n  - &x\n    a: 1\n    b: 2\n",
+    "k:\n  - !!map\n    a: 1\n    b: 2\n",
+    "k:\n  - &x 1\n  - *x\n",
+    "k:\n  - a: |\n      line one\n      line two\n    b: 2\n",
+    "k:\n  - a: 1\n    b: 2\n  - {}\n",
+    "k:\n  - a: 1\n    b:\n      - x\n      - y\n",
+    "k:\n  - - 1\n    - 2\n",
+    "k:\n  - - a: 1\n      b: 2\n",
+    "k:\n  - a\n  - b\n",
+    "k:\n  - a: 1\n    b: 2\nz:\n  - c: 3\n    d: 4\n",
+    "k:\n  - a: one two three four five six seven eight nine ten eleven twelve\n    b: 2\n",
+    "k:\n  - a: 1\n    b: 2\n  -\n",
+    "a:\n  b:\n  - c: 1\n    d:\n    - e: 1\n      f: 2\n",
+};
+
+/* every value the option accepts: 2..9 honored, 0/1/10/out-of-range
+ * clamped to the default 2 (EmitIndent903.ClampsOutOfRange) */
+const int indents1894[] = {2, 3, 4, 5, 9, 10, 0, 1, -3};
+const int widths1894[] = {0, -1, 20}; /* 0 = the default 80; -1 = never fold */
+
+static_assert(sizeof(shapes1894_name) / sizeof(shapes1894_name[0]) ==
+                  sizeof(shapes1894_yaml) / sizeof(shapes1894_yaml[0]),
+              "the #1894 shape table carries one name per document");
+
+} // namespace
+
 /* (pin b) indent=4 shapes: libyaml parity for maps, indentless seq
  * values, seq-item levels, and literal pads. */
 TEST(EmitIndent903, ShapesAt4) {
@@ -2090,9 +2257,36 @@ TEST(EmitIndent903, ShapesAt4) {
      * collection starts at the level column (libyaml's shape) */
     EXPECT_EQ(ser_opts("list:\n  - &x 1\n  - *x\n", i4), "list:\n- &x 1\n- *x\n");
     EXPECT_EQ(ser_opts("- &a\n  b: 1\n", i4), "- &a\n    b: 1\n");
+    /* #1894: the same item shape UNDER A ROOT-LEVEL KEY. The dash is
+     * indentless at column 0 and the item's first key rides the level
+     * column — so every CONTINUATION key aligns under that first key, not
+     * at the dash's column 0. Both fold modes: the shape is fold-inert. */
+    yeptris_emit_options i4f = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 1};
+    EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n", i4), "k:\n-   a: 1\n    b: 2\n");
+    EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n", i4f), "k:\n-   a: 1\n    b: 2\n");
+    EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n  - c: 3\n", i4),
+              "k:\n-   a: 1\n    b: 2\n-   c: 3\n");
+    EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n  - c: 3\n", i4f),
+              "k:\n-   a: 1\n    b: 2\n-   c: 3\n");
+    /* the indentless INPUT spelling of the same tree */
+    EXPECT_EQ(ser_opts("k:\n- a: 1\n  b: 2\n", i4), "k:\n-   a: 1\n    b: 2\n");
+    /* the item's other nested-block forms under a root key: the level
+     * column is the item's own, whichever arm writes the dash */
+    EXPECT_EQ(ser_opts("k:\n  - - 1\n    - 2\n", i4), "k:\n-   - 1\n    - 2\n");
+    EXPECT_EQ(ser_opts("k:\n  - - a: 1\n      b: 2\n", i4), "k:\n-   -   a: 1\n        b: 2\n");
+    EXPECT_EQ(ser_opts("k:\n  - &x\n    a: 1\n    b: 2\n", i4), "k:\n- &x\n    a: 1\n    b: 2\n");
+    EXPECT_EQ(ser_opts("k:\n  - !!map\n    a: 1\n    b: 2\n", i4),
+              "k:\n- !!map\n    a: 1\n    b: 2\n");
+    EXPECT_EQ(ser_opts("k:\n  - a: |\n      line one\n      line two\n    b: 2\n", i4),
+              "k:\n-   a: |\n        line one\n        line two\n    b: 2\n");
+    EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b:\n      - x\n      - y\n", i4),
+              "k:\n-   a: 1\n    b:\n    - x\n    - y\n");
 }
 
-/* (pin b) indent=4 emission re-parses to the same document. */
+/* (pin b) indent=4 emission re-parses to the same TREE. Parse success is
+ * not the bar: the #1894 single-item emission parsed fine and had moved a
+ * key out of the sequence item into the parent mapping, so the reference
+ * bytes alone under-pinned it — the re-parsed tree is compared too. */
 TEST(EmitIndent903, RoundTripsAt4) {
     const char* cases[] = {
         "a:\n  - 1\n  - 2\nb:\n    c: 3\n",
@@ -2102,21 +2296,122 @@ TEST(EmitIndent903, RoundTripsAt4) {
         "k: |\n  a\n  b\n",
         "|-\n  a\n  b\n",
         "- &a\n  b: 1\n",
+        /* #1894: a root-level key whose sequence value holds multi-key
+         * mappings — the shape the indent-4 face tore apart */
+        "k:\n  - a: 1\n    b: 2\n",
+        "k:\n  - a: 1\n    b: 2\n  - c: 3\n",
+        "k:\n  - &x\n    a: 1\n    b: 2\n",
+        "k:\n  - a: |\n      line one\n      line two\n    b: 2\n",
     };
+    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0};
+    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0};
     for (const char* y : cases) {
-        yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0};
-        std::string out = ser_opts(y, i4);
-        YeptrisStatus st = YEPTRIS_OK;
-        YeptrisDocument d2 = yeptris_parse(out.data(), out.size(), &st);
-        ASSERT_NE(d2, nullptr) << "[" << out << "]";
-        size_t blen = 0;
-        char* bare = yeptris_serialize(d2, &blen); /* default walk = the reference shape */
-        std::string s2(bare ? bare : "", bare ? blen : 0);
-        free(bare);
-        yeptris_document_free(d2);
-        yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0};
+        const std::string want = tree_of1894(y);
+        rt1894 r = round1894(y, i4);
+        EXPECT_FALSE(r.shape.empty()) << "indent=4 output does not re-parse: [" << r.out << "]";
+        EXPECT_EQ(r.shape, want) << "indent=4 output re-parsed to a different TREE for [" << y
+                                 << "] -> [" << r.out << "]";
+        EXPECT_EQ(r.again, r.out) << "indent=4 is not a fixpoint for [" << y << "]";
+        /* the default walk of the re-parsed document is the reference
+         * shape (the pre-#1894 pin, kept) */
         std::string s1 = ser_opts(y, default_opts);
-        EXPECT_EQ(s2, s1) << "indent=4 output re-parsed differently for [" << y << "]";
+        rt1894 dflt = round1894(r.out.c_str(), default_opts);
+        EXPECT_EQ(dflt.out, s1) << "for [" << y << "]";
+    }
+}
+
+/* #1894 (pin a): the item's continuation column follows the indent option
+ * for EVERY value it accepts — 2..9 honored, out of range clamped to the
+ * default 2. Pre-fix: 3 and 4 emitted the continuation at a column too
+ * shallow (4: column 0, a different tree), and from 5 up the negative
+ * content column reached the member pad's memset as a size_t (SIGSEGV). */
+TEST(EmitIndent1894, ContinuationColumnFollowsTheIndentOption) {
+    const char* y = "k:\n  - a: 1\n    b: 2\n";
+    const std::string want_tree = tree_of1894(y);
+    for (int indent = 2; indent <= 9; indent++) {
+        for (int fold = 0; fold <= 1; fold++) {
+            rt1894 r = round1894(y, opts1894(indent, fold, 0));
+            std::string want = "k:\n-" + std::string((size_t)(indent - 1), ' ') + "a: 1\n" +
+                               std::string((size_t)indent, ' ') + "b: 2\n";
+            EXPECT_EQ(r.out, want) << "best_indent = " << indent << ", block_fold = " << fold;
+            EXPECT_EQ(r.shape, want_tree)
+                << "best_indent = " << indent << ", block_fold = " << fold;
+        }
+    }
+    /* out of range rides the default 2 — the same clamp as
+     * EmitIndent903.ClampsOutOfRange, on this shape */
+    const int clamped[] = {-3, 0, 1, 10, 99};
+    for (size_t i = 0; i < sizeof(clamped) / sizeof(clamped[0]); i++) {
+        for (int fold = 0; fold <= 1; fold++) {
+            rt1894 r = round1894(y, opts1894(clamped[i], fold, 0));
+            EXPECT_EQ(r.out, "k:\n- a: 1\n  b: 2\n")
+                << "best_indent = " << clamped[i] << ", block_fold = " << fold;
+            EXPECT_EQ(r.shape, want_tree)
+                << "best_indent = " << clamped[i] << ", block_fold = " << fold;
+        }
+    }
+}
+
+/* #1894 (pin c): the same negative column reached emit_node_p's SCALAR tail,
+ * whose `parent_col < 0` test means DOCUMENT ROOT — so from indent 3 up an
+ * anchored EMPTY scalar item under a root-level key rendered as the
+ * root-empty double-quoted form ("- &x \"\""). The tree survived it (the
+ * sweep's verdict stayed OK), but the indent option had chosen a scalar's
+ * STYLE; it never may. A scalar item's bytes are indent-invariant: the dash
+ * is at the key's column and the spelling is the indent-2 one. */
+TEST(EmitIndent1894, TheIndentOptionDoesNotChooseAStyle) {
+    struct {
+        const char* yaml;
+        const char* at2; /* the emission at indent 2 — the reference spelling */
+    } cases[] = {
+        {"k:\n  - &x\n", "k:\n- &x \n"},
+        {"k:\n  - ''\n", "k:\n- ''\n"},
+        {"k:\n  - \"\"\n", "k:\n- \"\"\n"},
+        {"k:\n  - &x 1\n  - *x\n", "k:\n- &x 1\n- *x\n"},
+    };
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        const std::string want_tree = tree_of1894(cases[c].yaml);
+        for (int indent = 2; indent <= 9; indent++) {
+            for (int fold = 0; fold <= 1; fold++) {
+                rt1894 r = round1894(cases[c].yaml, opts1894(indent, fold, 0));
+                EXPECT_EQ(r.out, cases[c].at2) << "best_indent = " << indent << ", block_fold "
+                                               << fold << " for [" << cases[c].yaml << "]";
+                EXPECT_EQ(r.shape, want_tree)
+                    << "best_indent = " << indent << ", block_fold " << fold;
+            }
+        }
+    }
+}
+
+/* #1894 (pin b): the acceptance matrix — every indent value the option
+ * accepts x both block_fold modes x three widths x twenty shapes, each cell
+ * tree-equal to its input and a fixpoint. The root-sequence and nested
+ * shapes are the ones that were already right: they must not move. */
+TEST(EmitIndent1894, TreeEqualAcrossTheMatrix) {
+    const size_t nshapes = sizeof(shapes1894_yaml) / sizeof(shapes1894_yaml[0]);
+    const size_t nindents = sizeof(indents1894) / sizeof(indents1894[0]);
+    const size_t nwidths = sizeof(widths1894) / sizeof(widths1894[0]);
+    for (size_t s = 0; s < nshapes; s++) {
+        const std::string want = tree_of1894(shapes1894_yaml[s]);
+        ASSERT_NE(want, "<parse-failed>") << shapes1894_name[s];
+        for (size_t ii = 0; ii < nindents; ii++) {
+            for (int fold = 0; fold <= 1; fold++) {
+                for (size_t wi = 0; wi < nwidths; wi++) {
+                    const int indent = indents1894[ii];
+                    const int width = widths1894[wi];
+                    rt1894 r = round1894(shapes1894_yaml[s], opts1894(indent, fold, width));
+                    EXPECT_FALSE(r.shape.empty())
+                        << shapes1894_name[s] << " [indent " << indent << ", block_fold " << fold
+                        << ", best_width " << width << "] does not re-parse: [" << r.out << "]";
+                    EXPECT_EQ(r.shape, want)
+                        << shapes1894_name[s] << " [indent " << indent << ", block_fold " << fold
+                        << ", best_width " << width << "] -> [" << r.out << "]";
+                    EXPECT_EQ(r.again, r.out)
+                        << shapes1894_name[s] << " [indent " << indent << ", block_fold " << fold
+                        << ", best_width " << width << "] is not a fixpoint";
+                }
+            }
+        }
     }
 }
 
