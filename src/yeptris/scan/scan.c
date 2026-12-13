@@ -518,7 +518,15 @@ static int plain_safe_walk(const char* p, uint32_t len, int* all_ascii, int* not
              * the whole class; the three printable members are sorted out
              * only on the reject path, where the fact decides whether the
              * value merely cannot be PLAIN (tab, a break) or cannot ride
-             * any style at all (the rest of C0, DEL) */
+             * any style at all (the rest of C0, DEL).
+             *
+             * Both masks are the borrow-chain form, so either can flag a
+             * printable lane sitting ABOVE a real hit (a space over a tab,
+             * '~' over DEL). That over-reports the FACT on a span that is
+             * being rejected anyway, and the fact is re-derived EXACTLY
+             * wherever it decides anything: yep_scan_dq_forced runs the
+             * byte table from the first suspicious byte. The byte loop
+             * below is exact per byte. */
             uint64_t low = (w - ONES * 0x20u) & ~w & HIGH; /* a byte < 0x20 */
             uint64_t del = YST_ZDET(w, 0x7fu);
             if (low | del) {
