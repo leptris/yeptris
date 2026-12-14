@@ -1266,6 +1266,65 @@ enum { YEP_SC_NOTHING = 0, YEP_SC_PLAIN, YEP_SC_SQ, YEP_SC_DQ, YEP_SC_LITERAL, Y
  * a key whose content demotes to DQ re-parses as a QUOTED key and must
  * ride simple, or round two's render differs (the nightly's round 118). */
 
+/* The block_allowed facts of one multiline span (#1264's family-A control)
+ * in ONE SWAR pass: nonws (a byte that is neither a blank nor a break),
+ * has_cr, and space_break — a blank immediately before a break, byte to
+ * byte across the word edges. Eight bytes a step, the tail on the byte
+ * loop, and every read inside [p, p + n). The per-byte walk was the whole
+ * derive cost of a literal-styled value — its content IS the document's
+ * long text (scalar-heavy's `b: |` members paid ~70 decisions a member on
+ * every serialize). OUT OF LINE like every other SWAR helper in this file:
+ * inlined, the word loop widens the caller's frame (the wr_span_ascii
+ * law). */
+typedef struct wr_block_facts {
+    int nonws;
+    int has_cr;
+    int space_break;
+} wr_block_facts;
+
+static wr_block_facts WR_NOINLINE wr_block_scan(const char* p, uint32_t n) {
+    const uint64_t ONES = 0x0101010101010101ull;
+    const uint64_t F = YEP_SWAR_FLAGS;
+    uint64_t nonws = 0, cr = 0, sbrk = 0, prev_blank = 0;
+    uint32_t i = 0;
+    while (i + 8 <= n) {
+        uint64_t w;
+        memcpy(&w, p + i, 8);
+        uint64_t blank = yep_swar_eq8(w, ONES * ' ') | yep_swar_eq8(w, ONES * '\t');
+        uint64_t r = yep_swar_eq8(w, ONES * '\r');
+        uint64_t brk = yep_swar_eq8(w, ONES * '\n') | r;
+        nonws |= ~(blank | brk) & F;
+        cr |= r;
+        sbrk |= blank & (brk >> 8);           /* byte i a blank, byte i + 1 a break */
+        sbrk |= (prev_blank >> 56) & brk & F; /* the word edge: lane 7 meets lane 0 */
+        prev_blank = blank;
+        i += 8;
+    }
+    wr_block_facts f;
+    f.nonws = nonws != 0;
+    f.has_cr = cr != 0;
+    f.space_break = sbrk != 0;
+    /* the edge between the last word and the tail's first byte */
+    if (i < n && (prev_blank >> 63) != 0 && (p[i] == '\n' || p[i] == '\r')) {
+        f.space_break = 1;
+    }
+    for (; i < n; i++) {
+        unsigned char c = (unsigned char)p[i];
+        int b = (c == ' ' || c == '\t');
+        int k = (c == '\n' || c == '\r');
+        if (!b && !k) {
+            f.nonws = 1;
+        }
+        if (c == '\r') {
+            f.has_cr = 1;
+        }
+        if (b && i + 1 < n && (p[i + 1] == '\n' || p[i + 1] == '\r')) {
+            f.space_break = 1;
+        }
+    }
+    return f;
+}
+
 /* The flow arm below is a per-byte switch ON PURPOSE (#904 item 4's
  * measured skip): the stopset SIMD kernel variant was measured at
  * ~+3% median on flow-json emit (the only shape that enters the arm;
@@ -1352,28 +1411,16 @@ static uint8_t sc_route(yep_writer* w, const char* p, uint32_t len, int as_key, 
          * special characters kill the block forms (#1264's family-A
          * control: "x \ny" stays DQ, not `|-` with a trailing-space
          * line); the all-whitespace and CR exclusions are the
-         * engine's established law */
-        int allws = 1;
-        int has_cr = 0;
-        int space_break = 0;
+         * engine's established law. The three whole-span facts ride
+         * wr_block_scan; the trailing one is the last byte's own. */
+        wr_block_facts bf = wr_block_scan(p, len);
         int trailing_blank = 0;
-        for (uint32_t i = 0; i < len; i++) {
-            unsigned char c = (unsigned char)p[i];
-            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
-                allws = 0;
-            }
-            if (c == '\r') {
-                has_cr = 1;
-            }
-            if ((c == ' ' || c == '\t') && i + 1 < len && (p[i + 1] == '\n' || p[i + 1] == '\r')) {
-                space_break = 1;
-            }
-        }
         if (len > 0) {
             unsigned char last = (unsigned char)p[len - 1];
             trailing_blank = last == ' ' || last == '\t';
         }
-        blockable = !allws && !has_cr && !space_break && !trailing_blank;
+        /* nonws IS "! all-whitespace": a block scalar needs content */
+        blockable = bf.nonws && !bf.has_cr && !bf.space_break && !trailing_blank;
     }
     uint8_t sty = sty_in;
     if (sty == 4 || sty == 5) {
