@@ -5621,3 +5621,190 @@ nothing finer; the CI pair carries the column.
   materializer 1.119x; net -20 us on materialize + free): the old 12.6
   MiB block sat in the cheap large zone and the flow arm's length guess
   adds a second block there.
+## 2026-12-14 — the emit front against ryml, round C: the estimate's fold margin, the block map's fused-member loop, the two members it pulls in, the flow pair, the block-facts scan (WIN: WIN, PROVISIONALLY MEASURED (load 350-532): scalar-heavy 1.54x serialize / 1.68x into-buffer and flow-single 1.16x / 1.15x against main on the c6 tree; byte-identical on 3,841 files x 13 faces; one regression found by the table (anchor-heavy 0.87x) and fixed in the final tree (c7))
+
+The heads the #1875 row left open: scalar-heavy and flow-single. The
+standing here is the **same-commit CI bench run** on main 425dc019
+(49173059680, both runners) — not the #1875 row's projection:
+
+| lane | serialize × ryml (ubuntu-latest) | serialize × ryml (macos-latest) |
+|---|---|---|
+| scalar-heavy | **0.85×** | **0.96×** |
+| flow-single | 1.07× | 1.03× |
+| into-buffer, scalar-heavy | 0.76× | 0.80× |
+
+(That row's 0.65× / 0.88× were its CI column carried by a local ratio
+measured at load 300; the measured lane was already near parity on macOS
+and 15% short on Linux.)
+
+### The instrument, and two corrections to it
+
+- **The local matrix is void on this box.** A `--quick` run at load 50-80
+  read ryml's own emit cells at 23-202 MB/s against their CI 355-1,625
+  (`matrix-base.log`): wall-clock medians under a 1-minute load of 50+
+  carry nothing. The round's referee is `emitref` (round dir): the
+  matrix's emit head-to-head shape exactly — trees pre-built, ryml into
+  its reused buffer, yeptris paying `yeptris_serialize` (free outside the
+  timed section, as there) and `yeptris_serialize_into` — on **thread CPU
+  time**, ryml and yeptris interleaved inside every run and the two
+  builds interleaved across pairs. This box tracks the macOS runner
+  (ryml scalar-heavy 964 MiB/s locally against its 1,046).
+- **The walk is address-sensitive.** The first A/B of the restructure read
+  scalar-heavy serialize 0.915× and its into-buffer route 1.034× — the
+  same code slower by one route and faster by the other. The cause is not
+  the code: the estimate cut changes the output buffer's size class, and
+  the input→output copy's offset against the input buffer moves with it
+  (the dom row's heap-shift probe). Every verdict below is the **median
+  over six heap offsets** of per-offset interleaved-pair medians
+  (`refpad.sh`; a single offset reads ±10%).
+- **Measurement validity — READ THIS BEFORE ANY NUMBER BELOW.** The box
+  never fell below a 1-minute load of 50 for the whole round; every local
+  table here was taken at a 1-minute load of **350–532** and is
+  **PROVISIONAL, not ledger-grade**. They are reported because the
+  instrument is the loaded-box one (interleaved pairs on thread CPU,
+  six heap offsets, a same-binary floor beside the table) and because
+  one of them caught a real regression (cut G); the ledger-grade pass
+  (load < 12) is scripted and had not been able to run at push time.
+- The bounded-run wrapper's `ulimit -v` is refused by this macOS shell
+  and was silenced — the memory cap had been enforcing nothing. It is an
+  RSS watchdog on the wrapper's own child now.
+
+### The profile (per-PC leaf samples; base 425dc019)
+
+| leaf | scalar-heavy (1,830 samples) | flow-single (1,906 samples) |
+|---|---|---|
+| `emit_node_p` self (the block map inlined in it) | 1,037 (57%) | 32 |
+| `sc_route` (+ the byte walks in it) | 298 (16%) | — |
+| `emit_scalar` (incl. the above) | 567 | — |
+| `wr_put_raw` + the memcpy/memmove calls | ~495 | ~250 |
+| **`szone_malloc_should_clear` → `medium_malloc_should_clear`** | **238 (13%)** | — |
+| `yep_span_has` → memchr (the fold-candidate probe) | 95 | — |
+| `wr_maybe_flush` (a call per fused member) | 55 | — |
+| `flow_tok` | — | 674 (35%) |
+| `emit_flow_n` self | — | 578 (30%) |
+| `seg_tok` + `wr_copy` + memmove | — | ~440 |
+
+The disassembly agreed with the profile: `emit_node_p` was 1,904
+instructions with the general member body, the arms' fused writes and a
+vectorized `key_written_over_limit` inlined into one loop, the hot state
+re-loaded through the writer pointer once per member because the loop
+also calls code that may change any of it.
+
+### The cuts (each measured alone; interleaved pairs, thread CPU, six heap offsets)
+
+- **A — the growing routes' estimate carries the fold margin** (`emit.c`).
+  `yeptris_serialize_ex` and the caller-buffer route start at the input
+  length; a document a hair above it (scalar-heavy: +898 B on 4.06 MB —
+  the fold continuations) took the growth path for its last lines: the
+  doubling realloc copied the whole document into a fresh block and the
+  shrink-to-fit then handed the allocator a block whose pages it discards
+  (13% of the lane's thread CPU on macOS). The estimate adds input/64 +
+  256 — never touched below the output's end, returned as ≤ 1.6% slack by
+  the malloc route.
+- **B — the block map's fused-member loop; the general member out of
+  line** (`writer.c`). Arms 2-5 and the general body move VERBATIM into
+  `emit_block_member` (`WR_NOINLINE`). The routes the two serialize lanes
+  take (wet, buffered, growing, unbounded, clean-ASCII, no
+  canonical/json/forced flow) write the plain fused member through a loop
+  of their own: the configuration is a loop invariant, the cursor, length,
+  room, column and last byte live in locals, and the member the loop does
+  not write hands the writer back and takes the general member. The gate
+  is the plain arm's `fused` condition with its route-only terms removed
+  and `key_written_over_limit`'s proven answer spelled out. The slow loop
+  keeps the plain arm for the dry pass, the streaming window, the bounded
+  route and every other configuration.
+- **C — the DQ-clean value member** (perf A's reverted arm 6, in the
+  layout-neutral home): an unpropertied key that is plain-safe and ≤ 255
+  bytes, with a value recorded double-quoted (or any) whose bytes are all
+  clean — `k: "v"` in one write.
+- **D — the fold-possible member's fused line head** (perf A's unwritten
+  arm 8): `[break][pad]key: ` in one write, then the value through
+  `emit_plain_folded` itself.
+- **E — the flow assembler's pair** (`writer.c`): `"key": value` in one
+  capacity check and one contiguous write (`seg_pair`); anything it
+  declines takes the per-token path.
+- **G — the loop writes the anchored, alias, nested-collection and
+  inline-empty members itself** (`writer.c`). Found by the provisional
+  table, not designed: on the first tree anchor-heavy read **0.873×
+  (0.852–0.902)** against main — its members are exactly those arms, and
+  behind the member call each paid the round trip. The same arms under
+  the same predicates now run in the loop (a nested collection's line is
+  written, then its walk runs and the writer is reloaded after it).
+- **F — the block_allowed facts in one SWAR pass** (`writer.c`,
+  `wr_block_scan`): nonws / has_cr / space_break eight bytes a step, the
+  tail on the byte loop — the whole derive cost of a literal-styled value.
+
+*PROVISIONAL — every run at a 1-minute load of 350-532 on a shared box; thread-CPU interleaved pairs, six heap offsets, a same-binary floor beside the table; NOT ledger-grade. Lanes are base -> c6; the final tree adds cut G (c7), whose lanes had not been able to run at push time*
+
+### The lanes (the final tree against main, six heap offsets)
+
+| cut (scalar-heavy, this round's target) | serialize | into-buffer | load at run |
+|---|---|---|---|
+| A — the estimate's fold margin | 1.008x (0.937-1.073) | 1.133x (1.051-1.167) | 434 |
+| B — the fused-member loop | 0.912x (0.857-0.955) | 0.918x (0.875-0.948) | 477 |
+| C — + the DQ-clean value member (and the oom-path fix) | 1.099x (1.068-1.204) | 1.112x (1.036-1.187) | 482 |
+| D — + the fold-possible member's line head | 1.368x (1.283-1.445) | 1.393x (1.293-1.474) | 436 |
+| E — the flow assembler's pair (not this lane's code) | 0.997x (0.911-1.037) | 0.999x (0.955-1.061) | 440 |
+| F — the block_allowed facts in SWAR | 1.171x (1.067-1.219) | 1.147x (1.053-1.175) | 437 |
+| *the same-binary floor* | 1.018x (0.926-1.069) | 1.005x (0.949-1.023) | 353 |
+| *base → the final tree* | 1.540x (1.455-1.662) | 1.684x (1.605-1.810) | 0 |
+
+### Faults the gates caught before any number was kept
+
+- **B: the fast loop's cursor was not advanced past the value copy** —
+  each following member wrote over the value (`a: 1\nb: x` came back
+  `a: \n…`). The FNV parity failed on nearly every corpus on the first
+  build; a five-line document reproduced it.
+- **F: the use site inverted a term** — `!nonws` for the original's
+  `!allws` (a block scalar REQUIRES a non-whitespace byte). The scan
+  itself was proven against the byte walk first (16,093,235 cases under
+  ASan+UBSan, exhaustive over a six-symbol alphabet to length 9 plus 8M
+  randomized at all eight start offsets: 0 mismatches); the parity gate
+  caught the boolean on the first build.
+- **B, by re-review (no test reached it): the oom path** counted the
+  member and then let the post-loop store overwrite the count, and would
+  have re-counted it in the slow loop. Now the growth check runs before
+  the column update and an oom hands the member, untouched, to the
+  general loop.
+
+### Gates
+
+- Byte parity: the FNV gate (a full DOM dump + 13 serialize faces) over
+  **3,841 files in 454 groups** — every line identical, main 425dc019
+  against the final tree; and identical again through the same tool built
+  with **ASan + UBSan** (2,334 lines, zero sanitizer output).
+- Release ctest **890/890** on the final tree; Debug + ASan + UBSan ctest
+  **890/890** on the final source (zero engine warnings; the one line in
+  the gate log is the pre-existing `ld: ignoring duplicate libraries` at a
+  test link).
+- `leaks --atExit`: **0 leaks** on the malloc route (json-users ×3,
+  wide-mapping), the lane route (deep-nesting, block-heavy) and the
+  caller-buffer route (flow-json, anchor-heavy, scalar-heavy,
+  flow-single, json-users, wide-mapping).
+- clang-format 22 clean on both files.
+- `wr_block_scan` against the byte walk it replaced: 16,093,235 cases
+  under ASan+UBSan, zero mismatches.
+
+### Verdict
+
+SHIPPED TO PR, HELD. **Every local number in this row is provisional** (load 350-532 at every run; the ledger-grade pass is scripted behind a load < 12 gate and had not run at push time).
+
+Against main 425dc019, on the c6 tree: scalar-heavy **1.540x serialize / 1.684x into-buffer** (local x ryml 0.955 -> 1.488 / 0.834 -> 1.413), flow-single **1.155x / 1.147x** (1.006 -> 1.128), wide-mapping 1.264x / 1.216x, block-heavy 1.027x / 1.062x, flow-json 1.078x / 1.095x, json-doc 1.082x / 1.071x, json-users 1.056x / 1.091x. The same-binary floor: 1.018x (0.926-1.069). Carried by the same-commit CI column that is a PROJECTION of 0.85 x 1.54 = 1.31x (ubuntu-latest) and 0.96 x 1.54 = 1.48x (macos-latest) on scalar-heavy, 1.24x / 1.19x on flow-single — not a measurement.
+
+The table also read **anchor-heavy at 0.873x (0.852-0.902)**: its members are the arms the first loop left behind the member call. Cut G moves them in; the final tree (c7) is byte-identical (3,841/454), passes both ctest gates and the leak checks, and its own lane table is the first thing the next quiet window owes this row. **The PR's same-commit CI bench pair on both runners is the referee for the whole table.**
+
+### What remains (for whoever reopens this lane)
+
+- **The Linux runner is the referee this round cannot see.** ubuntu-latest
+  is where scalar-heavy starts 15% behind; this box is an M1 Max and
+  tracks the macOS runner. The same-commit CI bench pair on the PR is the
+  verdict there.
+- **flow-single**: `flow_tok`'s per-byte class loop for tokens under 16
+  bytes — a one-word test needs a read past the span, legal only inside
+  the document's input window (`input_base + input_len`, the arena's used
+  length): a bounded entry is the shape.
+- **The literal member** (`b: |`) still rides the general member: its
+  header, chomping indicator and line walk did not fold into the fast
+  loop here.
+- `wr_copy` is still an out-of-line call at several fused sites (the
+  compiler's choice), and spans over 16 bytes still ride `memcpy`.
