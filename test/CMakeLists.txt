@@ -74,6 +74,7 @@ add_executable(test_unit
 )
 target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"
+    TEST_FUZZ_PARSE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse"
     TEST_JSONSCHEMA_OUTPUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/output")
 
 find_package(Threads REQUIRED)
