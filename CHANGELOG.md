@@ -6,6 +6,20 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.113] - 2026-12-14
+
+### Security
+
+- **emit: `best_indent >= 5` heap-buffer-overflow write on a root-key sequence of multi-key mappings (#1894, fixed by #1895)** — `emit_node_p` computed a child collection's column as `parent_col < 0 ? parent_col + 2 : parent_col + w->indent`, where negative meant the document-root sentinel (`-2`). Under a root-level mapping key (`val_col == 0`), `emit_block_map_n` passed `val_col - indent`; at `best_indent >= 5` the negative column reached the member pad loop as `(uint32_t)` and overran the reservation (SIGSEGV in Release, ASan heap-buffer-overflow WRITE). `child_content_col(parent_col, indent)` now clamps the pass-through at 0 so a column is never negative.
+
+### Fixed
+
+- **emit: `best_indent = 4` no longer tears a root-key sequence's mappings apart (#1894, fixed by #1895)** — the same negative-column derivation put continuation keys of multi-key mapping items at column 0 (`k:
+-   a: 1
+b: 2
+`), silently moving `b` into the parent mapping on one-item sequences and failing to parse on two or more items.
+- **emit: the indent option no longer chooses a scalar's style (#1894, fixed by #1895)** — from `best_indent = 3` up, the negative column triggered `emit_node_p`'s root-empty scalar branch (`- &x ""` instead of `- &x `) and shifted the props-dash pad. Default `best_indent = 2` and every default face are byte-identical.
+
 ## [0.6.112] - 2026-12-13
 
 ### Fixed
