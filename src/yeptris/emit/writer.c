@@ -2206,6 +2206,55 @@ static void seg_tok(yep_writer* w, const yep_view* v, int tok) {
     w->seg_len = (uint32_t)(q - w->seg);
 }
 
+/* A flow map pair whose key and value are both tokens — `"key": value` —
+ * in ONE capacity check and ONE contiguous write. The assembler wrote it as
+ * three pieces (the key, ": ", the value): three calls and three checks per
+ * pair, and flow-single's maps are three pairs of two-to-six-byte tokens.
+ * Declines (0, nothing written) when the pair cannot fit even an empty
+ * segment or the key is an alias (the explicit form is the caller's): the
+ * caller then takes the per-token path — the same bytes, since a segment
+ * flush between pieces is transparent to the byte stream. */
+static inline int seg_pair(yep_writer* w, const yep_view* kv, int kt, const yep_view* vv, int vt) {
+    uint32_t total = kv->len + vv->len + 2u; /* ": " */
+    if (kt == YEP_TOK_DQ) {
+        total += 2u;
+    }
+    if (vt == YEP_TOK_DQ) {
+        total += 2u;
+    } else if (vt == YEP_TOK_ALIAS) {
+        total += 1u;
+    }
+    if (total > YEP_FLOW_SEG_CAP) {
+        return 0;
+    }
+    if (w->seg_len + total > YEP_FLOW_SEG_CAP) {
+        seg_flush(w);
+    }
+    char* q = w->seg + w->seg_len;
+    if (kt == YEP_TOK_DQ) {
+        *q++ = '"';
+    }
+    wr_copy(q, kv->p, kv->len);
+    q += kv->len;
+    if (kt == YEP_TOK_DQ) {
+        *q++ = '"';
+    }
+    *q++ = ':';
+    *q++ = ' ';
+    if (vt == YEP_TOK_DQ) {
+        *q++ = '"';
+    } else if (vt == YEP_TOK_ALIAS) {
+        *q++ = '*';
+    }
+    wr_copy(q, vv->p, vv->len);
+    q += vv->len;
+    if (vt == YEP_TOK_DQ) {
+        *q++ = '"';
+    }
+    w->seg_len = (uint32_t)(q - w->seg);
+    return 1;
+}
+
 /* The separator before every member but the first: ", " — or past
  * best_width the break AFTER the previous value and the re-indent to
  * the opening bracket's column (the 13B flow wrap, value boundaries
@@ -2292,38 +2341,46 @@ static void emit_flow_asm(yep_emitter* em, const yep_dnode* n) {
                 kt = YEP_TOK_NONE; /* a key is scalar: an alias key rides
                                       the explicit form (kind != 0) */
             }
-            if (kt == YEP_TOK_NONE) {
-                int explicit_key = cn->anchor.len > 0 || cn->tag.len > 0 || cn->kind != 0;
-                if (!explicit_key && key_written_over_limit(w, cn)) {
-                    /* the quoted render's span vs the simple-key law
-                     * (the general walk's comment) */
-                    explicit_key = 1;
-                }
-                seg_flush(w);
-                flow_member(em, child, explicit_key);
-            } else {
-                if (kv.len > 255 && key_written_over_limit(w, cn)) {
-                    /* a >1024-token key cannot ride simple (the general
-                     * walk's law): the explicit form carries it */
-                    seg_flush(w);
-                    flow_member(em, child, 1);
-                    kt = YEP_TOK_NONE;
-                } else {
-                    seg_tok(w, &kv, kt);
-                    seg_lit2(w, ':', ' ');
-                }
-            }
             const yep_dnode* vn = yep_dom_node(d, vid);
-            if (vn != NULL) {
-                if (vn->kind == 1 || vn->kind == 2) {
-                    /* == emit_node for a collection inside flow context
-                     * (the catch-55 law: every nested collection renders
-                     * flow); it appends to the same segment */
-                    emit_flow_n(em, vn);
+            /* the value's token class (a nested collection is not a token:
+             * it appends through emit_flow_n) */
+            yep_view vv;
+            int vt = YEP_TOK_NONE;
+            if (vn != NULL && vn->kind != 1 && vn->kind != 2) {
+                vt = flow_tok(w, vn, &vv);
+            }
+            if (kt != YEP_TOK_NONE && vt != YEP_TOK_NONE &&
+                !(kv.len > 255 && key_written_over_limit(w, cn)) && seg_pair(w, &kv, kt, &vv, vt)) {
+                /* the pair is written: one check, one contiguous span */
+            } else {
+                if (kt == YEP_TOK_NONE) {
+                    int explicit_key = cn->anchor.len > 0 || cn->tag.len > 0 || cn->kind != 0;
+                    if (!explicit_key && key_written_over_limit(w, cn)) {
+                        /* the quoted render's span vs the simple-key law
+                         * (the general walk's comment) */
+                        explicit_key = 1;
+                    }
+                    seg_flush(w);
+                    flow_member(em, child, explicit_key);
                 } else {
-                    yep_view vv;
-                    int vt = flow_tok(w, vn, &vv);
-                    if (vt != YEP_TOK_NONE) {
+                    if (kv.len > 255 && key_written_over_limit(w, cn)) {
+                        /* a >1024-token key cannot ride simple (the general
+                         * walk's law): the explicit form carries it */
+                        seg_flush(w);
+                        flow_member(em, child, 1);
+                        kt = YEP_TOK_NONE;
+                    } else {
+                        seg_tok(w, &kv, kt);
+                        seg_lit2(w, ':', ' ');
+                    }
+                }
+                if (vn != NULL) {
+                    if (vn->kind == 1 || vn->kind == 2) {
+                        /* == emit_node for a collection inside flow context
+                         * (the catch-55 law: every nested collection renders
+                         * flow); it appends to the same segment */
+                        emit_flow_n(em, vn);
+                    } else if (vt != YEP_TOK_NONE) {
                         seg_tok(w, &vv, vt);
                     } else {
                         seg_flush(w);
