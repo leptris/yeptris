@@ -2899,8 +2899,8 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
      * bounded, a clean-ASCII document, no canonical/json/forced flow) run
      the member through a loop of their own: the configuration is a loop
      * invariant, the cursor/length/room/column/last byte live in locals,
-     * and a member the loop does not write — a quoted or literal value, a
-     * fold-possible one, a propertied key — hands the writer back and takes
+     * and a member the loop does not write (a propertied or quoted key, a
+     * literal value, a flow collection, a complex key) hands the writer back and takes
      * emit_block_member, exactly the general body the old loop fell into.
      * The gate below IS the plain arm's `fused` condition with its
      * route-only terms removed (dry, the window, bounded: not this loop)
@@ -2927,10 +2927,10 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
             const yep_dnode* kn0 = yep_dom_node(d, child);
             const yep_dnode* vn0 = yep_dom_node(d, kn0->next_sibling);
             if (vn0 == NULL || kn0->kind != 0 || kn0->style != 1 || kn0->anchor.len != 0 ||
-                kn0->tag.len != 0 || kn0->count != 0) {
+                kn0->tag.len != 0 || kn0->count != 0 || !kn0->plain_ok) {
                 break;
             }
-            yep_view kv = {NULL, 0}, vv = {NULL, 0};
+            yep_view kv = {NULL, 0}, vv = {NULL, 0}, av = {NULL, 0}; /* key, value, the name */
             if (kn0->value.len != 0) {
                 kv.p = (kn0->value.off & YEP_SV_INPUT ? sv_arena : sv_input) +
                        (kn0->value.off & YEP_SV_OFF);
@@ -2941,98 +2941,153 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
                        (vn0->value.off & YEP_SV_OFF);
                 vv.len = vn0->value.len;
             }
-            if (kv.len == 0 || kv.len > 255 || !kn0->plain_ok) {
+            if (kv.len == 0 || kv.len > 255) {
                 break;
             }
-            /* The value's two token classes:
-             *   plain — an unpropertied style-plain scalar that is plain-safe
-             *     (or empty): sc_route answers PLAIN and the body writes the
-             *     span raw between fold decisions (the fold-possible one is
-             *     declined below to the body that folds);
-             *   dq    — an unpropertied scalar RECORDED double-quoted (or
-             *     any) whose bytes are all clean: sc_route's first arm
-             *     answers DQ for that style without a scan, and emit_dq's
-             *     clean arm copies every byte between two quotes. The quoted
-             *     values of a scalar-heavy document (39% of its members)
-             *     paid the node ladder, two guard calls, the key's route and
-             *     three writer primitives for that line. */
-            int dq = 0;
-            if (vn0->kind == 0 && vn0->style == 1 && vn0->anchor.len == 0 && vn0->tag.len == 0 &&
-                vn0->count == 0 && (vv.len == 0 || vn0->plain_ok)) {
-                dq = 0;
-            } else if (vn0->kind == 0 && (vn0->style == 3 || vn0->style == 0) &&
-                       vn0->anchor.len == 0 && vn0->tag.len == 0 && vn0->count == 0 &&
-                       wr_dq_clean_run(vv.p, vv.len) == vv.len) {
-                dq = 1;
+            /* The member's shapes — each one the general member's own arm,
+             * under that arm's own predicates (its proof is at the arm):
+             *   0  a plain value that is plain-safe (or empty)
+             *   1  a value recorded double-quoted (or any) whose bytes are
+             *      all clean: sc_route's first arm answers DQ for that
+             *      style, emit_dq's clean arm copies every byte between two
+             *      quotes
+             *   2  an ANCHORED plain value: "k: &a v" — the name is printable
+             *      ASCII, the value plain-safe and no-exotic
+             *   3  an ALIAS value: "k: *a" — a plain-class name
+             *   4  a nested block collection on its own lines: "k:\n<pad>"
+             *   5  an inline empty collection: "k: []" / "k: {}"
+             * A map whose every member is one of these never leaves the loop
+             * (anchor-heavy's members are 2, 3 and 4: behind the member
+             * call each paid the round trip — a measured 0.87x on its lane
+             * before they moved in). Anything else — properties on a key, a
+             * quoted key, a literal value, a flow collection, a complex key
+             * — is the general member's. */
+            int cls;
+            if (vn0->kind == 0 && vn0->tag.len == 0 && vn0->count == 0 && vn0->anchor.len == 0) {
+                if (vn0->style == 1 && (vv.len == 0 || vn0->plain_ok)) {
+                    cls = 0;
+                } else if ((vn0->style == 3 || vn0->style == 0) &&
+                           wr_dq_clean_run(vv.p, vv.len) == vv.len) {
+                    cls = 1;
+                } else {
+                    break;
+                }
+            } else if (vn0->kind == 0 && vn0->style == 1 && vn0->tag.len == 0 && vn0->count == 0 &&
+                       vn0->anchor.len > 0 && vv.len > 0 && vn0->plain_ok && vn0->no_exotic) {
+                cls = 2;
+                av.p = (vn0->anchor.off & YEP_SV_INPUT ? sv_arena : sv_input) +
+                       (vn0->anchor.off & YEP_SV_OFF);
+                av.len = vn0->anchor.len;
+                for (uint32_t i = 0; i < av.len; i++) {
+                    if ((unsigned char)av.p[i] < 0x20 || (unsigned char)av.p[i] >= 0x80) {
+                        cls = -1; /* the general member decides (and fails the unspellable) */
+                    }
+                }
+                if (cls < 0) {
+                    break;
+                }
+            } else if (vn0->kind == 3 && flow_tok(w, vn0, &av) == YEP_TOK_ALIAS) {
+                cls = 3;
+            } else if ((vn0->kind == 1 || vn0->kind == 2) && vn0->tag.len == 0 &&
+                       vn0->anchor.len == 0 &&
+                       ((!vn0->flow && vn0->count > 0) || vn0->count == 0)) {
+                cls = vn0->count > 0 ? 4 : 5; /* 4: its own lines; 5: inline and empty */
             } else {
                 break;
             }
             const int m_start = (pair == 0 || last == '\n') ? content_col : col;
-            const int fits = m_start + (int)kv.len + (int)vv.len + 2 <= best_width;
-            if (dq == 0 && block_fold && best_width != INT_MAX && !fits && vv.p != NULL &&
-                yep_span_has(vv.p, vv.len, ' ')) {
-                /* FOLD-POSSIBLE plain value: the member's line head (the
-                 * break, the indent, the key, ": ") in one write, then the
-                 * value through the fold walk itself. The general body's
-                 * route for this member is exactly that — the key rides
-                 * PLAIN unwritten-by-folds (a key never folds), the value
-                 * rides PLAIN and folds at best_width from parent_col +
-                 * indent — so the node ladder, the two guard calls and the
-                 * two route derivations were its whole overhead (the long
-                 * plain members of a scalar-heavy document). */
-                const uint32_t p_ind = pair > 0 ? (uint32_t)content_col : 0u;
-                const uint32_t p_nl = (pair > 0 && last != '\n') ? 1u : 0u;
-                const uint32_t p_total = p_nl + p_ind + kv.len + 2u;
-                if ((size_t)p_total > room) {
+            if (cls == 2 && block_fold && best_width != INT_MAX) {
+                /* the value's line must end inside the width, or carry no
+                 * fold candidate (the plain arm's law) */
+                int64_t line =
+                    (int64_t)m_start + (int64_t)kv.len + (int64_t)av.len + (int64_t)vv.len + 4;
+                if (line > (int64_t)best_width && yep_span_has(vv.p, vv.len, ' ')) {
+                    break;
+                }
+            }
+            if (cls == 0) {
+                const int fits = m_start + (int)kv.len + (int)vv.len + 2 <= best_width;
+                if (block_fold && best_width != INT_MAX && !fits && vv.p != NULL &&
+                    yep_span_has(vv.p, vv.len, ' ')) {
+                    /* FOLD-POSSIBLE plain value: the member's line head (the
+                     * break, the indent, the key, ": ") in one write, then the
+                     * value through the fold walk itself. The general body's
+                     * route for this member is exactly that — the key rides
+                     * PLAIN unwritten-by-folds (a key never folds), the value
+                     * rides PLAIN and folds at best_width from parent_col +
+                     * indent — so the node ladder, the two guard calls and the
+                     * two route derivations were its whole overhead (the long
+                     * plain members of a scalar-heavy document). */
+                    const uint32_t p_ind = pair > 0 ? (uint32_t)content_col : 0u;
+                    const uint32_t p_nl = (pair > 0 && last != '\n') ? 1u : 0u;
+                    const uint32_t p_total = p_nl + p_ind + kv.len + 2u;
+                    if ((size_t)p_total > room) {
+                        w->len = len;
+                        w->col = col;
+                        w->last = last;
+                        w->reserve = 0;
+                        wr_grow(w, p_total);
+                        if (w->oom) {
+                            oomed = 1;
+                            break;
+                        }
+                        len = w->len;
+                        cur = w->p + len;
+                        room = w->cap - len - 1;
+                    }
+                    char* q = cur;
+                    if (p_nl) {
+                        *q++ = '\n';
+                    }
+                    for (uint32_t i = 0; i < p_ind; i++) {
+                        *q++ = ' ';
+                    }
+                    wr_copy(q, kv.p, kv.len);
+                    q += kv.len;
+                    *q++ = ':';
+                    *q++ = ' ';
+                    cur = q;
+                    len += p_total;
+                    room -= p_total;
+                    last = ' ';
+                    col = p_nl ? (int)(p_total - 1u) : col + (int)p_total;
+                    /* the fold walk writes through the primitives: it takes
+                     * the writer in sync and may grow the buffer — reload */
                     w->len = len;
                     w->col = col;
                     w->last = last;
                     w->reserve = 0;
-                    wr_grow(w, p_total);
-                    if (w->oom) {
-                        oomed = 1;
-                        break;
-                    }
+                    emit_plain_folded(w, vv.p, vv.len, content_col + w->indent, best_width);
                     len = w->len;
+                    col = w->col;
+                    last = w->last;
                     cur = w->p + len;
-                    room = w->cap - len - 1;
+                    room = w->cap > len + 1 ? w->cap - len - 1 : 0;
+                    pair++;
+                    child = vn0->next_sibling;
+                    continue;
                 }
-                char* q = cur;
-                if (p_nl) {
-                    *q++ = '\n';
-                }
-                for (uint32_t i = 0; i < p_ind; i++) {
-                    *q++ = ' ';
-                }
-                wr_copy(q, kv.p, kv.len);
-                q += kv.len;
-                *q++ = ':';
-                *q++ = ' ';
-                cur = q;
-                len += p_total;
-                room -= p_total;
-                last = ' ';
-                col = p_nl ? (int)(p_total - 1u) : col + (int)p_total;
-                /* the fold walk writes through the primitives: it takes the
-                 * writer in sync and may grow the buffer — reload after */
-                w->len = len;
-                w->col = col;
-                w->last = last;
-                w->reserve = 0;
-                emit_plain_folded(w, vv.p, vv.len, content_col + w->indent, best_width);
-                len = w->len;
-                col = w->col;
-                last = w->last;
-                cur = w->p + len;
-                room = w->cap > len + 1 ? w->cap - len - 1 : 0;
-                pair++;
-                child = vn0->next_sibling;
-                continue;
             }
             const uint32_t f_ind = pair > 0 ? (uint32_t)content_col : 0u;
             const uint32_t f_nl = (pair > 0 && last != '\n') ? 1u : 0u;
-            const uint32_t f_total = f_nl + f_ind + kv.len + 1u +
-                                     (((vv.len > 0 || dq) ? vv.len + 1u : 0u) + (dq ? 2u : 0u));
+            int val_col = 0; /* shape 4: the nested collection's column */
+            uint32_t f_total = f_nl + f_ind + kv.len + 1u;
+            if (cls == 0) {
+                f_total += vv.len > 0 ? vv.len + 1u : 0u;
+            } else if (cls == 1) {
+                f_total += vv.len + 3u;
+            } else if (cls == 2) {
+                f_total += av.len + vv.len + 3u;
+            } else if (cls == 3) {
+                f_total += av.len + 2u;
+            } else if (cls == 4) {
+                /* libyaml parity (#95): a SEQUENCE value sits at the key's
+                 * column, a mapping indents one level (#903) */
+                val_col = vn0->kind == 1 ? content_col : content_col + w->indent;
+                f_total += (uint32_t)val_col + 1u;
+            } else {
+                f_total += 3u;
+            }
             if ((size_t)f_total > room) {
                 w->len = len;
                 w->col = col;
@@ -3049,12 +3104,21 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
                 cur = w->p + len;
                 room = w->cap - len - 1;
             }
-            last = dq ? '"' : (vv.len > 0 ? vv.p[vv.len - 1] : ':');
-            col = f_nl ? (int)(f_total - 1u)
-                       : col + (int)f_total; /* the break resets, then the line */
-            /* the plain arm's write: the spans carry no breaks (plain-safe;
-             * a clean DQ run), so one span covers the member and the column
-             * stays arithmetic */
+            if (cls == 4) {
+                /* the line ends in the pad: the break reset the column and
+                 * the pad is its whole width */
+                last = ' ';
+                col = val_col;
+            } else {
+                last = cls == 1   ? '"'
+                       : cls == 3 ? av.p[av.len - 1]
+                       : cls == 5 ? (char)(vn0->kind == 1 ? ']' : '}')
+                                  : (vv.len > 0 ? vv.p[vv.len - 1] : ':');
+                col = f_nl ? (int)(f_total - 1u)
+                           : col + (int)f_total; /* the break resets, then the line */
+            }
+            /* one span covers the member's line: every shape's bytes carry
+             * no break but shape 4's own, so the column stays arithmetic */
             char* q = cur;
             if (f_nl) {
                 *q++ = '\n';
@@ -3065,21 +3129,58 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
             wr_copy(q, kv.p, kv.len);
             q += kv.len;
             *q++ = ':';
-            if (vv.len > 0 || dq) {
-                *q++ = ' ';
-                if (dq) {
-                    *q++ = '"';
+            if (cls == 0) {
+                if (vv.len > 0) {
+                    *q++ = ' ';
+                    wr_copy(q, vv.p, vv.len);
+                    q += vv.len;
                 }
+            } else if (cls == 1) {
+                *q++ = ' ';
+                *q++ = '"';
                 wr_copy(q, vv.p, vv.len);
                 q += vv.len;
-                if (dq) {
-                    *q++ = '"';
-                }
+                *q++ = '"';
+            } else if (cls == 2) {
+                *q++ = ' ';
+                *q++ = '&';
+                wr_copy(q, av.p, av.len);
+                q += av.len;
+                *q++ = ' ';
+                wr_copy(q, vv.p, vv.len);
+                q += vv.len;
+            } else if (cls == 3) {
+                *q++ = ' ';
+                *q++ = '*';
+                wr_copy(q, av.p, av.len);
+                q += av.len;
+            } else if (cls == 4) {
+                *q++ = '\n';
+                memset(q, ' ', (size_t)val_col);
+                q += val_col;
+            } else {
+                *q++ = ' ';
+                *q++ = vn0->kind == 1 ? '[' : '{';
+                *q++ = vn0->kind == 1 ? ']' : '}';
             }
             cur = q;
             len += f_total;
             room -= f_total;
             pair++;
+            if (cls == 4) {
+                /* the nested collection's own lines follow: the writer in
+                 * sync, reloaded after (the walk may grow the buffer) */
+                w->len = len;
+                w->col = col;
+                w->last = last;
+                w->reserve = 0;
+                emit_node_p(em, vn0, val_col - w->indent, 0);
+                len = w->len;
+                col = w->col;
+                last = w->last;
+                cur = w->p + len;
+                room = w->cap > len + 1 ? w->cap - len - 1 : 0;
+            }
             child = vn0->next_sibling;
         }
         w->len = len;
