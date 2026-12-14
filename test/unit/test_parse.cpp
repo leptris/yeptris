@@ -6,9 +6,12 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
 #include <string>
 #include <vector>
+
+#ifndef _WIN32
+#include <dirent.h>
+#endif
 
 #include <yeptris.h>
 #include <yeptris/marshal.h>
@@ -8506,12 +8509,15 @@ TEST(ParseR444, InlineTabSeparationStillParses) {
     EXPECT_EQ(st, YEPTRIS_OK);
 }
 
+/* The corpus sweep rides dirent: POSIX only, exactly like YTape's
+ * PsychPureCorpusMatches (the MSVC shim serves the C walkers; no C++
+ * TU compiles it). */
+#ifndef _WIN32
 TEST(MarshalR444, ParseableCorpusMustMarshal) {
     /* the fuzz_roundtrip.c:42 contract, pinned over the whole fuzz parse
      * corpus: parse_ex (11_COMPAT) success implies marshal success (OK
      * or UNSUPPORTED) — the value drain's engine route may never reject
      * what the parse entry accepted */
-#ifndef _WIN32
     DIR* dp = opendir(TEST_FUZZ_PARSE_CORPUS_DIR);
     ASSERT_NE(dp, nullptr) << TEST_FUZZ_PARSE_CORPUS_DIR;
     struct dirent* de = nullptr;
@@ -8552,5 +8558,5 @@ TEST(MarshalR444, ParseableCorpusMustMarshal) {
     closedir(dp);
     EXPECT_GT(tried, 100u) << "the corpus sweep ran";
     EXPECT_GT(parsed, 50u) << "the corpus sweep parsed";
-#endif
 }
+#endif /* _WIN32 */
