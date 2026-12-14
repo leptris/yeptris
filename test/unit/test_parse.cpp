@@ -8134,3 +8134,306 @@ TEST(Parse, BlockHeaderCommentTailFoldEndsTheLine) {
         }
     }
 }
+
+/* ---- an alias node carries no properties (issue #1905, r442) -------------
+ *
+ * YAML 1.2.2 §7.1 [104] c-ns-alias-node ::= c-alias ns-anchor-name, and its
+ * prose: "an alias node must not specify any properties or content, as
+ * these were already specified at the first occurrence of the node". The
+ * grammar agrees: [159] ns-flow-yaml-node and [161] ns-flow-node offer
+ * c-ns-properties only before CONTENT or an empty node ("A complete flow
+ * node also has optional node properties, except for alias nodes"), and a
+ * block node reaches an alias through [196]/[197]'s ns-flow-node. [200]
+ * s-l+block-collection is the one props-first form: a props-only line's
+ * properties belong to the COLLECTION that opens on the next line, so the
+ * suite's 26DV ("top3: &node3 / *alias1 : scalar3" -> +MAP &node3 /
+ * =ALI *alias1 / =VAL :scalar3) stays legal and its alias carries nothing.
+ * Measured: libfyaml rejects every violating form in both dialects
+ * ("unexpected alias", at the star); libyaml's parser reads the properties
+ * as an anchored/tagged empty node and fails on the alias token. The
+ * engine attached them to the alias and the event dump dropped them
+ * silently ("[*a,&a:a\n*a]" -> "+SEQ =ALI *a -SEQ"), and on the 26DV path
+ * the DOM's alias KEY held the mapping's anchor. */
+
+namespace {
+
+const char kR442Reason[] = "an alias node must not specify any properties";
+
+struct R442Bad {
+    const char* y;
+    uint32_t line; /* the alias star, 1-based */
+    uint32_t col;
+};
+
+/* every violating spelling: flow (same line, both property orders, a run
+ * that spans a break), block (a key's value, a dash's entry, a document
+ * root, a flow key, and a props-only line -- across blank lines and
+ * comments -- whose node is the alias) */
+const R442Bad kR442Bad[] = {
+    {"[&a x, &b *a]\n", 1, 11},          {"[&a x, !t *a]\n", 1, 11},
+    {"[&a x, !t &b *a]\n", 1, 14},       {"[&a x, &b !t *a]\n", 1, 14},
+    {"[&a x, &b\n*a]\n", 2, 1},          {"x: &a 1\nk: &b *a\n", 2, 7},
+    {"x: &a 1\nk: !t *a\n", 2, 7},       {"x: &a 1\nk: &b !t *a\n", 2, 10},
+    {"x: &a 1\nk: &b\n  *a\n", 3, 3},    {"x: &a 1\nk: !t\n  *a\n", 3, 3},
+    {"x: &a 1\nk: !t &b\n  *a\n", 3, 3}, {"x: &a 1\nk: !!str &b\n  *a\n", 3, 3},
+    {"x: &a 1\nk: &b\n\n  *a\n", 4, 3},  {"x: &a 1\nk: &b # c\n  *a\n", 3, 3},
+    {"- &a x\n- &b *a\n", 2, 6},         {"- &a x\n- !t *a\n", 2, 6},
+    {"- &a x\n- &b\n  *a\n", 3, 3},      {"x: &a 1\n--- &b *a\n", 2, 8},
+    {"x: &a 1\nk: {&b *a: 2}\n", 2, 8},  {"x: &a 1\nk: {&b\n*a: 2}\n", 3, 1},
+    {"&a x\n--- &b\n*a\n", 3, 1},
+};
+
+/* the issue's exact 12 bytes */
+const char kR442Issue[] = "[*a,&a:a\n*a]";
+
+const YeptrisSchema kR442Schemas[] = {YEPTRIS_SCHEMA_12_CORE, YEPTRIS_SCHEMA_11_COMPAT,
+                                      YEPTRIS_SCHEMA_12_JSON, YEPTRIS_SCHEMA_12_FULL};
+
+} // namespace
+
+TEST(ParseR442, PropertiesBeforeAnAliasAreRejectedOnEverySchema) {
+    for (const R442Bad& c : kR442Bad) {
+        SCOPED_TRACE(c.y);
+        for (YeptrisSchema s : kR442Schemas) {
+            YeptrisParseOptions o;
+            memset(&o, 0, sizeof(o));
+            o.schema = s;
+            YeptrisStatus st = YEPTRIS_OK;
+            YeptrisDocument doc = yeptris_parse_ex(c.y, strlen(c.y), &o, &st);
+            EXPECT_EQ(doc, nullptr) << "schema " << s;
+            EXPECT_EQ(st, YEPTRIS_ERROR_PARSE) << "schema " << s;
+            yeptris_document_free(doc);
+            uint32_t line = 0, col = 0;
+            const char* msg = yeptris_last_error(&line, &col);
+            EXPECT_STREQ(msg, kR442Reason) << "schema " << s;
+            EXPECT_EQ(line, c.line) << "schema " << s;
+            EXPECT_EQ(col, c.col) << "schema " << s;
+        }
+        /* the eager DOM route (the default route carries the record tape) */
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument doc = yeptris_parse_eager_ex(c.y, strlen(c.y), nullptr, &st);
+        EXPECT_EQ(doc, nullptr);
+        EXPECT_EQ(st, YEPTRIS_ERROR_PARSE);
+        yeptris_document_free(doc);
+        EXPECT_EQ(yep_error_tls()->code, YEP_ERR_UNEXPECTED);
+        EXPECT_STREQ(yep_error_tls()->msg, kR442Reason);
+        EXPECT_EQ(yep_error_tls()->line, c.line);
+        EXPECT_EQ(yep_error_tls()->col, c.col);
+        /* the marshal route (the tape walk) rejects too */
+        char* out = NULL;
+        size_t olen = 0;
+        EXPECT_NE(yeptris_marshal(c.y, strlen(c.y), YEPTRIS_SCHEMA_11_COMPAT,
+                                  YEPTRIS_MARSHAL_ALL_DOCS, &out, &olen),
+                  0);
+        free(out);
+    }
+}
+
+TEST(ParseR442, TheEventRoutesRejectTheIssueInput) {
+    /* before the fix the pull/push routes emitted "+SEQ [] / =ALI *a" -- the
+     * alias event carrying (and the dump dropping) the "&a:a" property.
+     * libfyaml's stream for the same bytes is +SEQ [] / =ALI *a / error
+     * "unexpected alias" at the second star: the same events, then the same
+     * rejection. */
+    const size_t n = sizeof(kR442Issue) - 1;
+    {
+        YeptrisPullParser pull = yeptris_pull_new(kR442Issue, n);
+        ASSERT_NE(pull, nullptr);
+        int aliases = 0;
+        int others = 0;
+        for (;;) {
+            const YeptrisEvent* ev = yeptris_pull_next(pull);
+            if (ev == nullptr) {
+                break;
+            }
+            if (ev->type == YEPTRIS_EV_ALIAS) {
+                aliases++;
+                /* the alias event carries no property */
+                EXPECT_EQ(ev->anchor, nullptr);
+                EXPECT_EQ(ev->tag, nullptr);
+            } else if (ev->type != YEPTRIS_EV_STREAM_START &&
+                       ev->type != YEPTRIS_EV_DOCUMENT_START &&
+                       ev->type != YEPTRIS_EV_SEQUENCE_START) {
+                others++;
+            }
+        }
+        uint32_t line = 0, col = 0;
+        EXPECT_EQ(yeptris_pull_status(pull, &line, &col), YEPTRIS_ERROR_PARSE);
+        EXPECT_EQ(line, 2u);
+        EXPECT_EQ(col, 1u);
+        EXPECT_EQ(aliases, 1); /* the first *a: the event routes never compose */
+        EXPECT_EQ(others, 0);  /* no node of the second entry was built */
+        yeptris_pull_free(pull);
+    }
+    {
+        int events = 0;
+        EXPECT_EQ(yeptris_push_parse(kR442Issue, n, push_count, &events), YEPTRIS_ERROR_PARSE);
+        EXPECT_STREQ(yep_error_tls()->msg, kR442Reason);
+        EXPECT_EQ(yep_error_tls()->line, 2u);
+        EXPECT_EQ(yep_error_tls()->col, 1u);
+    }
+    {
+        /* the record tape composes, so the issue's input answers its FIRST
+         * defect (the dangling alias) -- and a resolved anchor reaches the
+         * law on this route too */
+        const char* y = "[&a x, &b *a]";
+        YeptrisRecorder rec = yeptris_recorder_new();
+        ASSERT_NE(rec, nullptr);
+        EXPECT_EQ(yeptris_recorder_feed(rec, y, strlen(y), 1), YEPTRIS_ERROR_PARSE);
+        uint32_t line = 0, col = 0;
+        EXPECT_EQ(yeptris_recorder_status(rec, &line, &col), YEPTRIS_ERROR_PARSE);
+        EXPECT_EQ(line, 1u);
+        EXPECT_EQ(col, 11u);
+        yeptris_recorder_free(rec);
+    }
+}
+
+TEST(ParseR442, TheValidNeighboursStillParseAndRoundTrip) {
+    const char* ok[] = {
+        "[&a x, *a]\n",
+        "[!t &a x, *a]\n",
+        "[&a !t x, *a]\n",
+        "[&a, !t]\n", /* properties with no node: an anchored / tagged empty */
+        "x: &a 1\nk: *a\n",
+        "x: &a 1\nk: *a # c\n",
+        /* 26DV: a props-only line's property is the MAPPING's; the alias
+         * KEY carries nothing */
+        "a: &alias1 one\ntop3: &node3\n  *alias1 : scalar3\n",
+        /* the same form with a value behind the alias key: spaced and glued
+         * colons, a tag, a full tag */
+        "x: &a 1\nk: &b\n  *a : 2\n",
+        "x: &a 1\nk: &b\n  *a: 2\n",
+        "x: &a 1\nk: !t\n  *a : 2\n",
+        "x: &a 1\nk: !!str &b\n  *a : 2\n",
+        /* the properties go to a collection; the alias is another node */
+        "x: &a 1\nk: &b\n  [*a]\n",
+        "x: &a 1\nk: &b\n  - *a\n",
+        "x: &a 1\nk: &b\n  <<: *a\n  j: 2\n",
+        /* an alias as a simple key, as an explicit key's value, in a run */
+        "x: &a 1\n*a : 2\n",
+        "x: &a 1\n? &b y\n: *a\n",
+        "x: &a 1\n[*a, &b y, *b]\n",
+    };
+    for (const char* y : ok) {
+        SCOPED_TRACE(y);
+        for (YeptrisSchema s : kR442Schemas) {
+            YeptrisParseOptions o;
+            memset(&o, 0, sizeof(o));
+            o.schema = s;
+            YeptrisStatus st = YEPTRIS_OK;
+            YeptrisDocument doc = yeptris_parse_ex(y, strlen(y), &o, &st);
+            ASSERT_NE(doc, nullptr)
+                << "schema " << s << ": " << yeptris_last_error(nullptr, nullptr);
+            size_t l1 = 0;
+            char* s1 = yeptris_serialize(doc, &l1);
+            ASSERT_NE(s1, nullptr);
+            YeptrisStatus st2 = YEPTRIS_OK;
+            YeptrisDocument doc2 = yeptris_parse_ex(s1, l1, &o, &st2);
+            ASSERT_NE(doc2, nullptr) << s1;
+            size_t l2 = 0;
+            char* s2 = yeptris_serialize(doc2, &l2);
+            EXPECT_TRUE(s2 != NULL && l1 == l2 && memcmp(s1, s2, l1) == 0) << s1;
+            free(s2);
+            yeptris_document_free(doc2);
+            free(s1);
+            yeptris_document_free(doc);
+        }
+    }
+}
+
+TEST(ParseR442, ThePropsOnlyLinesPropertyBelongsToTheMappingNotTheAliasKey) {
+    /* the suite's 26DV shape: before the fix the DOM's alias KEY carried
+     * "node3" -- the mapping's own anchor, riding the alias event */
+    const char* y = "a: &alias1 one\ntop3: &node3\n  *alias1 : scalar3\n";
+    for (YeptrisDocument doc : {yeptris_parse(y, strlen(y), nullptr),
+                                yeptris_parse_eager_ex(y, strlen(y), nullptr, nullptr)}) {
+        ASSERT_NE(doc, nullptr) << yeptris_last_error(nullptr, nullptr);
+        YeptrisNode root = yeptris_document_root(doc, 0);
+        ASSERT_NE(root, nullptr);
+        YeptrisNode top3 = yeptris_node_map_get(root, "top3", 4);
+        ASSERT_NE(top3, nullptr);
+        ASSERT_EQ(yeptris_node_kind(top3), YEPTRIS_NODE_MAPPING);
+        YeptrisNode key = nullptr;
+        YeptrisNode value = nullptr;
+        ASSERT_EQ(yeptris_node_map_at(top3, 0, &key, &value), 0); /* 0: the pair was written */
+        ASSERT_NE(key, nullptr);
+        ASSERT_EQ(yeptris_node_kind(key), YEPTRIS_NODE_ALIAS);
+        size_t al = 7;
+        const char* a = yeptris_node_anchor(key, &al);
+        EXPECT_TRUE(a == nullptr || al == 0) << "the alias key carries an anchor: " << (a ? a : "");
+        size_t tl = 7;
+        const char* t = yeptris_node_tag(key, &tl);
+        EXPECT_TRUE(t == nullptr || tl == 0);
+        size_t ml = 0;
+        const char* ma = yeptris_node_anchor(top3, &ml);
+        ASSERT_NE(ma, nullptr);
+        EXPECT_EQ(std::string(ma, ml), "node3");
+        EXPECT_EQ(val(value), "scalar3");
+        yeptris_document_free(doc);
+    }
+}
+
+TEST(ParseR442, ABareDanglingAliasStillReportsTheUndefinedAnchor) {
+    /* the law is about PROPERTIES: a bare "*a" has none, so the dangling
+     * check is unchanged; with a property the §7.1 [104] violation is
+     * reported first (libfyaml's order) */
+    const char* y = "[*a]\n";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(y, strlen(y), &st);
+    EXPECT_EQ(doc, nullptr);
+    EXPECT_EQ(st, YEPTRIS_ERROR_PARSE);
+    yeptris_document_free(doc);
+    EXPECT_EQ(yep_error_tls()->code, YEP_ERR_UNDEFINED_ALIAS);
+    EXPECT_STREQ(yep_error_tls()->msg, "alias references an undefined anchor");
+    EXPECT_EQ(yep_error_tls()->line, 1u);
+    EXPECT_EQ(yep_error_tls()->col, 2u);
+
+    const char* z = "[&b *a]\n";
+    st = YEPTRIS_OK;
+    doc = yeptris_parse(z, strlen(z), &st);
+    EXPECT_EQ(doc, nullptr);
+    EXPECT_EQ(st, YEPTRIS_ERROR_PARSE);
+    yeptris_document_free(doc);
+    EXPECT_EQ(yep_error_tls()->code, YEP_ERR_UNEXPECTED);
+    EXPECT_STREQ(yep_error_tls()->msg, kR442Reason);
+    EXPECT_EQ(yep_error_tls()->line, 1u);
+    EXPECT_EQ(yep_error_tls()->col, 5u);
+}
+
+TEST(ParseR442, TheFailingDocumentDoesNotTouchItsNeighbours) {
+    /* the per-document channel: a stream keeps its good documents around a
+     * rejected one, each with its own line/column */
+    const char* y = "x: &a 1\nk: &b *a\n---\nok: 1\n---\n- &b *a\n---\nj: 2\n";
+    yeptris_stream_iter* it = yeptris_stream_iter_new(y, strlen(y), nullptr);
+    ASSERT_NE(it, nullptr);
+    YeptrisDocument doc = nullptr;
+    size_t index = 0;
+    uint32_t line = 0, col = 0;
+    EXPECT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_ERROR_PARSE);
+    EXPECT_EQ(doc, nullptr);
+    EXPECT_EQ(index, 0u);
+    EXPECT_EQ(yeptris_stream_iter_status(it, &line, &col), YEPTRIS_ERROR_PARSE);
+    EXPECT_EQ(line, 2u);
+    EXPECT_EQ(col, 7u);
+    EXPECT_STREQ(yeptris_last_error(nullptr, nullptr), kR442Reason);
+    ASSERT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(index, 1u);
+    EXPECT_EQ(map_str(yeptris_document_root(doc, 0), "ok"), "1");
+    yeptris_document_free(doc);
+    EXPECT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_ERROR_PARSE);
+    EXPECT_EQ(doc, nullptr);
+    EXPECT_EQ(index, 2u);
+    EXPECT_EQ(yeptris_stream_iter_status(it, &line, &col), YEPTRIS_ERROR_PARSE);
+    EXPECT_EQ(line, 2u); /* the document's own frame: "- &b *a" is its line 2 */
+    EXPECT_EQ(col, 6u);
+    EXPECT_STREQ(yeptris_last_error(nullptr, nullptr), kR442Reason);
+    ASSERT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(index, 3u);
+    EXPECT_EQ(map_str(yeptris_document_root(doc, 0), "j"), "2");
+    yeptris_document_free(doc);
+    EXPECT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
+    EXPECT_EQ(doc, nullptr);
+    yeptris_stream_iter_free(it);
+}
