@@ -2386,7 +2386,10 @@ static void emit_flow_n(yep_emitter* em, const yep_dnode* n) {
      * the "value may be completely empty since its existence is indicated
      * by the ':'" prose in 7.4.2, and 7.2 [106] e-node ::= e-scalar — the
      * spec's own Example 7.3 spells the shape "{ ? foo :°, ... }" with an
-     * empty value, exactly as libyaml and libfyaml keep it.
+     * empty value. Both comparators agree no '~' belongs here, measured on
+     * the pinned builds: libfyaml dumps "{{}: }" with the value empty, and
+     * libyaml re-styles it to '' — the value BYTES stay empty and the tree
+     * survives; only yeptris moved the bytes.
      * Cleared, never restored: the item is finished when this returns, and
      * a restore would re-arm the stale fact for the rest of the enclosing
      * member list ("[{a: {b: }, c: }]" would keep re-spelling its `c:`).
