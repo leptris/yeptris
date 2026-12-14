@@ -13724,7 +13724,15 @@ add_test(
     #  tail law's FOURTH spelling (yd_r428_tail_of form 4; the '&' rides the
     #  tail, the anchor name pinned nonempty + IS_ALPHA-only because it is
     #  libyaml's own). Its red-gate ddmin over-reduces onto the plain-tail
-    #  floor, so it rides as a VARIANT pin, not a seat of its own.
+    #  floor, so it rides as a VARIANT pin, not a seat of its own. THE BATTERY's
+    #  second find (a seeded mutant, 11 B `[*e,&a:F<TAB>!]`): an EMPTY yeptris
+    #  value whose seat in the input is the NON-SPECIFIC TAG `!` -- yeptris
+    #  reads anchor + tag + empty content (1.2.2 [157]: properties, then
+    #  e-node) and the shared renderer DROPS that one tag, while libyaml's
+    #  plain runs through the byte. `!` is the ONLY invisible spelling (`!!`
+    #  renders as `<tag:yaml.org,2002:>`, a named tag as `<!foo>` -- both
+    #  measured declining), so the law is exactly one byte and it rides the
+    #  same tail-behind-a-value relation with `!` as the value.
     #
     # THE GATE widened twice, each measured on this round's own floors (a gate
     # MISS is a false decline, and the gate's contract is that every
@@ -13782,6 +13790,7 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-artifact.bin
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-seat.bin
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-anchored-tail.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-tag-tail.bin
     )
 
     add_test(
