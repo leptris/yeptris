@@ -35,22 +35,22 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.113 — live across all five runtimes** (C +
-ruby `0.6.113.0` + py `0.6.113.0` + rs `0.6.112`/ts `0.6.113`, registry-checked
+
+**Latest release: v0.6.114 — live across all five runtimes** (C +
+ruby `0.6.114.0` + py `0.6.114.0` + rs `0.6.113`/ts `0.6.114`, registry-checked
 2026-12-14; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.113 engine, per ENGINE_REF). **v0.6.113** — one root cause in the
-emitter's column derivation (`child_content_col`, #1894 / #1895): at
-`best_indent >= 5` a root-level mapping key's sequence of multi-key
-mappings overran the member line's reservation (ASan
-heap-buffer-overflow WRITE, Release SIGSEGV); at `best_indent = 4` the
-same negative column emitted continuation keys at column 0 (moving keys
-out of the item or producing unparseable YAML); and from `best_indent =
-3` up it triggered the root-empty scalar style branch. Default
-`best_indent = 2` and every default face are byte-identical. The
-previous cut: v0.6.112 — builder UTF-8 and anchor/alias name boundaries,
-unwrap-mode content line breaks, and MSVC warnings-as-errors (#1882,
-#1888, #1890; 2026-12-13). The cut before it:
+v0.6.114 engine, per ENGINE_REF). **v0.6.114** — two round-trip fixes
+and the last two emit lanes: an empty value inside a flow collection
+that is a sequence item was spelled `~`, changing the tree on every
+emit face — 1,545 DATA rows repaired with 0 regressions (#1904); an
+alias node no longer accepts preceding anchor or tag properties, which
+every schema silently swallowed (1.2.2 7.1 [104]; #1905); and the
+scalar-heavy and flow-single emit lanes caught up with rapidyaml
+(#1902; projected 1.31-1.48x and 1.19-1.24x, provisional pending the
+quiet-box ledger run). The previous cut: v0.6.113 — one root cause in
+the emitter's column derivation, `best_indent >= 5` heap overflow and
+indent-4 continuation column (#1894; 2026-12-14). The cut before it:
 v0.6.104 — the glibc floor fix, the block carve and the batch API (three
 cuts 0.6.102-0.6.104, 2026-12-02). The cut before it:
 v0.6.101 — the r417 marshal-reader hardening (the length-scaled pre-pass
