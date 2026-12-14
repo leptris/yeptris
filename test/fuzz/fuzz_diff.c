@@ -27352,17 +27352,24 @@ static int yd_r416_anchor_charset_scale_gray(const uint8_t* data, size_t size, c
 
 /* ---- r428: the flow ALIAS-NAME CUT (issue #1855) ---------------------- */
 
-/* libyaml's re-lexed TAIL as ONE dump line -- the three measured spellings:
+/* libyaml's re-lexed TAIL as ONE dump line -- the four measured spellings:
  * the plain "=VAL : <tail>", the alias "=ALI <tail>" (the tail then starts
  * with '*': `[&x y,*a:*b]`, libyaml's pair {*a: *b} -- the r428 battery's
- * own find, seed 1428) and the anchored EMPTY "=VAL : &<name> " (the tail
+ * own find, seed 1428), the anchored EMPTY "=VAL : &<name> " (the tail
  * then starts with '&': `[*g:&a]`, `[&x y,*a:&b]`, libyaml's pair {*g: &a}
- * -- seed 2428's find). Returns the tail's length, sets *tail inside the
- * line and *form to 1 plain / 2 alias / 3 anchored; 0 when the line is no
- * spelling (a quoted, tagged or collection tail is unmeasured and stays
- * out). The anchored form is tried FIRST: a plain tail can never end in a
- * blank (a blank ends the engine's name), so the trailing blank is always
- * the anchored empty's separator. */
+ * -- seed 2428's find) and, r439, the anchored scalar WITH a value
+ * "=VAL : &<name> <value>" (`[*a,&a:&a\na]`, libyaml's pair {*a: &a a} --
+ * this round's battery, a seeded mutant of the valued flow floor: the cut
+ * tail re-lexes as a node that carries its OWN anchor). Returns the tail's
+ * length, sets *tail inside the line and *form to 1 plain / 2 alias / 3
+ * anchored empty / 4 anchored valued; 0 when the line is no spelling (a
+ * quoted, tagged or collection tail is unmeasured and stays out). The
+ * anchored forms are tried FIRST: a plain tail can never end in a blank (a
+ * blank ends the engine's name), so the trailing blank is always the
+ * anchored empty's separator, and an '&' at a node position is never a
+ * plain. On form 4 the '&' RIDES the tail (yeptris's raw name tail IS
+ * "&<name>", the byte compare is against the whole rendered line) and the
+ * anchor name is pinned nonempty + IS_ALPHA-only -- it is libyaml's own. */
 static size_t yd_r428_tail_of(const char* l3, size_t l3l, const char** tail, int* form) {
     static const char val_plain[] = "=VAL : ";
     static const char ali[] = "=ALI ";
@@ -27373,6 +27380,17 @@ static size_t yd_r428_tail_of(const char* l3, size_t l3l, const char** tail, int
         *tail = l3 + 7;
         *form = 3;
         return l3l - 8;
+    }
+    if (l3l > 9 && memcmp(l3, val_props, 8) == 0) {
+        size_t n = 8;
+        while (n < l3l && yd_anchor_byte_in_libyaml_set((unsigned char)l3[n])) {
+            n++;
+        }
+        if (n > 8 && n + 1 < l3l && l3[n] == ' ') {
+            *tail = l3 + 7;
+            *form = 4;
+            return l3l - 7;
+        }
     }
     if (l3l > 7 && memcmp(l3, val_plain, 7) == 0) {
         *tail = l3 + 7;
@@ -27405,7 +27423,7 @@ static int yd_r428_tail_form_ok(const char* name_tail, size_t tl, int form) {
     if (form == 2) {
         return c0 == '*' && tl >= 2;
     }
-    if (form == 3) {
+    if (form == 3 || form == 4) {
         return c0 == '&' && tl >= 2;
     }
     return !(c0 == '&' || c0 == '*' || c0 == '!' || c0 == '|' || c0 == '>' || c0 == '\'' ||
@@ -27446,6 +27464,50 @@ static int yd_r428_tail_eq(const char* name_tail, size_t tl, const char* rendere
     size_t len = 0;
     yd_escape_append(name_tail, tl, buf, sizeof(buf), &len);
     return len == rl && memcmp(buf, rendered, rl) == 0;
+}
+
+/* r439: the tail BEHIND A VALUE. On the valued seats the cut does not only
+ * hand libyaml the glued ':' -- it also hands it the tail AND everything
+ * yeptris read as the anchored node's VALUE, because libyaml's re-lexed
+ * plain starts at the tail and runs through the separation that ended
+ * yeptris's name: the nightly's flow member `&a-:Foaro<TAB>o&ar\n 278`
+ * (run 49173122447, 98 B) is yeptris `=VAL : &a-:Foaro o&ar 278` against
+ * libyaml's pair value `=VAL : Foaro\to&ar 278` -- the tail `Foaro`, the
+ * TAB that ended the name, then the value `o&ar 278`. The dump carries no
+ * separation byte (the props and the value are joined by the renderer's
+ * own single blank), so the pin RE-DERIVES it: libyaml's rendered bytes
+ * must be the tail rendered through the shared escape, then exactly ONE
+ * rendered blank (a space, or the two-byte `\t`), then yeptris's rendered
+ * value byte-exact. The indicator law rides (yd_r428_tail_form_ok) -- on
+ * these seats libyaml's plain DOES start at the tail's first byte. A tail
+ * or a value too long for the render buffer, an empty value, or a
+ * separation spelling the renderer cannot produce declines. */
+static int yd_r439_tail_sep_eq(const char* name_tail, size_t tl, const char* rendered, size_t rl,
+                               const char* yval, size_t yvl, int form) {
+    if (!yd_r428_tail_form_ok(name_tail, tl, form)) {
+        return 0;
+    }
+    if (tl > 1023 || yvl == 0 || rl == 0) {
+        return 0; /* the 4x expansion cannot exceed the buffer */
+    }
+    char buf[4096];
+    size_t len = 0;
+    yd_escape_append(name_tail, tl, buf, sizeof(buf), &len);
+    if (len + 1 > rl || rl - len < 1 + yvl) {
+        return 0;
+    }
+    if (memcmp(buf, rendered, len) != 0) {
+        return 0; /* the rendered tail is libyaml's value's head */
+    }
+    size_t at = len;
+    if (rendered[at] == ' ') {
+        at += 1;
+    } else if (rendered[at] == '\\' && at + 1 < rl && rendered[at + 1] == 't') {
+        at += 2;
+    } else {
+        return 0; /* exactly one rendered blank separates them */
+    }
+    return rl - at == yvl && memcmp(rendered + at, yval, yvl) == 0;
 }
 
 /* One ALIAS-CHARSET-CUT site over the OBSERVED dumps (the r179/r196/r407
@@ -27580,9 +27642,27 @@ static int yd_r428_anchor_pair_site(const char* y, const char* l, const char** y
         return 0; /* libyaml line 4: the pair's closer */
     }
     if (yl <= vpp + nl + 1 + 1 || memcmp(y, val_props, vpp) != 0 ||
-        memcmp(y + vpp, l2 + vpp, nl) != 0 || y[vpp + nl] != ':' || y[yl - 1] != ' ' ||
-        !yd_r428_tail_eq(y + vpp + nl + 1, yl - vpp - nl - 1 - 1, lt, tl, form)) {
-        return 0; /* yeptris's ONE line: "&<A>:<tail> " + an EMPTY value */
+        memcmp(y + vpp, l2 + vpp, nl) != 0 || y[vpp + nl] != ':') {
+        return 0; /* yeptris's ONE line: "&<A>:" + the tail */
+    }
+    /* r439: the name's tail ends at its own separating blank -- an anchor
+     * name carries no blank (6.9.2 [102] ns-anchor-char minus s-white), so
+     * the FIRST blank after the cut is the props/value separator and what
+     * follows it is yeptris's VALUE: empty on the r428 seat, nonempty on
+     * the r439 seat (the nightly's flow member `&a-:Foaro<TAB>o&ar`, run
+     * 49173122447). The tail is nonempty. */
+    size_t sp = vpp + nl + 1;
+    while (sp < yl && y[sp] != ' ') {
+        sp++;
+    }
+    if (sp == vpp + nl + 1 || sp >= yl) {
+        return 0; /* a nonempty tail, blank-terminated inside the line */
+    }
+    const size_t tly = sp - (vpp + nl + 1);
+    const int valued = (sp + 1 < yl);
+    if (valued ? !yd_r439_tail_sep_eq(y + vpp + nl + 1, tly, lt, tl, y + sp + 1, yl - sp - 1, form)
+               : !yd_r428_tail_eq(y + vpp + nl + 1, tly, lt, tl, form)) {
+        return 0; /* the tail (+ the value behind one rendered blank) */
     }
     *y_next = yn + 1;
     *l_next = l4n + 1;
@@ -27630,9 +27710,16 @@ static int yd_r428_explicit_key_site(const char* y, const char* l, const char** 
         ypost = 0;
         lpost = 0;
     } else if (yl >= vpp && ll >= vpp && memcmp(y, val_props, vpp) == 0 &&
-               memcmp(l, val_props, vpp) == 0) {
+               memcmp(l, val_props, vpp) == 0 && y[yl - 1] == ' ' && l[ll - 1] == ' ') {
         off = vpp;
-        ypost = 1;
+        ypost = 1; /* the anchored EMPTY's separating blank, PINNED on both
+                    * lines: the two offsets below are computed from the
+                    * line lengths, so an unpinned last byte silently became
+                    * "the blank" and a corrupted line still matched (r439's
+                    * tamper find: flipping it to 'x' on either side of
+                    * waiver-neg-anchor-bsrun-nobacks-r408 / -alias-anchor-
+                    * cut-r409 left the site claiming -- the tail then read
+                    * as libyaml's value byte by coincidence) */
         lpost = 1;
     } else {
         return 0; /* neither the alias nor the anchor orientation (the
@@ -27678,14 +27765,95 @@ static int yd_r428_explicit_key_site(const char* y, const char* l, const char** 
     return 1;
 }
 
+/* ---- r439: the BLOCK seat of the same cut ------------------------------ */
+
+/* One BLOCK-CONTEXT cut site (the nightly's run 49158198985, headSha
+ * 7a8473d9 = the r437 merge; its 72-byte unit ddmins to the one-minimal
+ * 13-byte `- a\n '\n- &a:a`, 236 runs): here the cut does NOT build a flow
+ * pair. In block context libyaml's fetch_next_token takes ':' as a VALUE
+ * token only when a blank/break follows it, so the glued ':' and the tail
+ * re-lex as the anchored node's own PLAIN VALUE -- ONE line against ONE:
+ *
+ *   yeptris   "=VAL : &<A>:<T> "        libyaml   "=VAL : &<A> :<T>"
+ *   yeptris   "=VAL : &<A>:<T> <V>"     libyaml   "=VAL : &<A> :<T><S><V>"
+ *
+ * (the unit's own two sites: `=VAL : &ctag:yaml.org ` against
+ * `=VAL : &ctag :yaml.org`, then the valued twin with `<T>` =
+ * `yaml.org$2002:binar$2002:binary` and `<V>` = `a`). yeptris is
+ * 1.2.2-correct: [102] ns-anchor-char ::= ns-char - c-flow-indicator and
+ * [23] c-flow-indicator is `, [ ] { }` only, so the colon IS a name byte
+ * ([101] c-ns-anchor-property ::= '&' ns-anchor-name, [103]
+ * ns-anchor-name ::= ns-anchor-char+) -- libyaml's scanner.c scan_anchor
+ * IS_ALPHA set is the 1.1 quirk. Pins: libyaml's kept name nonempty,
+ * IS_ALPHA-only and blank-terminated (the cut position), yeptris's name
+ * that name + the exact cut byte ':' + a NONEMPTY tail ending at its own
+ * separating blank, and the value relation byte-exact through the shared
+ * escape (the empty-value form is the r428 tail law; the valued form is
+ * yd_r439_tail_sep_eq behind one rendered blank). The indicator law on the
+ * tail's first byte does NOT apply on this seat -- libyaml's plain starts
+ * at the ':' the cut handed it, one byte earlier -- so the flow-indicator
+ * protection stays with the input gate (a name run that leaves libyaml's
+ * set AT a flow indicator never gates). A tag on either line, a second
+ * ':'-led value, or any other shape leaves a pin unsatisfied and declines. */
+static int yd_r439_block_cut_site(const char* y, const char* l, const char** y_next,
+                                  const char** l_next) {
+    static const char val_props[] = "=VAL : &";
+    const size_t vp = sizeof(val_props) - 1; /* 8 */
+    const char* yn = strchr(y, '\n');
+    const char* ln = strchr(l, '\n');
+    if (yn == NULL || ln == NULL) {
+        return 0; /* both dumps are \n-terminated line sequences */
+    }
+    const size_t yl = (size_t)(yn - y);
+    const size_t ll = (size_t)(ln - l);
+    if (yl <= vp || ll <= vp || memcmp(y, val_props, vp) != 0 ||
+        memcmp(l, val_props, vp) != 0) { /* both lines are anchored-scalar lines */
+        return 0;
+    }
+    size_t nl = 0;
+    while (vp + nl < ll && yd_anchor_byte_in_libyaml_set((unsigned char)l[vp + nl])) {
+        nl++;
+    }
+    if (nl == 0 || vp + nl >= ll || l[vp + nl] != ' ') {
+        return 0; /* libyaml's kept name: nonempty, IS_ALPHA-terminated */
+    }
+    if (yl <= vp + nl + 1 || memcmp(y + vp, l + vp, nl) != 0 || y[vp + nl] != ':') {
+        return 0; /* yeptris's name = libyaml's + the exact cut byte */
+    }
+    size_t sp = vp + nl + 1;
+    while (sp < yl && y[sp] != ' ') {
+        sp++;
+    }
+    if (sp == vp + nl + 1 || sp >= yl) {
+        return 0; /* a nonempty tail, blank-terminated inside the line */
+    }
+    const char* lv = l + vp + nl + 1;
+    const size_t lvl = ll - vp - nl - 1;
+    if (lvl == 0 || lv[0] != ':') {
+        return 0; /* libyaml's value is the glued ':' + the re-lexed tail */
+    }
+    const size_t tly = sp - (vp + nl + 1);
+    const int valued = (sp + 1 < yl);
+    if (valued ? !yd_r439_tail_sep_eq(y + vp + nl + 1, tly, lv + 1, lvl - 1, y + sp + 1,
+                                      yl - sp - 1, 1)
+               : !yd_r428_tail_eq(y + vp + nl + 1, tly, lv + 1, lvl - 1, 1)) {
+        return 0;
+    }
+    *y_next = yn + 1;
+    *l_next = ln + 1;
+    return 1;
+}
+
 /* The whole-dump walk: byte-equal lines advance both cursors; a
  * differing line pair is ONE cut site -- an alias site or an
  * anchor-pair site (each one yeptris line against libyaml's four flow-
  * pair lines), an explicit-key site (two against two, inside an EQUAL
- * `+MAP` wrapper) or an r407 props site ("=VAL : &<name>:", the same
+ * `+MAP` wrapper), an r407 props site ("=VAL : &<name>:", the same
  * IS_ALPHA law on the mapping-key orientation; the shared per-site
- * matcher) -- so an alias-first composition such as "[*g:a, &g:a]" or
- * "[*g:a, &g:b]: x" derives on consecutive line pairs, and anything
+ * matcher) or the r439 BLOCK site (one line against one: the glued ':'
+ * re-lexes as the anchored node's own plain value) -- so an alias-first
+ * composition such as "[*g:a, &g:a]" or "[*g:a, &g:b]: x" derives on
+ * consecutive line pairs, and anything
  * else declines. The per-site cap is the r125 alias arm's precedent;
  * both dumps must be consumed together. */
 static int yd_r428_cut_sites_walk(const char* ydump, const char* ldump) {
@@ -27710,7 +27878,8 @@ static int yd_r428_cut_sites_walk(const char* ydump, const char* ldump) {
         const char* y2 = y;
         const char* l2 = l;
         if (!yd_r428_alias_cut_site(y, l, &y2, &l2) && !yd_r428_anchor_pair_site(y, l, &y2, &l2) &&
-            !yd_r428_explicit_key_site(y, l, &y2, &l2) && !yd_props_cut_site(y, l, &y2, &l2)) {
+            !yd_r428_explicit_key_site(y, l, &y2, &l2) && !yd_props_cut_site(y, l, &y2, &l2) &&
+            !yd_r439_block_cut_site(y, l, &y2, &l2)) {
             return 0;
         }
         y = y2;
@@ -27719,16 +27888,15 @@ static int yd_r428_cut_sites_walk(const char* ydump, const char* ldump) {
     return sites >= 1 && *y == '\0' && *l == '\0';
 }
 
-/* The seat gate: a '&'/'*' NAME RUN at a TOKEN START at flow depth >= 1
- * (outside quotes and block-scalar bodies) whose bytes leave libyaml's
+/* The seat gate: a '&'/'*' NAME RUN at a TOKEN START (outside block-scalar
+ * bodies and comments) whose bytes leave libyaml's
  * set at a byte that is neither a blank/break nor a flow indicator, i.e.
  * exactly where the engine's 1.2 ns-anchor-char walk keeps going and
  * libyaml cuts. The walk carries the laws the other gates learned the
- * hard way, because a gate MISS is a false decline (measured this round:
+ * hard way, because a gate MISS is a false decline (measured in r428:
  * `a: x'y\nk: [*a:b]` -- a mid-word apostrophe opened a phantom quote
  * and the seat was never reached; seven live DIFFERs of that one class):
- * a quote opens only at a token start (the catch-85 word-start law -- a
- * mid-word quote byte is plain content); a '|'/'>' at a token start
+ * a '|'/'>' at a token start
  * outside flow opens a block-scalar body that stays text until a line
  * at or left of its column; a separation-led comment runs to its line
  * break (the whole IS_BREAK class, the r87 raw-break model -- the
@@ -27737,11 +27905,33 @@ static int yd_r428_cut_sites_walk(const char* ydump, const char* ldump) {
  * The dump relation alone is the firewall (the r370/r403 law: the
  * verdict reads the dumps the engines produced); this gate only scopes
  * the arm to its measured seat and keeps the walk off non-member inputs
- * -- so every approximation here errs toward a PASS, never a miss. */
+ * -- so every approximation here errs toward a PASS, never a miss.
+ *
+ * r439, TWO WIDENINGS, both measured on this round's own red-gate floors:
+ * (1) THE FLOW REQUIREMENT IS GONE (it was `depth > 0` on the name run).
+ * The same cut has a BLOCK seat -- the nightly's run 49158198985 reached
+ * it as a props-only anchored node under a block sequence entry
+ * (`-\n  &ctag:yaml.org`), where libyaml's ':' is not a value indicator
+ * and the tail re-lexes as the node's own plain value
+ * (yd_r439_block_cut_site).
+ * (2) THE QUOTE STATE IS GONE. The block seat's one-minimal floor is the
+ * 13-byte `- a\n '\n- &a:a`, and its apostrophe is NOT a scalar opener:
+ * line 1's plain `a` continues onto line 2 (the more-indented line is
+ * content in both engines -- the issue #718 plain-continuation law), so
+ * the byte-wise tracker opened a phantom quote, swallowed the anchor and
+ * the seat was never reached. Modelling a continuing plain here would
+ * mean importing the charset arm's whole column machinery (its
+ * `plain_open` / `coll_col` laws, a dozen measured cases) for a GATE --
+ * and this gate's own contract says an approximation errs toward a PASS.
+ * So a quote byte is now ordinary content: a name run inside a quoted
+ * scalar can gate all it likes, and the WALK declines it (a quoted
+ * `&a:b` reads identically on both engines, so such an input never even
+ * reaches the arms). The gate keeps the law that matters on both seats: a
+ * name run leaving libyaml's set AT a flow indicator never gates, so an
+ * engine that overshot a `[ ] { } ,` boundary in a name stays red. */
 static int yd_r428_flow_cut_gate(const uint8_t* data, size_t size) {
     int depth = 0;
-    int quote = 0;
-    int tok = 1;     /* the next quote / '|' / '>' / name can start a token */
+    int tok = 1;     /* the next '|' / '>' / name can start a token */
     int bs_open = 0; /* a block-scalar body: text to its dedent */
     size_t bs_col = 0;
     size_t col = 0; /* approximate: 1 byte = 1 column */
@@ -27775,29 +27965,6 @@ static int yd_r428_flow_cut_gate(const uint8_t* data, size_t size) {
             col++;
             continue; /* block-scalar text */
         }
-        if (quote != 0) {
-            if (quote == '\'' && c == '\'') {
-                quote = 0;
-                tok = 0;
-            } else if (quote == '"' && c == '\\' && i + 1 < size) {
-                i++; /* the escape rides */
-                col++;
-            } else if (quote == '"' && c == '"') {
-                quote = 0;
-                tok = 0;
-            }
-            col++;
-            continue;
-        }
-        if (c == '\'' || c == '"') {
-            if (tok) {
-                quote = c; /* a quote at a token start opens */
-            }
-            tok = 0;
-            col++;
-            prev = (char)c;
-            continue;
-        }
         if (c == '#' && (prev == ' ' || prev == '\t' || prev == '\n' || prev == '\r')) {
             while (i + 1 < size && data[i + 1] != '\n' && data[i + 1] != '\r' &&
                    yd_mb_break_len(data, size, i + 1) == 0) {
@@ -27820,7 +27987,7 @@ static int yd_r428_flow_cut_gate(const uint8_t* data, size_t size) {
             bs_open = 1;
             bs_col = line_first;
             tok = 0;
-        } else if ((c == '*' || c == '&') && tok && depth > 0) {
+        } else if ((c == '*' || c == '&') && tok) {
             for (size_t j = i + 1; j < size; j++) {
                 unsigned char n = data[j];
                 if (n == ' ' || n == '\t' || n == '\n' || n == '\r' || n == ',' || n == '[' ||
@@ -27914,7 +28081,31 @@ static int yd_r428_flow_cut_gate(const uint8_t* data, size_t size) {
  * ZERO live DIFFERs.
  *
  * CONSULTED AFTER the law-verifying classifier (and before the r386
- * waiver): no earlier arm's claim moves. */
+ * waiver): no earlier arm's claim moves.
+ *
+ * r439 -- THE ANCHOR-COLON CLASS, two seats added to this arm. The class
+ * reddened the nightly's diff leg THREE consecutive runs in three shapes
+ * (49158198985 at 7a8473d9, 49161188663, 49173122447 at 425dc019 -- both
+ * headShas verified), every one the same ledgered comparator law, none in a
+ * shape any arm matched:
+ *  THE BLOCK SEAT (the first run's 72 B unit; ddmin floor 13 B
+ *  `- a\n '\n- &a:a`, 236 runs; ZERO claims from all 84 arms): in block
+ *  context libyaml's ':' is not a value indicator, so the tail re-lexes as
+ *  the anchored node's OWN plain value -- one line against one. The new
+ *  per-site matcher is yd_r439_block_cut_site (consulted last in the walk).
+ *  THE VALUED FLOW SEAT (the third run's 98 B unit; ddmin floor 11 B
+ *  `[*a,&a:a\na]`, 179 runs; ZERO claims): the flow pair as on r428, but
+ *  libyaml's pair value carries the tail AND yeptris's value behind the
+ *  separation that ended the name -- yd_r439_tail_sep_eq, the anchor-pair
+ *  site's nonempty-value form.
+ * The gate widened twice for them (yd_r428_flow_cut_gate): the flow
+ * requirement and the quote state are gone. THE VERDICT is unchanged and
+ * re-settled from the fetched 1.2.2 text: [102] ns-anchor-char ::= ns-char -
+ * c-flow-indicator with [23] c-flow-indicator ::= `, [ ] { }` makes the
+ * colon a NAME byte ([101] the anchor property, [103] the name), so yeptris
+ * is right and libyaml's IS_ALPHA cut is the 1.1 quirk; libfyaml 04e0b58
+ * reads yeptris's stream on both floors in BOTH --yaml-1.2 and --yaml-1.1
+ * passes (`=VAL &a:a :` / `=VAL &a:a :a`). */
 static int yd_r428_flow_alias_cut_divergence(const uint8_t* data, size_t size, const char* ydump,
                                              const char* ldump) {
     if (ydump == NULL || ldump == NULL) {
