@@ -6551,18 +6551,27 @@ TEST(Parse, FlowExplicitKeyWithoutColonKeepsItsKey) {
      * rejection was this bug in disguise). The parsed key now rides
      * the slot; a collection key completes its pair with a null
      * value ("? [a]" / "? {b: 1}" — the map-entry variant vanished
-     * outright before). libyaml: "[? x]" -> {'x': None}. */
+     * outright before). libyaml: "[? x]" -> {'x': None}.
+     *
+     * The COMPLETED value is the empty scalar, and since issue #1904 it
+     * keeps that spelling inside a sequence item too: the expected bytes
+     * moved from "[{x: ~}]" to "[{x: }]" because the old '~' was the
+     * writer's leaked flow-SEQ-item flag (an empty scalar ITEM must ride
+     * '~'; an empty VALUE inside that item must not inherit the fact).
+     * The two spellings of one tree are now one: "[? x]" and "{? x}"
+     * below render their completed value identically, and each row
+     * re-parses to its own tree — the '~' rows did not. */
     struct {
         const char* in;
         const char* want;
     } cases[] = {
-        {"[? x]", "[{x: ~}]"},
-        {"[? \"k\" , z]", "[{\"k\": ~}, z]"},
+        {"[? x]", "[{x: }]"},
+        {"[? \"k\" , z]", "[{\"k\": }, z]"},
         {"{? x}", "{x: }"},
-        {"[? &a , *a]", "[{? &a \"\" : ~}, *a]"},
+        {"[? &a , *a]", "[{? &a \"\" : }, *a]"},
         {"[? [a]]", "[{? [a] : }]"},
         {"{? [a]}", "{? [a] : }"},
-        {"[? {b: 1}]", "[{? {b: 1} : ~}]"},
+        {"[? {b: 1}]", "[{? {b: 1} : }]"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         YeptrisStatus st = YEPTRIS_OK;

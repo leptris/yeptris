@@ -2367,6 +2367,37 @@ static void emit_flow_asm(yep_emitter* em, const yep_dnode* n) {
  * during emit), so a collection costs no second id lookup. */
 static void emit_flow_n(yep_emitter* em, const yep_dnode* n) {
     yep_writer* w = &em->w;
+    /* THE flow_item BOUNDARY (issue #1904). The flag is the flow-SEQ-item
+     * fact "the NEXT scalar is itself an item, so an empty one must ride
+     * '~'" (the NOTHING route below). Both seq walks set it around
+     * emit_node of EVERY item, collections included — and without this
+     * line it survived the descent, so every empty scalar INSIDE a
+     * collection that happened to be a sequence item inherited a fact
+     * about a position it does not occupy:
+     *     "[{{}}]"  -> "[{? {} : ~}]"     the value behind the explicit key
+     *     "[{a: }]" -> "[{a: ~}]"         a plain key's value
+     *     "[{a: {b: }}]" -> "[{a: {b: ~}}]"  through a nested value too
+     * `~` and the empty scalar both resolve to null, but they are
+     * DIFFERENT serialization trees — the value bytes moved, so
+     * serialize(parse(serialize(x))) was not tree-stable (the r440 sweep's
+     * 116 DATA rows, all 22 faces). The empty spelling is the correct one
+     * here: 1.2.2 [147] c-ns-flow-map-separate-value ::= c-mapping-value
+     * [lookahead != ns-plain-safe(c)] ((s-separate ns-flow-node) | e-node),
+     * the "value may be completely empty since its existence is indicated
+     * by the ':'" prose in 7.4.2, and 7.2 [106] e-node ::= e-scalar — the
+     * spec's own Example 7.3 spells the shape "{ ? foo :°, ... }" with an
+     * empty value, exactly as libyaml and libfyaml keep it.
+     * Cleared, never restored: the item is finished when this returns, and
+     * a restore would re-arm the stale fact for the rest of the enclosing
+     * member list ("[{a: {b: }, c: }]" would keep re-spelling its `c:`).
+     * An empty scalar ITEM is unaffected — it never reaches a collection
+     * walk, so "? -\n: b" still renders its key as "[~]" (without that
+     * '~' the item would read as a leading comma, rejected by libyaml and
+     * Psych alike). This is the single descent point: emit_flow_asm is
+     * reachable only from here, and a collection nested in flow context
+     * always renders flow (the catch-55 law), so no block walk can be
+     * entered with the flag set. */
+    w->flow_item = 0;
     if (w->seg != NULL && !w->json && !w->canonical && w->doc_ascii == 1) {
         emit_flow_asm(em, n);
         return;
