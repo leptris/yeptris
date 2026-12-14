@@ -6,6 +6,17 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **emit: an empty value behind a flow explicit key keeps its empty spelling (#1904, fixed by #1906)** — the flow-sequence-item fact (`flow_item`) was set around every sequence item, collections included, and survived the descent into the collection's interior, so an empty scalar inside a collection that happened to be a sequence item was spelled `~`: `[{{}}]` emitted `[{? {} : ~}]`, changing the value bytes and therefore the tree on every emit face. One line at the head of `emit_flow_n` — the single descent point for every flow collection — clears the fact. The parity sweep (998 corpus files x 15 faces, tree-comparing) repaired **1,545 DATA rows with 0 regressions** (DATA 1,695 -> 150); the empty spelling is what the spec spells (1.2.2 7.4.2 [147], 7.2 [105]-[106], Example 7.3 — the value "may be completely empty since its existence is indicated by the ':'"), and both comparators preserve the value bytes (libfyaml keeps `{? {} : }`; libyaml re-styles to `''`).
+- **parse: an alias node no longer accepts preceding properties (#1905, fixed by #1908)** — with the anchor defined first, every schema accepted an alias node carrying an anchor or a tag (`[&a x, &b *a]` produced an ALIAS whose `yeptris_node_anchor` is `b`); on the suite's 26DV path the alias KEY even carried the mapping's own anchor. YAML 1.2.2 7.1 [104]: "an alias node must not specify any properties or content, as these were already specified at the first occurrence of the node." Anchor and tag properties before `*alias` are now rejected through the per-document error channel, document untouched.
+
+### Performance
+
+- **emit: the last two losing lanes vs rapidyaml caught up (#1902)** — the estimate's fold margin, the block map's fused-member loop and the two members it pulls in (DQ-clean, fold-possible line head), the flow pair, and a block-facts SWAR pass move the scalar-heavy lane from 0.85x to a projected 1.31-1.48x and flow-single from ~1.0x to a projected 1.19-1.24x (interleaved process-CPU medians, provisional pending the quiet-box ledger run; output byte-identical on 3,841 parity files x 13 faces; Release and Debug+ASan+UBSan 890/890; the anchor-heavy regression the cut table found was repaired in the final tree).
+
 ## [0.6.113] - 2026-12-14
 
 ### Security
