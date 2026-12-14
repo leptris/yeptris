@@ -27661,7 +27661,17 @@ static int yd_r428_anchor_pair_site(const char* y, const char* l, const char** y
     const size_t tly = sp - (vpp + nl + 1);
     const int valued = (sp + 1 < yl);
     if (valued ? !yd_r439_tail_sep_eq(y + vpp + nl + 1, tly, lt, tl, y + sp + 1, yl - sp - 1, form)
-               : !yd_r428_tail_eq(y + vpp + nl + 1, tly, lt, tl, form)) {
+               : (!yd_r428_tail_eq(y + vpp + nl + 1, tly, lt, tl, form) &&
+                  /* r439, the battery's second find: an EMPTY yeptris value
+                   * whose seat in the input is the NON-SPECIFIC TAG `!`
+                   * (`[*e,&a:F<TAB>!]`). yeptris reads anchor + tag + empty
+                   * content (1.2.2 [157]: properties then e-node) and the
+                   * shared renderer DROPS that one tag, so its value line is
+                   * the empty plain; libyaml's plain runs through the byte.
+                   * `!` is the ONLY invisible spelling -- `!!` renders as
+                   * `<tag:yaml.org,2002:>` and a named tag as `<!foo>`, both
+                   * measured declining -- so the law is exactly one byte. */
+                  !yd_r439_tail_sep_eq(y + vpp + nl + 1, tly, lt, tl, "!", 1, form))) {
         return 0; /* the tail (+ the value behind one rendered blank) */
     }
     *y_next = yn + 1;
