@@ -5808,3 +5808,164 @@ The table also read **anchor-heavy at 0.873x (0.852-0.902)**: its members are th
   loop here.
 - `wr_copy` is still an out-of-line call at several fused sites (the
   compiler's choice), and spans over 16 bytes still ride `memcpy`.
+
+## 2026-12-14 — the JSON tape walks' same-word lookahead: MEASURED DEAD on arm64 — and the carve's first-touch is the lane's other 10% (PR #1901)
+
+Directive: both tape routes at or over simdjson on the macOS json-doc lane
+(README: strict 0.95x / lenient 0.82x). The #474 close-out left one lever
+class open ("vector ACROSS members"); this round built its cheapest form and
+measured it dead on both routes, then found where the lenient lane's other
+tenth actually is.
+
+### The standing, reproduced (and the CI cell's own noise)
+
+Main 425dc019, CI bench run 49173059680 (`--quick`, interleaved h2h medians):
+
+| route | macOS json-doc | macOS json-users | ubuntu json-doc | ubuntu json-users |
+|---|---|---|---|---|
+| parse_json DOM | 0.84x | 0.86x | 0.50x | 0.54x |
+| parse_json_tape (strict) | 0.95x | 0.91x | 0.76x | 0.52x |
+| tape_lenient | 0.84x | 0.76x | 0.48x | 0.50x |
+
+Two more dispatches of the same workflow on the SAME refs this session
+read, vs simdjson: macOS strict json-doc 0.94x (second main run), 1.15x /
+0.83x (two cut runs); ubuntu strict json-doc 0.96x, 0.71x. **The CI cell
+swings ±20% run-to-run on both OSes and on untouched code** (a second
+ubuntu pair ran libyaml 31% and simdjson 41% slower than the first on a
+different runner): the README's "1.13x ubuntu" sits inside main's own
+ubuntu band (0.76x–1.13x). CI resolves effects of 30%+, not 5%.
+
+Local (M1 Max, parse-only CPU clock, interleaved 4 routes, min-of-rounds
+— the load-robust estimate, load 50-80 at the time): simdjson 2.646 ms on
+json-doc quick (1055 MB/s); strict 2.968 ms = 0.891x; lenient 3.438 ms =
+0.770x; DOM 3.397 ms = 0.779x.
+
+### The profile (strict, json-doc, xctrace Time Profiler)
+
+20,163 samples in `yeptris_parse_json_tape` = 99.82% (P-core 82.5%, E-core
+17.5% under the shared box's load). Per-PC FLAT — max lane 4.24%
+(`add x9, x8, #1`, the first instruction after the colon compare). The hot
+PCs are the first instructions of blocks reached by data-dependent
+branches: the value-dispatch head (the hoisted literal constants 7.8%), the
+string record store after the SWAR accept (~6%), the close's
+`kind[depth-1]` reload (4.2%), the `i` spill reload (2.6%). No PMU counters
+from the CLI (the CPU Counters template records none; kpc wants root).
+
+Model that fits the numbers: ~17 cycles/token at ~25 instructions/token =
+IPC ~1.5 on an 8-wide core. **Latency-bound**: per member two SWAR scans
+(~12 cycles each: load → eor/sub/bic/and → rbit/clz) plus the branch edges
+between them. simdjson's stage 2 is index-driven — one sequential load per
+entry, entries independent, so the OoO engine overlaps tokens.
+
+### The cut: the same-word lookahead (c3), its two follow-ups (c4, c5)
+
+Every scan arm loads 8 bytes and settles a token that ends inside them;
+the dispatch AFTER the token reloaded its bytes. c3 hands them forward
+(`lk_t_`/`lk_n_`): lmapcolon consumes the colon and dispatches the value
+from the key's word; lmapafter/lseqafter consume a value's separator and
+dispatch the next key's quote / value byte / closer from the value's word
+(strings, numbers, literals); the number arms skip the classifier loop
+when the loaded terminator ends the run; the literal arms read their
+boundary byte from the 8-byte load. c4 adds the whitespace run from the
+word (`LK_SKIP_WS`); c5 rebuilds the lenient OPEN record at close from the
+popped frame instead of a read-modify-write.
+
+Correctness held throughout: tapehash 2,966 files + fnvfaces 2,347 files
+byte-identical; route gate 2,588 files identical (the fused walks' own
+verdicts — the #474 law); tape_diff 2,000,340 cases 0 failures (Release
+and ASan+UBSan); jsonsuite 318/283; ctest 890/890; leaks 0 x4; CI's
+ASan/UBSan (Linux + macOS arm64), TSan and the 5-OS test matrix green.
+
+Measured — the directional instrument (one process per side, 30
+interleaved pairs, 3 rounds x 4 parses, parse-only CPU medians; SHARED BOX
+AT LOAD ~470, so each cell also carries the min-of-rounds estimate):
+
+| pair (json-doc) | strict | lenient | DOM |
+|---|---|---|---|
+| base → c3 (the lookahead) | **0.940x** [0.86-1.03] (min 0.943) | **0.940x** (min 0.957) | 0.972x (min 0.983) |
+| c3 → c4 (+ws from the word) | 1.039x (min 1.007) | 0.989x (min 1.002) | 1.036x (min 1.015) |
+| c4 → c5 (+close rebuild) | 1.0005x (min 1.000) | 0.993x (min 0.994) | 0.963x (min 0.977) |
+| base → c5 (all three) | **0.934x** [0.84-1.00] (min 0.957) | **0.960x** (min 0.948) | 0.962x (min 0.972) |
+
+Verdict: the lookahead is a **6% REGRESSION on both tape routes** (median
+and min-of-rounds agree, 30 pairs; the stacked cuts land 4-7% behind
+base); the ws variant recovers part of it on one route and loses it on
+another (a wash); the close rebuild is neutral to slightly negative.
+Everything reverted — the latest in the ledger's line of dispatch-level
+attacks measured dead on this walk (the sweep facts, the 16-byte member
+window 0.93-0.95x, the number-run cycle neutral, the first-byte LUT, the
+16-byte NEON string probe) — and the mechanism is now clear: **a dependent
+L1 load whose address is computable from the scan result is issued early
+by the OoO engine and overlaps for free; replacing it with a shift/mask
+from the loaded register does not shorten the serial chain (SWAR → ctz →
+branch), it only adds instructions and two live registers to a walk that
+already spills `i`.** Do not retry the "consume the next dispatch bytes
+from the current word" shape on this ISA. Note also that the vs-simdjson
+ratio itself moves with the box's load (the same base binary read 0.89x
+on a quieter box and 1.01x at load ~470 — simdjson loses more to a loaded
+machine): yeptris-vs-yeptris interleaved pairs are the instrument for a
+5% effect, never the ratio arm.
+
+### The finding that IS worth a next slice: the carve's first-touch (for memory/)
+
+`tape_carve` reserves 9 B per input byte (strict) / 17 B (lenient:
+columns + records). On macOS libmalloc a block's pages are warm across
+parses only when the freed block stays cached: a 24 MiB block (strict,
+json-doc) hits the large cache; a 45 MiB block (lenient, json-doc) misses
+its byte budget under churn and every parse re-faults all touched pages —
+allocprobe: malloc 45.3 MiB + touch 4.5 MB + free = **445 us fresh vs 83 us
+kept** (~1.3 us per 16 KiB page); 24 MiB and 16 MiB blocks: 82 us either
+way. Under the referee's interleaving that is ~10% of the lenient parse
+and 9-15% of the DOM route's; in an isolated one-route loop it vanishes
+(no churn, the block stays warm). MEDIUM-zone blocks (> 1.5 MiB) are
+madvise'd at free, so a smaller reservation made the strict route 7.5%
+SLOWER (its 6 MiB block left the large cache). glibc unmaps mmap'd blocks
+above its dynamic threshold at free — the same re-fault, 4 KiB at a time.
+
+Directional (one binary, runtime knobs, so code layout is identical across
+the arms; load 50-80): a thread-local one-deep park of the freed block —
+lenient +4.4% [1.01-1.12] on json-doc, DOM +8.6% [1.02-1.13], strict 0;
+a carve/4 reservation — lenient +10.5% [1.06-1.19], DOM +10.8%, strict
+-7.5%. Allocation policy is memory/'s: a parked block (or the ledger's
+reusable-slab item) or lazy columns on the record-primary carve (8 B/byte;
+`yeptris_tape_columns` already documents a nonzero allocation-failure
+return, dom.c checks it, plan.c does not) are the two shapes. simdjson
+pays none of this — its parser object keeps its tape.
+
+### Ceiling statement
+
+On arm64 the single-pass fused walk is at its design's floor: the per-token
+cost is two SWAR latencies plus the branch edges between them, and no
+dispatch-level restructure moves it (the ledger's line of them, this round's included). simdjson's edge on
+macOS is the index-driven tape builder, which needs a stage 1 at its own
+speed: ours measured 1408 MB/s (NEON) against the fused walk's ~900-1050,
+so a two-stage route lands behind today's walk unless stage 1 gains
+2.5-3x AND stage 2 matches simdjson's ~11 cycles per index entry. The
+honest remaining levers on the json-doc lane: (1) the carve's first-touch
+above — a measured ~10% on lenient/DOM, an allocation decision; (2) the
+ground-up NEON stage 1. On x86 the same source is ahead; the "per-ISA
+codegen" attribution is really "the dependent-chain design vs Firestorm's
+latency profile", and it is not a flags or layout question (PGO, ThinLTO,
+constant pools all measured flat or hostile in #474).
+
+### Traps
+
+- **A skip that leaves the cursor ON the byte needs no second hop** — cut
+  1b shipped two extra `i++` and lost every seq member after a comma
+  (`[0,1,2,3,4]` → `[0,4]`); the fused walk's reject fell back to the
+  byte-identical route on other inputs, so only ctest saw it. The route
+  gate (routecount: the walks' own verdicts, base vs cut) is mandatory
+  beside output parity in this file.
+- A fresh worktree has no fetched suites: `conformance`, `json-suite` and
+  `json-suite-strict` fail in 0.2 s until json-test-suite and
+  yaml-test-suite are present (symlinked from the main checkout; gitignored).
+- `leaks --atExit` on a round tool that forgets to free its own input
+  buffer reports exactly one leak of the input size — the library's 0 came
+  back once `jprof` freed it.
+- Local Debug+ASan+UBSan `test_unit` aborted with a stack overflow in
+  `yep_neon_line_facts` (scan/simd_text_neon.c:451) at the shared box's
+  load; CI's macOS-arm64 ASan+UBSan job is green on the same commit. Not
+  this diff (confined to tape.c), not chased: the scan front should
+  reproduce it on a quiet box.
+- CI bench pairs on shared runners are not an instrument below ~30%: two
+  dispatches per ref disagreed by 20% on both sides of the same table.
