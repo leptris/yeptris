@@ -6,6 +6,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <string>
 #include <vector>
 
@@ -8436,4 +8437,120 @@ TEST(ParseR442, TheFailingDocumentDoesNotTouchItsNeighbours) {
     EXPECT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
     EXPECT_EQ(doc, nullptr);
     yeptris_stream_iter_free(it);
+}
+
+/* ---- r444 (issue #1913): the tab-led continuation line behind a lone
+ * CR break ------------------------------------------------------------- */
+
+/* issue #1913 (the nightly's 268-byte artifact, run 49265827631): the
+ * round-120 law's defer-scan rode memchr('\n') alone, so a tab-led
+ * continuation line whose break was a bare CR ("...\":\r\t\"\"}") inside
+ * a flow span past the tape classify's 256-byte budget rode the lenient
+ * walk's ws loops as separation — parse accepted, the marshal drain's
+ * engine rejected ("tab character used as indentation"), splitting
+ * parseable from marshalable. The suite's Y79Y#4 law owns the verdict
+ * (the round-120 comment in tape.c): the walk now defers a CR break's
+ * col-0 tab exactly like an LF one — the parse entry rejects and every
+ * route agrees. The reduced seed is the corpus pin
+ * test/fuzz/corpus/parse/flow-tabled-cr-continuation-r444*.bin. */
+TEST(ParseR444, TabAfterCrContinuationDefersToEngine) {
+    std::string y = "{}: {\"" + std::string(254, '-') + "\":\r\t\"\"}";
+    const YeptrisParseOptions opts = {YEPTRIS_SCHEMA_11_COMPAT, 0, 0, 0, 0};
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse_ex(y.data(), y.size(), &opts, &st);
+    EXPECT_EQ(doc, nullptr) << st;
+
+    char* out = NULL;
+    size_t olen = 0;
+    st = yeptris_marshal(y.data(), y.size(), YEPTRIS_SCHEMA_11_COMPAT, YEPTRIS_MARSHAL_ALL_DOCS,
+                         &out, &olen);
+    yeptris_marshal_free(out);
+    EXPECT_NE(st, YEPTRIS_OK);
+    EXPECT_STREQ(yeptris_last_error(nullptr, nullptr), "tab character used as indentation");
+}
+
+TEST(ParseR444, TabContinuationBreakShapesAgree) {
+    /* every break shape the walk can carry defers the same way: the LF
+     * form (round 120), the CRLF pair (its tab follows the LF), and the
+     * lone CR this round closed. The 253-dash form sits inside the
+     * classify budget: the strict walker refuses the tab and the general
+     * kernel rules — one verdict below the budget and above it. */
+    const YeptrisParseOptions opts = {YEPTRIS_SCHEMA_11_COMPAT, 0, 0, 0, 0};
+    const char* breaks[] = {"\n\t", "\r\n\t", "\r\t"};
+    for (const char* br : breaks) {
+        std::string y = "{}: {\"" + std::string(254, '-') + "\":" + br + "\"\"}";
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument doc = yeptris_parse_ex(y.data(), y.size(), &opts, &st);
+        EXPECT_EQ(doc, nullptr) << br << " st=" << st;
+    }
+    std::string under = "{}: {\"" + std::string(253, '-') + "\":\r\t\"\"}";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse_ex(under.data(), under.size(), &opts, &st);
+    EXPECT_EQ(doc, nullptr) << st;
+}
+
+TEST(ParseR444, InlineTabSeparationStillParses) {
+    /* the other side of the law (6HB6): in-line tabs are separation —
+     * s-white — and the CR arm must not touch them */
+    const YeptrisParseOptions opts = {YEPTRIS_SCHEMA_11_COMPAT, 0, 0, 0, 0};
+    const char* y = "{\"a\"\t:\t1\t}";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse_ex(y, strlen(y), &opts, &st);
+    ASSERT_NE(doc, nullptr) << st;
+    yeptris_document_free(doc);
+    char* out = NULL;
+    size_t olen = 0;
+    st = yeptris_marshal(y, strlen(y), YEPTRIS_SCHEMA_11_COMPAT, YEPTRIS_MARSHAL_ALL_DOCS, &out,
+                         &olen);
+    yeptris_marshal_free(out);
+    EXPECT_EQ(st, YEPTRIS_OK);
+}
+
+TEST(MarshalR444, ParseableCorpusMustMarshal) {
+    /* the fuzz_roundtrip.c:42 contract, pinned over the whole fuzz parse
+     * corpus: parse_ex (11_COMPAT) success implies marshal success (OK
+     * or UNSUPPORTED) — the value drain's engine route may never reject
+     * what the parse entry accepted */
+#ifndef _WIN32
+    DIR* dp = opendir(TEST_FUZZ_PARSE_CORPUS_DIR);
+    ASSERT_NE(dp, nullptr) << TEST_FUZZ_PARSE_CORPUS_DIR;
+    struct dirent* de = nullptr;
+    unsigned tried = 0, parsed = 0;
+    while ((de = readdir(dp)) != nullptr) {
+        size_t nl = strlen(de->d_name);
+        if (nl < 5 || strcmp(de->d_name + nl - 4, ".bin") != 0) {
+            continue;
+        }
+        std::string path = std::string(TEST_FUZZ_PARSE_CORPUS_DIR) + "/" + de->d_name;
+        FILE* f = fopen(path.c_str(), "rb");
+        ASSERT_NE(f, nullptr) << path;
+        std::string body;
+        char buf[4096];
+        size_t got = 0;
+        while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
+            body.append(buf, got);
+        }
+        fclose(f);
+        tried++;
+        const YeptrisParseOptions opts = {YEPTRIS_SCHEMA_11_COMPAT, 0, 0, 0, 0};
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument doc = yeptris_parse_ex(body.data(), body.size(), &opts, &st);
+        if (doc == nullptr) {
+            continue; /* unparseable: the contract is vacuous */
+        }
+        parsed++;
+        SCOPED_TRACE(path);
+        char* out = NULL;
+        size_t olen = 0;
+        YeptrisStatus ms = yeptris_marshal(body.data(), body.size(), YEPTRIS_SCHEMA_11_COMPAT,
+                                           YEPTRIS_MARSHAL_ALL_DOCS, &out, &olen);
+        yeptris_marshal_free(out);
+        EXPECT_TRUE(ms == YEPTRIS_OK || ms == YEPTRIS_ERROR_UNSUPPORTED)
+            << de->d_name << " marshal st=" << ms << " err=" << yeptris_last_error(NULL, NULL);
+        yeptris_document_free(doc);
+    }
+    closedir(dp);
+    EXPECT_GT(tried, 100u) << "the corpus sweep ran";
+    EXPECT_GT(parsed, 50u) << "the corpus sweep parsed";
+#endif
 }
