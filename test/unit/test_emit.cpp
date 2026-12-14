@@ -3076,3 +3076,253 @@ TEST(EmitStream, ScalarLargerThanTheWindowChunks) {
     free(buffered2);
     yeptris_document_free(doc2);
 }
+
+/* ===== issue #1904 (r441): an EMPTY scalar inside a flow collection that is
+ * itself a FLOW SEQUENCE ITEM keeps its empty spelling.
+ *
+ * The emitter's `flow_item` flag is the flow-SEQ-item fact "the next scalar is
+ * itself an item, so an empty one must ride '~'" — without it an empty item
+ * would emit nothing and read as a leading comma. Both flow sequence walks set
+ * it around emit_node of EVERY item, collections included, and it survived the
+ * descent into the collection: every empty scalar inside a sequence item
+ * inherited a fact about a position it does not occupy and was re-spelled `~`.
+ *
+ * The measured trigger is therefore NOT the explicit-key spelling (the root
+ * form "{? {} : }" was and is byte-identical) but the sequence-item descent,
+ * which is why the plain-key rows "[{a: }]" moved too. `~` and the empty scalar
+ * both resolve to null, but they are DIFFERENT serialization trees — the value
+ * bytes changed, so serialize(parse(serialize(x))) was not tree-stable (the
+ * r440 sweep's 116 DATA rows, on all 22 faces).
+ *
+ * The empty spelling is the correct one: 1.2.2 [147] c-ns-flow-map-separate-
+ * value ::= c-mapping-value [lookahead != ns-plain-safe(c)] ((s-separate
+ * ns-flow-node) | e-node), 7.4.2's "the value may be completely empty since
+ * its existence is indicated by the ':'", and 7.2 [106] e-node ::= e-scalar —
+ * the spec's own Example 7.3 spells "{ ? foo :° , ... }" with an empty value,
+ * exactly as libyaml and libfyaml keep it.
+ *
+ * Everything below TREE-compares (kind + value bytes + structure, the #1894
+ * shape printer); the exact bytes are pinned only where the spelling is the
+ * point. The canonical and JSON faces are deliberately absent from the matrix:
+ * they are the fixed-form lanes and spell every empty scalar as a typed word
+ * ("null") by design, so they are not tree-preserving for ANY empty node. */
+
+namespace {
+
+/* one emit face: `null_opts` selects the opts == NULL fidelity default */
+struct face441 {
+    const char* name;
+    yeptris_emit_options o;
+    bool null_opts;
+};
+
+std::vector<face441> faces441() {
+    std::vector<face441> f;
+    face441 x;
+    memset(&x.o, 0, sizeof x.o);
+    x.name = "default";
+    x.null_opts = true;
+    f.push_back(x);
+    struct {
+        const char* name;
+        int width;
+        int indent;
+        int unfold; /* 1: block_fold 0 (an explicit 0 unwraps) */
+        int docstart;
+    } p[] = {
+        {"unwrap", -1, 0, 0, 0}, /* best_width < 0: never wraps */
+        {"w0", 0, 0, 0, 0},       {"w20", 20, 0, 0, 0},
+        {"w1", 1, 0, 0, 0}, /* <= indent*2 snaps to 80 */
+        {"i2", 0, 2, 0, 0},       {"i4", 0, 4, 0, 0},
+        {"i9", 0, 9, 0, 0},       {"i1", 0, 1, 0, 0}, /* out of range: the default 2 */
+        {"fold0", 0, 0, 1, 0},    {"unfold-w20", 20, 0, 1, 0},
+        {"w20-i4", 20, 4, 0, 0},  {"unwrap-i4", -1, 4, 0, 0},
+        {"docstart", 0, 0, 0, 1}, {"docstart-i4", 0, 4, 0, 1},
+    };
+    for (size_t i = 0; i < sizeof p / sizeof p[0]; i++) {
+        memset(&x.o, 0, sizeof x.o);
+        x.o.size = (uint32_t)sizeof(yeptris_emit_options);
+        x.o.best_width = p[i].width;
+        x.o.best_indent = p[i].indent;
+        x.o.explicit_doc_start = p[i].docstart;
+        x.o.block_fold = p[i].unfold ? 0 : 1;
+        x.name = p[i].name;
+        x.null_opts = false;
+        f.push_back(x);
+    }
+    return f;
+}
+
+struct rt441 {
+    std::string out;   /* the emission under the face */
+    std::string shape; /* the re-parsed tree's shape; empty when it does not parse */
+    std::string again; /* the same face on the re-parsed tree: the fixpoint bytes */
+};
+
+/* parse, emit, re-parse, emit again — every document and buffer is released
+ * before the caller asserts (the leaks --atExit gate; no parse inside an
+ * EXPECT). */
+rt441 round441(const char* y, const face441& f) {
+    rt441 r;
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d = yeptris_parse(y, strlen(y), &st);
+    if (d == nullptr) {
+        r.out = "<parse-failed>";
+        return r;
+    }
+    size_t len = 0;
+    char* out = yeptris_serialize_ex(d, f.null_opts ? nullptr : &f.o, &len);
+    yeptris_document_free(d);
+    if (out == nullptr) {
+        r.out = "<emit-failed>";
+        return r;
+    }
+    r.out.assign(out, len);
+    free(out);
+    YeptrisStatus st2 = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse(r.out.data(), r.out.size(), &st2);
+    if (back == nullptr) {
+        return r; /* the emission is not a document yeptris can read */
+    }
+    r.shape = doc_tree1894(back);
+    size_t len2 = 0;
+    char* out2 = yeptris_serialize_ex(back, f.null_opts ? nullptr : &f.o, &len2);
+    yeptris_document_free(back);
+    if (out2 != nullptr) {
+        r.again.assign(out2, len2);
+        free(out2);
+    }
+    return r;
+}
+
+/* the whole matrix on one shape: every face must re-parse to the input's own
+ * tree and be its own fixpoint, and must not have invented a '~' (none of the
+ * inputs below carries one). */
+void expect_tree_stable441(const char* y) {
+    const std::string want = tree_of1894(y);
+    ASSERT_NE(want, "<parse-failed>") << "the fixture itself does not parse: [" << y << "]";
+    std::vector<face441> fs = faces441();
+    for (size_t i = 0; i < fs.size(); i++) {
+        rt441 r = round441(y, fs[i]);
+        EXPECT_FALSE(r.shape.empty())
+            << "[" << y << "] face " << fs[i].name << " does not re-parse: [" << r.out << "]";
+        EXPECT_EQ(r.shape, want) << "[" << y << "] face " << fs[i].name << " -> [" << r.out
+                                 << "] is not tree-stable";
+        EXPECT_EQ(r.again, r.out) << "[" << y << "] face " << fs[i].name << " is not a fixpoint: ["
+                                  << r.out << "] then [" << r.again << "]";
+        EXPECT_EQ(r.out.find('~'), std::string::npos)
+            << "[" << y << "] face " << fs[i].name << " re-spelled an empty node: [" << r.out
+            << "]";
+    }
+}
+
+/* the control side: the emission must stay BYTE-identical to the recorded
+ * spelling (these rows were right before the fix and must not move). */
+void expect_bytes441(const char* y, const char* want) {
+    std::vector<face441> fs = faces441();
+    for (size_t i = 0; i < fs.size(); i++) {
+        if (strcmp(fs[i].name, "docstart") == 0 || strcmp(fs[i].name, "docstart-i4") == 0) {
+            continue; /* these faces add the marker by contract */
+        }
+        rt441 r = round441(y, fs[i]);
+        EXPECT_EQ(r.out, want) << "[" << y << "] face " << fs[i].name << " moved";
+    }
+}
+
+} // namespace
+
+/* THE MINIMAL FORM (6 B): a flow mapping whose key needs the explicit "? key :"
+ * spelling, with an empty value. Pre-fix: "[{? {} : ~}]". */
+TEST(EmitR441, FlowExplicitKeyEmptyValueKeepsTheEmptySpelling) {
+    std::vector<face441> fs = faces441();
+    for (size_t i = 0; i < fs.size(); i++) {
+        rt441 r = round441("[{{}}]", fs[i]);
+        /* the doc-start faces add their marker by contract */
+        const char* want =
+            (strcmp(fs[i].name, "docstart") == 0 || strcmp(fs[i].name, "docstart-i4") == 0)
+                ? "---\n[{? {} : }]\n"
+                : "[{? {} : }]\n";
+        EXPECT_EQ(r.out, want) << "face " << fs[i].name;
+    }
+    expect_tree_stable441("[{{}}]");
+}
+
+/* the two 5 B rows of the r440 sweep */
+TEST(EmitR441, FiveByteVariantsAreTreeStable) {
+    expect_tree_stable441("? - :"); /* the key is a block sequence rendered flow */
+    expect_tree_stable441("[?::]"); /* a plain "?:" key with an empty value */
+}
+
+/* the measured class: every empty scalar INSIDE a flow collection that is
+ * itself a flow sequence item, explicit key or not, nested any depth. */
+TEST(EmitR441, EveryEmptyScalarInsideASequenceItemKeepsItsSpelling) {
+    const char* const shapes[] = {
+        "[{a: }]",           /* a plain key's value: the explicit key is NOT the trigger */
+        "[{a: },b]",         /* the item is not the only member */
+        "{a: [{b: }]}",      /* the sequence is a mapping VALUE */
+        "[[{a: }]]",         /* two sequence levels */
+        "[{a: {b: }}]",      /* through a nested collection VALUE (the direct
+                                emit_flow_n call, not the dispatcher) */
+        "[{a: {b: }, c: }]", /* a stale flag would re-spell the rest of the list */
+        "[{a: }, {b: }]",    /* both members */
+        "[{a: {},b: }]",     /* a collection value, then an empty one */
+        "{x: [{a: {b: }}]}", /* the sequence under a key, the leak two levels down */
+        "[{? {} : }]",       /* the explicit key inside the sequence item */
+    };
+    for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+        expect_tree_stable441(shapes[i]);
+    }
+}
+
+/* the explicit-key spelling alone was never the trigger: these were
+ * byte-identical before the fix and must not move now. */
+TEST(EmitR441, ExplicitKeyControlsStayByteIdentical) {
+    expect_bytes441("{? {} : }", "{? {} : }\n");
+    expect_bytes441("{? a : }", "{a: }\n");
+    expect_bytes441("{? a: }", "{a: }\n");
+    expect_bytes441("{? [a] : }", "{? [a] : }\n");
+    expect_bytes441("{? {} : , b: c}", "{? {} : , b: c}\n");
+}
+
+/* the issue's controls table: the empty value outside a sequence item */
+TEST(EmitR441, IssueControlsStayByteIdentical) {
+    expect_bytes441("a:", "a:\n");         /* a block empty value */
+    expect_bytes441("{a: }", "{a: }\n");   /* flow, behind a plain key */
+    expect_bytes441("[[{}]]", "[[{}]]\n"); /* no member to re-spell */
+    expect_bytes441("{a: {b: }}", "{a: {b: }}\n");
+}
+
+/* THE FLAG'S OWN JOB MUST NOT REGRESS: an empty scalar that IS a flow sequence
+ * item still rides '~' — without it the item would emit nothing after '[' and
+ * read as a leading comma, which libyaml and Psych both reject. The key of
+ * "? -\n: b" is a block sequence with one empty item, rendered flow because it
+ * is a complex key.
+ *
+ * This one is NOT tree-stable and cannot be: the input's item is the empty
+ * scalar and the only re-parseable spelling is the tilde, so the value bytes
+ * legitimately move on round one (and the quoted/typed spelling is sticky, so
+ * round two is a fixpoint). That is the boundary of the #1904 fix — the flag
+ * survives for a scalar ITEM and is dropped only on the collection descent. */
+TEST(EmitR441, AnEmptySequenceItemItselfStillRidesTilde) {
+    face441 def;
+    memset(&def.o, 0, sizeof def.o);
+    def.name = "default";
+    def.null_opts = true;
+    rt441 r = round441("? -\n: b", def);
+    EXPECT_EQ(r.out, "? [~]\n: b\n");
+    EXPECT_EQ(r.shape, "k2:c2[k1:c1[k0:v1:~c0[]]k0:v1:bc0[]]"); /* the spelled tilde */
+    EXPECT_EQ(r.again, r.out);                                  /* and it is a fixpoint */
+}
+
+/* a spelled `~` stays spelled: the empty spelling is not imposed on a node
+ * that actually carries the tilde. */
+TEST(EmitR441, ASpelledTildeIsNotRewritten) {
+    face441 def;
+    memset(&def.o, 0, sizeof def.o);
+    def.name = "default";
+    def.null_opts = true;
+    rt441 r = round441("[{? {} : ~}]", def);
+    EXPECT_EQ(r.out, "[{? {} : ~}]\n");
+    EXPECT_EQ(r.shape, tree_of1894("[{? {} : ~}]"));
+    EXPECT_EQ(r.again, r.out);
+}
