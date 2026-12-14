@@ -33,27 +33,31 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.110 — live across all five runtimes** (C +
-ruby `0.6.110.0` + py `0.6.110.0` + rs `0.6.109`/ts `0.6.110`, registry-checked
-2026-12-13; the rs crate number trails the engine by one — release-plz
+
+**Latest release: v0.6.112 — live across all five runtimes** (C +
+ruby `0.6.112.0` + py `0.6.112.0` + rs `0.6.111`/ts `0.6.112`, registry-checked
+2026-12-14; the rs crate number trails the engine by one — release-plz
 bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.110 engine, per ENGINE_REF). **v0.6.110** — a conformance fix in
-the flow mapping grammar (#1870): when a flow mapping's key is a flow
-collection, yeptris recognized the adjacent value only with the colon
-glued to the collection's closer — `{[] :a}` lexed the colon into a
-plain scalar and emitted a stray empty entry, and the same for the
-anchored-key, tagged-key, anchored-value and tagged-value spellings —
-where YAML 1.2.2 [148]/[149] make BOTH separations optional; libyaml
-and libfyaml strict 1.2 read the pair. Quoted keys already read
-correctly and the plain-key control (`{a :b}`) is byte-for-byte
-unchanged. The fix rides the frame's own just-closed fact — one law for
-glued, blank, tab, break and comment separation, the same one the
-quoted key's colon rides. Found by the r433 round's six-seed replay;
-the comparator's context-blind claim branch that had been silently
-swallowing the anchored and tagged spellings is recorded, not
-tightened. The previous cut:
-v0.6.109 — the marshal reader's bignum range (wide bignums fall back,
-INT64_MIN by name; pinned in the binding by yeptris-ruby#471;
+v0.6.112 engine, per ENGINE_REF). **v0.6.112** — four fixes at the API
+boundary: the builder rejects ill-formed UTF-8 in values, keys and bulk
+slices (#1882) and anchor/alias names outside the property charset
+(#1888) — a name with a space used to change the tree silently; the
+unwrap emit mode keeps a content line break's continuation indent
+(#1890); and the engine compiles again under MSVC with warnings as
+errors, which unblocked the Python package's Windows CI — the Python
+package joins this line at 0.6.112.0. **v0.6.111** — a security fix and
+two fronts against rapidyaml: `yeptris_serialize_into_trusted` wrote
+past an undersized caller buffer on its documented partial-document
+path (#1876; present in every release since the API was added); a
+builder-made scalar with DEL or a C1 control was emitted raw in four
+styles and as a key (#1877). Emit against rapidyaml on the CI matrix:
+flow-json 0.44 -> 1.00x, json-users 0.47 -> 1.03x, anchor-heavy 0.57 ->
+1.01x, deep-nesting 0.67 -> 1.02x, block-heavy 0.94 -> 1.31x, json-doc
+1.56 -> 2.56x, the caller-buffer lanes 0.21-0.49x -> 0.52-2.04x
+(#1875); the generation lane 1.29x -> 1.14x behind, the materializer
+1.500x, document free 20-117x (#1879). Output byte-identical on every
+face. The previous cut:
+v0.6.110 — the flow collection-key adjacent value (1.2.2 [148]/[149];
 2026-12-13). The cut before it:
 v0.6.104 — the glibc floor fix, the block carve and the batch API (three
 cuts 0.6.102-0.6.104, 2026-12-02). The cut before it:
