@@ -28127,6 +28127,206 @@ static int yd_r428_flow_alias_cut_divergence(const uint8_t* data, size_t size, c
     return yd_r428_cut_sites_walk(ydump, ldump);
 }
 
+/* ---- the r442 §7.1 [104] PROPS-BEFORE-ALIAS class (issue #1905) ----------
+ *
+ * THE FIRST ARM ON THE YD_LIBYAML_ONLY VERDICT. Every standing arm reads a
+ * YD_DIFFER pair (both engines parse, the streams split) or a yeptris-only
+ * accept; "yeptris rejects, libyaml accepts" was never claimable -- it is
+ * the suite-gray zone the ledger documents by input (yd_ledger_has). The
+ * engine now rejects an alias node that carries preceding properties, and
+ * against libyaml that verdict IS a split on the name-colon compositions,
+ * so the class needs its own arm.
+ *
+ * THE LAW, read off the fetched 1.2.2 text (docs/spec/yaml-1.2.2.md): §7.1
+ * [104] c-ns-alias-node ::= c-alias ns-anchor-name, with the prose "an
+ * alias node must not specify any properties or content, as these were
+ * already specified at the first occurrence of the node". [159]
+ * ns-flow-yaml-node and [161] ns-flow-node offer c-ns-properties only
+ * before CONTENT or an empty node ("A complete flow node also has optional
+ * node properties, except for alias nodes which refer to the anchored node
+ * properties"); a block node reaches an alias through [196]/[197]'s
+ * ns-flow-node; [200] s-l+block-collection is the ONE legal props-first
+ * form (c-ns-properties s-l-comments <collection> -- the suite's 26DV
+ * "top3: &node3 / *alias1 : scalar3", where the alias is the collection's
+ * KEY and carries no property; the engine hands those props to the map).
+ * libfyaml rejects every violating form in BOTH dialects ("unexpected
+ * alias", at the star). libyaml's parser reads the properties as an
+ * anchored/tagged EMPTY node and then fails on the alias token for the
+ * same-line and the alias-as-node forms -- BOTH-ERROR, never a split. The
+ * split arises only where libyaml's IS_ALPHA name cut re-lexes the lines
+ * (the r428/r439 verdict: [102]/[103] make ':' a name byte, yeptris is
+ * right): "&a:o:\n*a:\n" is a props-only line then the alias "a:" as the
+ * node on yeptris (the law), and {a: o} -> {*a: ""} on libyaml.
+ *
+ * THE THREE LEGS (all measured, none assumed):
+ *  1. THE ENGINE'S OWN VERDICT: the harness's event route (no compose -- a
+ *     dangling alias must not shadow the grammar law; the DOM routes answer
+ *     YEP_ERR_UNDEFINED_ALIAS on the same byte) fails with YEP_ERR_UNEXPECTED
+ *     and the law's message, at an offset that holds '*'.
+ *  2. THE LAW'S TEXTUAL PRECONDITION at that star: a property run on the
+ *     star's own line before it ("[&a x, &b *a]", "[&a x, !t &b *a]", the
+ *     run that spanned a break "[&b\n*a]"), or the star's line opening the
+ *     node a PROPS-ONLY line announced ("k: &b\n  *a"). Any other byte
+ *     before the star declines.
+ *  3. libyaml ACCEPTED, and its dump IS libyaml's: the standing dump must be
+ *     byte-identical to a fresh yd_libyaml_dump of the same bytes -- the
+ *     firewall's bar, kept on the one dump this verdict has (a tampered dump
+ *     declines; the family-classify self-test runs it).
+ * The arm does NOT re-derive libyaml's stream (the r223/r428 spell method):
+ * there is no yeptris stream to spell an agreement with -- the verdict
+ * under claim is the rejection itself, and leg 1 names its law. */
+
+static const char YD_R442_MSG[] = "an alias node must not specify any properties";
+
+#define YD_R442_SEP(c)                                                                             \
+    ((c) == ' ' || (c) == '\t' || (c) == '\n' || (c) == '\r' || (c) == ',' || (c) == '[' ||        \
+     (c) == ']' || (c) == '{' || (c) == '}')
+
+static int yd_r442_count(void* ctx, const yep_event* ev) {
+    (void)ev;
+    (*(int*)ctx)++;
+    return 0;
+}
+
+/* Leg 1: the engine's verdict on `data` through the harness's own route.
+ * Returns 1 with *off = the law's star when the run failed on exactly the
+ * §7.1 [104] law. */
+static int yd_r442_engine_law(const uint8_t* data, size_t size, size_t* off) {
+    yep_engine* eng = yep_engine_create(yep_system_allocator());
+    if (eng == NULL) {
+        return 0;
+    }
+    int events = 0;
+    yep_sink sink = {.on_event = yd_r442_count, .ctx = &events};
+    int rc = yep_engine_run(eng, (const char*)data, size, &sink);
+    const yep_error* ee = yep_engine_error(eng);
+    int law = rc != 0 && ee != NULL && ee->code == YEP_ERR_UNEXPECTED && ee->offset < size &&
+              data[ee->offset] == '*' && strncmp(ee->msg, YD_R442_MSG, sizeof(YD_R442_MSG)) == 0;
+    if (law) {
+        *off = ee->offset;
+    }
+    yep_engine_destroy(eng);
+    return law;
+}
+
+/* One property run at data[i]: '&' + a name, or '!' + a tag spelling (a
+ * verbatim tag to its '>'); a name ends before a blank/break/flow
+ * indicator -- ':' is a NAME byte ([102]/[103]). Returns the offset past
+ * the run, 0 when the bytes are not a property (a bare '&'/'!' is the
+ * engine's empty-name error, another law). */
+static size_t yd_r442_prop_end(const uint8_t* d, size_t n, size_t i) {
+    if (i >= n || (d[i] != '&' && d[i] != '!')) {
+        return 0;
+    }
+    size_t j = i + 1;
+    if (d[i] == '!' && j < n && d[j] == '<') {
+        while (j < n && d[j] != '>' && d[j] != '\n' && d[j] != '\r') {
+            j++;
+        }
+        return (j < n && d[j] == '>') ? j + 1 : 0;
+    }
+    size_t start = j;
+    while (j < n && !YD_R442_SEP(d[j])) {
+        j++;
+    }
+    return j > start ? j : 0;
+}
+
+#define YD_R442_BREAK(c) ((c) == '\n' || (c) == '\r')
+#define YD_R442_BLANKBRK(c) ((c) == ' ' || (c) == '\t' || YD_R442_BREAK(c))
+#define YD_R442_IND(c) ((c) == ',' || (c) == '[' || (c) == ']' || (c) == '{' || (c) == '}')
+
+static size_t yd_r442_line_start(const uint8_t* d, size_t i) {
+    while (i > 0 && !YD_R442_BREAK(d[i - 1])) {
+        i--;
+    }
+    return i;
+}
+
+/* Separation walked BACKWARD from i: blanks, breaks, and a trailing comment
+ * (a '#' at the line's content start or after a blank) -- a comment-only
+ * line falls out as separation by itself. */
+static size_t yd_r442_back_sep(const uint8_t* d, size_t i) {
+    for (;;) {
+        while (i > 0 && YD_R442_BLANKBRK(d[i - 1])) {
+            i--;
+        }
+        size_t ls = yd_r442_line_start(d, i);
+        size_t cs = ls;
+        while (cs < i && !(d[cs] == '#' && (cs == ls || d[cs - 1] == ' ' || d[cs - 1] == '\t'))) {
+            cs++;
+        }
+        if (cs >= i) {
+            return i;
+        }
+        i = cs; /* inside the line's trailing comment: separation */
+    }
+}
+
+/* Leg 2: the law's textual precondition, walked BACK from the star. The
+ * first token met over separation must be ONE property run at a NODE
+ * position -- its '&'/'!' at the start of input, after a blank/break, or
+ * after a flow indicator -- and what precedes the run(s) over separation is
+ * a boundary (a flow indicator, a ':'/'-'/'?' indicator, the start of a
+ * line) or the other property kind ([96]: anchor+tag or tag+anchor). Any
+ * other content before the star declines. Covers the same-line forms
+ * ("[&a x, &b *a]", "k: !t &b *a"), a run that spanned a break inside a
+ * flow node ("[&b\n*a]"), and the props-only-line form ("k: &b\n  *a",
+ * "&a:o:\n*a:", across blank/comment lines). */
+static int yd_r442_props_before(const uint8_t* d, size_t n, size_t off) {
+    size_t i = off;
+    int runs = 0;
+    for (;;) {
+        i = yd_r442_back_sep(d, i);
+        if (i == 0) {
+            return runs > 0; /* the run(s) open the input */
+        }
+        /* a property run ending exactly at i, its indicator at a node
+         * position on i's line (or the input start)? */
+        size_t ls = yd_r442_line_start(d, i);
+        size_t run = 0;
+        int got = 0;
+        for (size_t p = i; p-- > ls;) {
+            if ((d[p] == '&' || d[p] == '!') &&
+                (p == 0 || YD_R442_BLANKBRK(d[p - 1]) || YD_R442_IND(d[p - 1])) &&
+                yd_r442_prop_end(d, n, p) == i) {
+                run = p;
+                got = 1;
+                break;
+            }
+        }
+        if (got && runs < 2) {
+            runs++;
+            i = run;
+            continue; /* a second run of the other kind, or the boundary */
+        }
+        if (runs == 0) {
+            return 0; /* separation, then content that is no property */
+        }
+        unsigned char c = d[i - 1];
+        return YD_R442_IND(c) || c == ':' || c == '-' || c == '?';
+    }
+}
+
+static int yd_r442_alias_props_law(const uint8_t* data, size_t size, const char* ydump,
+                                   const char* ldump) {
+    if (ydump != NULL || ldump == NULL || size < 4 || size > 65536) {
+        return 0;
+    }
+    size_t off = 0;
+    if (!yd_r442_engine_law(data, size, &off)) {
+        return 0;
+    }
+    if (!yd_r442_props_before(data, size, off)) {
+        return 0;
+    }
+    int lok = 0;
+    char* fresh = yd_libyaml_dump((const char*)data, size, &lok);
+    int known = lok && fresh != NULL && strcmp(fresh, ldump) == 0;
+    free(fresh);
+    return known;
+}
+
 /* The standing arm chain, factored out of probe_one (the r430 round) so the
  * composition orchestrator below can ask it about a REWRITE: same consult
  * order, same short-circuit, same verdict logic -- `v`, `ydump` and `ldump`
@@ -28302,6 +28502,23 @@ static int yd_arms_known(const uint8_t* data, size_t size, yd_verdict v, const c
                     "#1649/#1656, PR #1647; libfyaml strict-1.2 yeptris-favoring "
                     "or erroring per member class — the #949 KEY-token head "
                     "split, the law-b fold renders)\n",
+                    probe_id ? probe_id : "libfuzzer");
+        }
+        known = 1;
+    }
+    /* the r442 §7.1 [104] PROPS-BEFORE-ALIAS law (issue #1905): the first
+     * arm on a SPLIT verdict -- yeptris rejects, libyaml accepts. Consulted
+     * only on YD_LIBYAML_ONLY, so no DIFFER arm's claim moves; the legs are
+     * the engine's own law message at a star, the law's textual
+     * precondition at that star, and libyaml's dump byte-exact against a
+     * fresh run. */
+    if (!known && v == YD_LIBYAML_ONLY && yd_r442_alias_props_law(data, size, ydump, ldump)) {
+        if (!quiet) {
+            fprintf(stderr,
+                    "fuzz_diff: props-before-alias (%s): yeptris rejects an alias node that "
+                    "carries preceding properties (1.2.2 7.1 [104], [159]/[161], [196]/[197]; "
+                    "libfyaml rejects too) while libyaml's IS_ALPHA name cut re-lexes the lines "
+                    "(issue #1905)\n",
                     probe_id ? probe_id : "libfuzzer");
         }
         known = 1;
@@ -28985,6 +29202,8 @@ static int fc_selftest_dir(const char* dir) {
     long seeds = 0;
     long tamper_cases = 0;
     long tamper_declined = 0;
+    long r442_seeds = 0; /* the §7.1 [104] split: yeptris rejects, libyaml accepts (r442) */
+    long r442_tamper_declined = 0;
     long mutant_cases = 0;
     long mutant_consulted = 0;
     long mutant_declined = 0;
@@ -29271,12 +29490,22 @@ static int fc_selftest_dir(const char* dir) {
         }
         seeds++;
 
-        /* 1. the positive: DIFFER + classified */
+        /* 1. the positive: DIFFER + classified -- or (r442, issue #1905) the
+         * §7.1 [104] SPLIT: yeptris rejects an alias node that carries
+         * preceding properties, libyaml's IS_ALPHA name cut accepts, and
+         * yd_r442_alias_props_law claims it (the engine's own law message
+         * at a star + the law's textual precondition + libyaml's dump
+         * byte-exact). The soup seeds flow-qsoup-anchor-blank-alias-r355
+         * {,-artifact} moved from DIFFER to this split. */
         char* ydump = NULL;
         char* ldump = NULL;
         yd_verdict v = yd_diff_classify((const char*)buf, n, &ydump, &ldump);
         int cl = (v == YD_DIFFER) ? yd_family_classify(buf, n, ydump, ldump) : 0;
-        if (v != YD_DIFFER || cl != 1) {
+        int r442 = (v == YD_LIBYAML_ONLY) ? yd_r442_alias_props_law(buf, n, ydump, ldump) : 0;
+        if (r442) {
+            r442_seeds++;
+        }
+        if ((v != YD_DIFFER || cl != 1) && !r442) {
             fprintf(stderr, "family-classify: FAIL seed %s (verdict %s, classified %d)\n", namep[s],
                     yd_verdict_name(v), cl);
             if (getenv("FC_VERBOSE") != NULL) {
@@ -29348,6 +29577,47 @@ static int fc_selftest_dir(const char* dir) {
                     }
                     free(copy);
                 }
+            }
+        } else if (r442 && ldump != NULL) {
+            /* the r442 split has ONE dump (libyaml's; yeptris's is the
+             * error). The same three ops on the same sampling must decline
+             * the arm -- its leg 3 holds the dump against a fresh libyaml
+             * run, so a moved byte is a declined claim. */
+            size_t len = strlen(ldump);
+            size_t step = len / 8;
+            if (step == 0) {
+                step = 1;
+            }
+            for (size_t pos = 0; pos < len; pos += step) {
+                char* copy = strdup(ldump);
+                if (copy == NULL) {
+                    continue;
+                }
+                copy[pos] = (char)(copy[pos] ^ 0x01);
+                if (yd_r442_alias_props_law(buf, n, ydump, copy) != 0) {
+                    fprintf(stderr, "family-classify: FAIL %s r442 tamper-flip l@%zu\n", namep[s],
+                            pos);
+                    fails++;
+                } else {
+                    r442_tamper_declined++;
+                }
+                memmove(copy + pos, copy + pos + 1, len - pos);
+                if (yd_r442_alias_props_law(buf, n, ydump, copy) != 0) {
+                    fprintf(stderr, "family-classify: FAIL %s r442 tamper-del l@%zu\n", namep[s],
+                            pos);
+                    fails++;
+                } else {
+                    r442_tamper_declined++;
+                }
+                copy[pos] = '\0';
+                if (yd_r442_alias_props_law(buf, n, ydump, copy) != 0) {
+                    fprintf(stderr, "family-classify: FAIL %s r442 tamper-cut l@%zu\n", namep[s],
+                            pos);
+                    fails++;
+                } else {
+                    r442_tamper_declined++;
+                }
+                free(copy);
             }
         }
 
@@ -29594,6 +29864,10 @@ static int fc_selftest_dir(const char* dir) {
            "(%ld differing, 0 waived), %d failures\n",
            waiver_seeds, waiver_tamper, waiver_tamper_tol, waiver_mutants, waiver_mutant_waived,
            waiver_neg, waiver_neg_differs, fails);
+    printf("family-classify: r442: %ld props-before-alias splits claimed (yeptris rejects by "
+           "1.2.2 7.1 [104], libyaml accepts; issue #1905), %ld libyaml-dump tamper cases "
+           "declined\n",
+           r442_seeds, r442_tamper_declined);
     if (tamper_cases < 100) {
         fprintf(stderr,
                 "family-classify: the tamper battery is too small "
@@ -29609,6 +29883,12 @@ static int fc_selftest_dir(const char* dir) {
     if (waiver_neg == 0) {
         fprintf(stderr, "family-classify: no waiver-neg-* controls: the r386 "
                         "ledgered-waiver firewall needs its negative corpus\n");
+        fails++;
+    }
+    if (r442_seeds == 0) {
+        fprintf(stderr, "family-classify: no 7.1 [104] props-before-alias split among the soup "
+                        "seeds: the r442 arm (issue #1905) needs its positive corpus -- did "
+                        "flow-qsoup-anchor-blank-alias-r355{,-artifact} move verdict again?\n");
         fails++;
     }
     return fails ? 1 : 0;
