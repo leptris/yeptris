@@ -13669,6 +13669,135 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/flow-json-key-adjacent-r434-control-empty-val.bin
     )
 
+    # r439 (no issue of its own -- the staged r437 item 0 and the r440 item 6):
+    # the ANCHOR-COLON comparator class, carried behind the r428 arm
+    # (yd_r428_flow_alias_cut_divergence) on its two new seats. Comparator
+    # carry, no engine change (`git diff --stat origin/main -- src test/unit
+    # test/port` is empty).
+    #
+    # WHY THIS ROUND: the class reddened the nightly's `fuzz_diff` leg THREE
+    # consecutive runs, each in a NEW shape -- 49158198985 (headSha VERIFIED
+    # 7a8473d9 = the r437 merge), 49161188663 and 49173122447 (headSha
+    # VERIFIED 425dc019 = the r440 merge). Each red is noise that costs the
+    # nightly its signal.
+    #
+    # THE SPEC VERDICT (settled from the fetched 1.2.2 text, never memory):
+    # [101] c-ns-anchor-property ::= c-anchor ns-anchor-name, [103]
+    # ns-anchor-name ::= ns-anchor-char+, [102] ns-anchor-char ::=
+    # ns-char - c-flow-indicator, [23] c-flow-indicator ::= `,` `[` `]` `{`
+    # `}` -- with the prose "Anchor names must not contain the "[", "]", "{",
+    # "}" and "," characters" -- and [104] c-ns-alias-node ::= c-alias
+    # ns-anchor-name. The colon is NOT a flow indicator, so it IS a name byte
+    # and yeptris reads `&ctag:yaml.org` as ONE name; libyaml's scanner.c
+    # scan_anchor IS_ALPHA set ([0-9A-Za-z_-], the 1.1 quirk -- the r142/r157/
+    # r179/r223 law every anchor arm cites) cuts at it. THE ORACLE: libfyaml
+    # 04e0b58 reads yeptris's stream on both floors in BOTH the --yaml-1.2 and
+    # the --yaml-1.1 passes (the r318 dual-consensus bar): `=VAL &a:a :` on
+    # the block floor, `=VAL &a:a :a` on the flow floor.
+    #
+    # THE TWO SEATS (both ZERO claims from all 84 PRE arms, both live
+    # DIFFERs, both claimed by this arm POST):
+    #  THE BLOCK SEAT -- run 49158198985's 72-byte unit, ddmin floor the
+    #  one-minimal 13-byte `- a\n '\n- &a:a` (236 runs). In BLOCK context
+    #  libyaml's fetch_next_token takes ':' as a VALUE token only when a
+    #  blank/break follows, so the glued colon and the tail re-lex as the
+    #  anchored node's own PLAIN VALUE -- ONE line against ONE:
+    #      yeptris   "=VAL : &<A>:<T> "      libyaml  "=VAL : &<A> :<T>"
+    #  and the valued twin (`&<A>:<T> <V>` against `&<A> :<T><S><V>`), which
+    #  is the unit's own second site. The new per-site matcher is
+    #  yd_r439_block_cut_site.
+    #  THE VALUED FLOW SEAT -- run 49173122447's 98-byte unit, ddmin floor
+    #  the one-minimal 11-byte `[*a,&a:a\na]` (179 runs). The cut builds its
+    #  flow PAIR as on r428, but libyaml's pair value carries the tail AND
+    #  yeptris's value behind the separation that ended the name:
+    #      yeptris   "=VAL : &<A>:<T> <V>"
+    #      libyaml   +MAP / "=VAL : &<A> " / "=VAL : <T><S><V>" / -MAP
+    #  The dump carries no separation byte (the renderer joins props and
+    #  value with its own single blank), so yd_r439_tail_sep_eq RE-DERIVES
+    #  it: the tail rendered through the shared escape, then exactly ONE
+    #  rendered blank (a space or the two-byte `\t`), then yeptris's rendered
+    #  value byte-exact. The r428 anchor-pair site keeps its empty-value form
+    #  unchanged (all 21 r428 pins still claim it). THE BATTERY found one more
+    #  spelling on this seat (a seeded mutant of the floor, 12 B
+    #  `[*a,&a:&a\na]`): the cut tail re-lexes as a node that carries its OWN
+    #  anchor, so libyaml's pair value line is `=VAL : &<name> <value>` -- the
+    #  tail law's FOURTH spelling (yd_r428_tail_of form 4; the '&' rides the
+    #  tail, the anchor name pinned nonempty + IS_ALPHA-only because it is
+    #  libyaml's own). Its red-gate ddmin over-reduces onto the plain-tail
+    #  floor, so it rides as a VARIANT pin, not a seat of its own.
+    #
+    # THE GATE widened twice, each measured on this round's own floors (a gate
+    # MISS is a false decline, and the gate's contract is that every
+    # approximation errs toward a PASS -- the dump relation is the firewall):
+    #  (1) the flow requirement is gone (`depth > 0` on the name run): the
+    #      block seat gates at depth 0.
+    #  (2) the QUOTE STATE is gone: the block floor's apostrophe is NOT a
+    #      scalar opener (line 1's plain `a` continues onto line 2 -- the
+    #      issue #718 plain-continuation law), so the byte tracker opened a
+    #      phantom quote, swallowed the anchor and the seat was never reached.
+    #      A quoted `&a:b` reads identically on both engines, so such an input
+    #      never reaches the arms; the WALK declines anything else.
+    # The gate keeps the law that protects both seats: a name run leaving
+    # libyaml's set AT a flow indicator never gates, so an engine that
+    # overshot a `[ ] { } ,` boundary in a name stays RED (the battery's
+    # `neg/block-flowind-*` controls).
+    #
+    # THE TAMPER FIREWALL found one gap in an EXISTING site, now closed:
+    # yd_r428_explicit_key_site computed its anchored orientation's offsets
+    # from the line lengths without pinning the last byte, so a corrupted
+    # line whose trailing blank had been flipped still matched (measured on
+    # the two r408/r409 carried controls, 6 cases). The blank is now pinned on
+    # both lines -- the r428 discipline's own precedent (its indicator law was
+    # a tamper find too).
+    #
+    # THE WALK is unchanged in kind: byte-equal lines advance both cursors,
+    # each site byte-exact, the kept name nonempty and IS_ALPHA-only, the cut
+    # byte exactly ':', the tail nonempty, per-site cap 16, both dumps
+    # consumed together. The new site is consulted LAST, so no earlier site's
+    # claim moves (measured: all 21 r428 pins and the four carried waiver
+    # controls still claim through their own sites).
+    #
+    # THE MEASUREMENTS: the red-gate AND claim-gate floors land the same
+    # one-minimal (13 B block / 11 B flow; the seat gate's own ddmin found the
+    # 16 B two-site sibling `- b\n &c:g\n- &g:a` and the 11 B tab-valued
+    # `[*e,&a:F\to]`). Batteries 439/1439/2439 (9,546 shapes each: the block
+    # wrappers x names x tails x values, the flow wrappers x the same, the
+    # out-neighbours and 280 seeded mutants): ZERO live DIFFERs. compare-corpus
+    # over the 2,129-file seed list: 0 regressions, newly claimed = exactly the
+    # pins. ONE claim MOVE, documented and correct: the 13-byte
+    # waiver-neg-anchor-cut-compose-r410.bin (`::<PS> &k:$<PS>` -- the anchor
+    # cut with PS terminators; its dumps carry NO fold delta) is now claimed by
+    # THIS arm rather than the r430 orchestrator, which is consulted later --
+    # an earlier arm's claim grew and none was lost. The 8 CONTROL pins pin the
+    # other side of that law: the simple shapes (`k: &a:b v`, `- &a:b<TAB>c`,
+    # `[&a:b v]`, `[&a:b v] : x`) stay with yd_anchor_name_charset_divergence
+    # and yd_flow_anchor_colon_divergence, which are consulted FIRST.
+    add_test(
+        NAME fuzz-diff-r439-anchor-colon-seats
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-block-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-block-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-block-seats.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-seat.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-anchored-tail.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r439-anchor-colon-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-block-valued.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-block-map-value.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-block-tab-val.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-block-multidoc.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-tab-val.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-fold-val.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-map-value.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/anchor-colon-r439-flow-block-key.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/waiver-neg-anchor-cut-compose-r410.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)

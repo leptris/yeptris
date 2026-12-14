@@ -1,0 +1,6 @@
+- &a
+- b
+-
+  &ctag:yaml.org
+-
+  &ctag:yaml.org$2002:binar$2002:binary a
