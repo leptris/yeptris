@@ -623,7 +623,6 @@ reject:
 #define LNUM_RUN                                                                                   \
     do {                                                                                           \
         size_t ks_ = k;                                                                            \
-        lk_n_ = 0; /* no loaded terminator until the window finds one */                           \
         while (k + 8 <= len) {                                                                     \
             uint64_t w_;                                                                           \
             memcpy(&w_, p + k, 8);                                                                 \
@@ -632,12 +631,7 @@ reject:
                 (((w_ | 0x8080808080808080ull) - 0xB0B0B0B0B0B0B0B0ull) & 0x8080808080808080ull) | \
                 (w_ & 0x8080808080808080ull);                                                      \
             if (nd_ != 0) {                                                                        \
-                size_t o_ = (size_t)yep_ctz64(nd_) >> 3;                                           \
-                k += o_;                                                                           \
-                /* the same-word lookahead: the first non-digit and the                            \
-                 * bytes after it are in the loaded word */                                        \
-                lk_n_ = 8 - (int)o_;                                                               \
-                lk_t_ = w_ >> (o_ << 3);                                                           \
+                k += (size_t)yep_ctz64(nd_) >> 3;                                                  \
                 break;                                                                             \
             }                                                                                      \
             k += 8;                                                                                \
@@ -815,25 +809,6 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
      * tab-memchr pre-passes: same routing by construction, zero scans
      * before the walk. */
     int cl = clean_only;
-    /* the same-word lookahead: the bytes from the just-settled token's end
-     * on, when they sit inside the word its scan already loaded (lk_n_ =
-     * how many are loaded; 0 = none). Every consumer zeroes it after
-     * reading, and every value dispatch zeroes it on entry. */
-    uint64_t lk_t_ = 0;
-    int lk_n_ = 0;
-    char c = 0;
-#define LK_SKIP_WS() /* advance over whitespace already in hand (no reload) */                     \
-    do {                                                                                           \
-        while (lk_n_ > 0) {                                                                        \
-            uint64_t b_ = lk_t_ & 0xFFu;                                                           \
-            if (b_ != ' ' && b_ != '\n' && b_ != '\r' && (cl || b_ != '\t')) {                     \
-                break;                                                                             \
-            }                                                                                      \
-            lk_t_ >>= 8;                                                                           \
-            lk_n_--;                                                                               \
-            i++;                                                                                   \
-        }                                                                                          \
-    } while (0)
     if (top_kind) {
         goto lmap1;
     }
@@ -886,12 +861,8 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
     do {                                                                                           \
         uint32_t lo_ = open_at[depth - 1];                                                         \
         recs[count] = ((uint64_t)lo_ << 32) | ((uint64_t)0 << 8) | YEP_T_CLOSE;                    \
-        /* the OPEN record is rebuilt from the popped frame's kind: the old                        \
-         * read-modify-write loaded a record written many tokens ago (off                          \
-         * the close's critical path only by luck in a large container)                            \
-         */                                                                                        \
-        recs[lo_] = ((uint64_t)(uint32_t)count << 32) |                                            \
-                    (uint64_t)(kind[depth - 1] ? YEP_T_MAP_OPEN : YEP_T_SEQ_OPEN);                 \
+        recs[lo_] =                                                                                \
+            (recs[lo_] & ~(uint64_t)0xFFFFFFFF00000000u) | ((uint64_t)(uint32_t)count << 32);      \
         count++;                                                                                   \
         i++;                                                                                       \
         depth--;                                                                                   \
@@ -918,12 +889,6 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
  * owns a correct fallback: parse_json's eager DOM build, the lenient
  * face's columns route, the flow classifier's general kernel. */
 #define YEP_REC_SPAN_MAX 0x1000000u
-/* the lookahead's first byte continues a number run (the general loop) */
-#ifndef YEP_LK_NUMCH
-#define YEP_LK_NUMCH(t_)                                                                           \
-    ((t_ & 0xFFu) == '-' || (t_ & 0xFFu) == '+' || (t_ & 0xFFu) == '.' || (t_ & 0xFFu) == 'e' ||   \
-     (t_ & 0xFFu) == 'E')
-#endif
 
 #define LSTR_SCAN(after)                                                                           \
     do {                                                                                           \
@@ -938,10 +903,7 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
             uint64_t c0_ = (w_ - 0x2020202020202020ull) & ~w_ & 0x8080808080808080ull;             \
             uint64_t hi_ = cl ? (w_ & 0x8080808080808080ull) : 0;                                  \
             if (qm_ != 0 && ((bm_ | c0_ | hi_) & (qm_ - 1)) == 0) {                                \
-                size_t o_ = (size_t)yep_ctz64(qm_) >> 3;                                           \
-                size_t cl_ = j_ + o_;                                                              \
-                lk_n_ = 7 - (int)o_; /* the bytes after the close are in the word */               \
-                lk_t_ = o_ < 7 ? (w_ >> ((o_ + 1) << 3)) : 0;                                      \
+                size_t cl_ = j_ + (size_t)yep_ctz64(qm_) / 8;                                      \
                 recs[count] = ((uint64_t)((uint32_t)j_) << 32) |                                   \
                               ((uint64_t)((uint32_t)(cl_ - j_)) << 8) | (uint64_t)(YEP_T_STR);     \
                 count++;                                                                           \
@@ -967,10 +929,7 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
                     c0_ = (w_ - 0x2020202020202020ull) & ~w_ & 0x8080808080808080ull;              \
                     hi_ = cl ? (w_ & 0x8080808080808080ull) : 0;                                   \
                     if (qm_ != 0 && ((bm_ | c0_ | hi_) & (qm_ - 1)) == 0) {                        \
-                        size_t o_ = (size_t)yep_ctz64(qm_) >> 3;                                   \
-                        size_t cl_ = b2_ + o_;                                                     \
-                        lk_n_ = 7 - (int)o_;                                                       \
-                        lk_t_ = o_ < 7 ? (w_ >> ((o_ + 1) << 3)) : 0;                              \
+                        size_t cl_ = b2_ + (size_t)yep_ctz64(qm_) / 8;                             \
                         recs[count] = ((uint64_t)((uint32_t)j_) << 32) |                           \
                                       ((uint64_t)((uint32_t)(cl_ - j_)) << 8) |                    \
                                       (uint64_t)(YEP_T_STR);                                       \
@@ -988,7 +947,6 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
             const yep_text_kernels* kk_ = yep_text_active();                                       \
             int esc_ = 0;                                                                          \
             ptrdiff_t r_ = kk_->quote_scan(p + j_, len - j_, '"', &esc_);                          \
-            lk_n_ = 0; /* the settled close is outside the loaded word */                          \
             if (r_ >= 0 && esc_ == 0) {                                                            \
                 size_t cl_ = j_ + (size_t)r_;                                                      \
                 for (size_t b_ = j_; b_ < cl_;) {                                                  \
@@ -1027,7 +985,6 @@ YeptrisStatus yep_tape_walk_lenient_fused(const char* p, size_t len, size_t open
             size_t at_ = i;                                                                        \
             size_t cl_ = 0;                                                                        \
             int esc_ = 0;                                                                          \
-            lk_n_ = 0; /* the kernel's span is not the loaded word's */                            \
             if (!yep_json_string(p, len, &i, &cl_, &esc_)) {                                       \
                 goto lreject;                                                                      \
             }                                                                                      \
@@ -1079,33 +1036,9 @@ lmap: /* a member MUST follow (after ','): JW_KEY — a closer rejects */
         goto lreject;
     }
 lmapkey: { LSTR_SCAN(lmapcolon); }
-lmapcolon: {
-    /* lookahead: the key's close quote and the bytes after it sit in the
-     * word the scan already loaded (keys up to 31 bytes: round 1 and the
-     * inline rounds). When the next byte is the colon, the colon, the
-     * whitespace run after it and the value's first byte are consumed from
-     * the register with no reload (the >1024 simple-key law cannot fire: len <= 31). A tail
-     * exhausted inside the whitespace hands the rest to LWS; any other byte runs the general path
-     * below unchanged. */
-    if (lk_n_ >= 1 && (lk_t_ & 0xFFu) == ':') {
-        lk_t_ >>= 8;
-        lk_n_--;
-        i++;          /* past the colon */
-        LK_SKIP_WS(); /* the value byte, when it is in hand too: the skip
-                       * left the cursor ON it */
-        if (lk_n_ > 0) {
-            c = (char)(lk_t_ & 0xFFu);
-            lk_n_ = 0;
-            goto lmapvalc;
-        }
-        lk_n_ = 0;
-        LWS();
-        goto lmapval;
-    }
-    lk_n_ = 0;
-    /* the key verdict rides the walk: the just-emitted record IS the
-     * key — a >1024-byte candidate pays the char-budget check once
-     * instead of a post-parse full-tape re-walk (#739) */
+lmapcolon: { /* the key verdict rides the walk: the just-emitted record IS the
+              * key — a >1024-byte candidate pays the char-budget check once
+              * instead of a post-parse full-tape re-walk (#739) */
     uint64_t kr_ = recs[count - 1];
     uint32_t kl_ = (uint32_t)(kr_ >> 8) & 0xFFFFFFu;
     if (kl_ + 2u > 1024u && !t->_long_key_known) {
@@ -1135,10 +1068,8 @@ lmapcolon: {
     }
     i++;
     LWS();
-lmapval:
-    c = p[i];
-lmapvalc: {
-    lk_n_ = 0; /* no lookahead carries into a value dispatch */
+lmapval: {
+    char c = p[i];
     if (c == '"') {
         LSTR_SCAN(lmapafter);
     }
@@ -1149,29 +1080,23 @@ lmapvalc: {
          * rescan, 13% of json-doc) runs only for dot/exp spans */
         int digits_only = 1, saw_digit = (c != '-');
         LNUM_RUN;
-        if (lk_n_ == 0 || YEP_LK_NUMCH(lk_t_)) {
-            /* no loaded terminator, or the run continues past a sign,
-             * dot or exponent marker: the classifier loop owns the rest,
-             * and nothing after it is in hand */
-            lk_n_ = 0;
-            while (k < len) {
-                char d = p[k];
-                if ((unsigned)(d - '0') <= 9u) {
-                    k++;
-                    saw_digit = 1;
-                    continue;
-                }
-                /* the flag clears only on a CONSUMED byte: the run's
-                 * terminator (',', '}', ']', whitespace) must leave
-                 * digits_only intact, or every plain integer followed
-                 * by a delimiter falls into the full validator */
-                if (d == '-' || d == '+' || d == '.' || d == 'e' || d == 'E') {
-                    digits_only = 0;
-                    k++;
-                    continue;
-                }
-                break;
+        while (k < len) {
+            char d = p[k];
+            if ((unsigned)(d - '0') <= 9u) {
+                k++;
+                saw_digit = 1;
+                continue;
             }
+            /* the flag clears only on a CONSUMED byte: the run's
+             * terminator (',', '}', ']', whitespace) must leave
+             * digits_only intact, or every plain integer followed
+             * by a delimiter falls into the full validator */
+            if (d == '-' || d == '+' || d == '.' || d == 'e' || d == 'E') {
+                digits_only = 0;
+                k++;
+                continue;
+            }
+            break;
         }
         if (strict_nums) {
             int ok;
@@ -1201,34 +1126,19 @@ lmapvalc: {
         if (i + wl > len) {
             goto lreject;
         }
-        /* one 8-byte load: the word, the boundary byte AND the bytes after
-         * it (the lookahead for the after-dispatch); the 4-byte form only
-         * when the literal ends the input */
-        uint64_t w8_ = 0;
-        int have8_ = i + 8 <= len;
         uint32_t got4;
-        if (have8_) {
-            memcpy(&w8_, p + i, 8);
-            got4 = (uint32_t)w8_;
-        } else {
-            memcpy(&got4, p + i, 4);
-        }
+        memcpy(&got4, p + i, 4);
         if (got4 != (c == 't'   ? 0x65757274u /* "true" */
                      : c == 'n' ? 0x6C6C756Eu /* "null" */
                                 : 0x736C6166u /* "fals" */) ||
-            (c == 'f' && (have8_ ? (char)(w8_ >> 32) : p[i + 4]) != 'e')) {
+            (c == 'f' && p[i + 4] != 'e')) {
             goto lreject;
         }
-        lk_n_ = 0;
         if (i + wl < len) {
-            char z = have8_ ? (char)((w8_ >> (wl << 3)) & 0xFFu) : p[i + wl];
+            char z = p[i + wl];
             if (z != ' ' && z != '\t' && z != '\n' && z != '\r' && z != ',' && z != ']' &&
                 z != '}' && z != ':') {
                 goto lreject;
-            }
-            if (have8_) {
-                lk_t_ = w8_ >> (wl << 3); /* z and what follows it */
-                lk_n_ = 8 - (int)wl;
             }
         }
         recs[count] = ((uint64_t)((uint32_t)i) << 32) | ((uint64_t)((uint32_t)wl) << 8) |
@@ -1249,29 +1159,6 @@ lmapvalc: {
 }
 
 lmapafter:
-    /* the lookahead consumer (strings, numbers and literals all hand the
-     * bytes from the value's end on): the separator and the next key's
-     * quote — or the closer — settle with no reload; anything else
-     * runs the general path below with the cursor where it was */
-    if (lk_n_ != 0) {
-        if ((lk_t_ & 0xFFu) == ',') {
-            lk_t_ >>= 8;
-            lk_n_--;
-            i++; /* past the comma */
-            LK_SKIP_WS();
-            if (lk_n_ > 0 && (lk_t_ & 0xFFu) == '"') {
-                lk_n_ = 0;
-                goto lmapkey;
-            }
-            lk_n_ = 0;
-            goto lmap;
-        }
-        if ((lk_t_ & 0xFFu) == '}') {
-            lk_n_ = 0;
-            LCLOSE();
-        }
-    }
-    lk_n_ = 0;
     /* compact fast path: value ',' key directly — the two LWS hops the
      * general form runs both exit on byte one here */
     if (i < len && p[i] == ',') {
@@ -1301,10 +1188,8 @@ lseq1: /* [] closes here */
 
 lseq: /* a member MUST follow (after ','): JW_VALUE */
     LWS();
-lseqval:
-    c = p[i];
-lseqvalc: {
-    lk_n_ = 0; /* no lookahead carries into a value dispatch */
+lseqval: {
+    char c = p[i];
     if (c == '"') {
         LSTR_SCAN(lseqafter);
     }
@@ -1312,26 +1197,20 @@ lseqvalc: {
         size_t k = i + 1;
         int digits_only = 1, saw_digit = (c != '-');
         LNUM_RUN;
-        if (lk_n_ == 0 || YEP_LK_NUMCH(lk_t_)) {
-            /* no loaded terminator, or the run continues past a sign,
-             * dot or exponent marker: the classifier loop owns the rest,
-             * and nothing after it is in hand */
-            lk_n_ = 0;
-            while (k < len) {
-                char d = p[k];
-                if ((unsigned)(d - '0') <= 9u) {
-                    k++;
-                    saw_digit = 1;
-                    continue;
-                }
-                /* consumed-only clearing: see the map arm's comment */
-                if (d == '-' || d == '+' || d == '.' || d == 'e' || d == 'E') {
-                    digits_only = 0;
-                    k++;
-                    continue;
-                }
-                break;
+        while (k < len) {
+            char d = p[k];
+            if ((unsigned)(d - '0') <= 9u) {
+                k++;
+                saw_digit = 1;
+                continue;
             }
+            /* consumed-only clearing: see the map arm's comment */
+            if (d == '-' || d == '+' || d == '.' || d == 'e' || d == 'E') {
+                digits_only = 0;
+                k++;
+                continue;
+            }
+            break;
         }
         if (strict_nums) {
             int ok;
@@ -1361,34 +1240,19 @@ lseqvalc: {
         if (i + wl > len) {
             goto lreject;
         }
-        /* one 8-byte load: the word, the boundary byte AND the bytes after
-         * it (the lookahead for the after-dispatch); the 4-byte form only
-         * when the literal ends the input */
-        uint64_t w8_ = 0;
-        int have8_ = i + 8 <= len;
         uint32_t got4;
-        if (have8_) {
-            memcpy(&w8_, p + i, 8);
-            got4 = (uint32_t)w8_;
-        } else {
-            memcpy(&got4, p + i, 4);
-        }
+        memcpy(&got4, p + i, 4);
         if (got4 != (c == 't'   ? 0x65757274u /* "true" */
                      : c == 'n' ? 0x6C6C756Eu /* "null" */
                                 : 0x736C6166u /* "fals" */) ||
-            (c == 'f' && (have8_ ? (char)(w8_ >> 32) : p[i + 4]) != 'e')) {
+            (c == 'f' && p[i + 4] != 'e')) {
             goto lreject;
         }
-        lk_n_ = 0;
         if (i + wl < len) {
-            char z = have8_ ? (char)((w8_ >> (wl << 3)) & 0xFFu) : p[i + wl];
+            char z = p[i + wl];
             if (z != ' ' && z != '\t' && z != '\n' && z != '\r' && z != ',' && z != ']' &&
                 z != '}' && z != ':') {
                 goto lreject;
-            }
-            if (have8_) {
-                lk_t_ = w8_ >> (wl << 3); /* z and what follows it */
-                lk_n_ = 8 - (int)wl;
             }
         }
         recs[count] = ((uint64_t)((uint32_t)i) << 32) | ((uint64_t)((uint32_t)wl) << 8) |
@@ -1409,28 +1273,6 @@ lseqvalc: {
 }
 
 lseqafter:
-    /* the lookahead consumer (see lmapafter): ',' plus the next value's
-     * first byte dispatches it directly; the closer pops */
-    if (lk_n_ != 0) {
-        if ((lk_t_ & 0xFFu) == ',') {
-            lk_t_ >>= 8;
-            lk_n_--;
-            i++;          /* past the comma */
-            LK_SKIP_WS(); /* the cursor sits on the first non-ws byte */
-            if (lk_n_ > 0) {
-                c = (char)(lk_t_ & 0xFFu);
-                lk_n_ = 0;
-                goto lseqvalc;
-            }
-            lk_n_ = 0;
-            goto lseq;
-        }
-        if ((lk_t_ & 0xFFu) == ']') {
-            lk_n_ = 0;
-            LCLOSE();
-        }
-    }
-    lk_n_ = 0;
     /* compact fast path: value ',' value directly — both LWS hops exit
      * on byte one here */
     if (i < len && p[i] == ',') {
@@ -1455,7 +1297,6 @@ lseqafter:
 
 ldone:
 #undef LWS
-#undef LK_SKIP_WS
 #undef LNUM_RUN
 #undef LPUSH
 #undef LCLOSE
@@ -1526,7 +1367,6 @@ loverflow:
 #define LNUM_RUN                                                                                   \
     do {                                                                                           \
         size_t ks_ = k;                                                                            \
-        lk_n_ = 0; /* no loaded terminator until the window finds one */                           \
         while (k + 8 <= len) {                                                                     \
             uint64_t w_;                                                                           \
             memcpy(&w_, p + k, 8);                                                                 \
@@ -1535,12 +1375,7 @@ loverflow:
                 (((w_ | 0x8080808080808080ull) - 0xB0B0B0B0B0B0B0B0ull) & 0x8080808080808080ull) | \
                 (w_ & 0x8080808080808080ull);                                                      \
             if (nd_ != 0) {                                                                        \
-                size_t o_ = (size_t)yep_ctz64(nd_) >> 3;                                           \
-                k += o_;                                                                           \
-                /* the same-word lookahead: the first non-digit and the                            \
-                 * bytes after it are in the loaded word */                                        \
-                lk_n_ = 8 - (int)o_;                                                               \
-                lk_t_ = w_ >> (o_ << 3);                                                           \
+                k += (size_t)yep_ctz64(nd_) >> 3;                                                  \
                 break;                                                                             \
             }                                                                                      \
             k += 8;                                                                                \
@@ -1604,25 +1439,6 @@ static YeptrisStatus yep_tape_walk_columns_fused(const char* p, size_t len, size
      * records are the same (kind, content offset, raw length) whatever
      * the content bytes are, so the two routes agree by construction. */
     int cl = clean_only;
-    /* the same-word lookahead: the bytes from the just-settled token's end
-     * on, when they sit inside the word its scan already loaded (lk_n_ =
-     * how many are loaded; 0 = none). Every consumer zeroes it after
-     * reading, and every value dispatch zeroes it on entry. */
-    uint64_t lk_t_ = 0;
-    int lk_n_ = 0;
-    char c = 0;
-#define LK_SKIP_WS() /* advance over whitespace already in hand (no reload) */                     \
-    do {                                                                                           \
-        while (lk_n_ > 0) {                                                                        \
-            uint64_t b_ = lk_t_ & 0xFFu;                                                           \
-            if (b_ != ' ' && b_ != '\n' && b_ != '\r' && (cl || b_ != '\t')) {                     \
-                break;                                                                             \
-            }                                                                                      \
-            lk_t_ >>= 8;                                                                           \
-            lk_n_--;                                                                               \
-            i++;                                                                                   \
-        }                                                                                          \
-    } while (0)
     if (top_kind) {
         goto lmap1;
     }
@@ -1722,10 +1538,7 @@ static YeptrisStatus yep_tape_walk_columns_fused(const char* p, size_t len, size
             uint64_t c0_ = (w_ - 0x2020202020202020ull) & ~w_ & 0x8080808080808080ull;             \
             uint64_t hi_ = cl ? (w_ & 0x8080808080808080ull) : 0;                                  \
             if (qm_ != 0 && ((bm_ | c0_ | hi_) & (qm_ - 1)) == 0) {                                \
-                size_t o_ = (size_t)yep_ctz64(qm_) >> 3;                                           \
-                size_t cl_ = j_ + o_;                                                              \
-                lk_n_ = 7 - (int)o_; /* the bytes after the close are in the word */               \
-                lk_t_ = o_ < 7 ? (w_ >> ((o_ + 1) << 3)) : 0;                                      \
+                size_t cl_ = j_ + (size_t)yep_ctz64(qm_) / 8;                                      \
                 kinds[count] = (uint8_t)YEP_T_STR;                                                 \
                 offs[count] = (uint32_t)(j_);                                                      \
                 lens[count] = (uint32_t)((cl_ - j_));                                              \
@@ -1752,10 +1565,7 @@ static YeptrisStatus yep_tape_walk_columns_fused(const char* p, size_t len, size
                     c0_ = (w_ - 0x2020202020202020ull) & ~w_ & 0x8080808080808080ull;              \
                     hi_ = cl ? (w_ & 0x8080808080808080ull) : 0;                                   \
                     if (qm_ != 0 && ((bm_ | c0_ | hi_) & (qm_ - 1)) == 0) {                        \
-                        size_t o_ = (size_t)yep_ctz64(qm_) >> 3;                                   \
-                        size_t cl_ = b2_ + o_;                                                     \
-                        lk_n_ = 7 - (int)o_;                                                       \
-                        lk_t_ = o_ < 7 ? (w_ >> ((o_ + 1) << 3)) : 0;                              \
+                        size_t cl_ = b2_ + (size_t)yep_ctz64(qm_) / 8;                             \
                         kinds[count] = (uint8_t)YEP_T_STR;                                         \
                         offs[count] = (uint32_t)(j_);                                              \
                         lens[count] = (uint32_t)((cl_ - j_));                                      \
@@ -1773,7 +1583,6 @@ static YeptrisStatus yep_tape_walk_columns_fused(const char* p, size_t len, size
             const yep_text_kernels* kk_ = yep_text_active();                                       \
             int esc_ = 0;                                                                          \
             ptrdiff_t r_ = kk_->quote_scan(p + j_, len - j_, '"', &esc_);                          \
-            lk_n_ = 0; /* the settled close is outside the loaded word */                          \
             if (r_ >= 0 && esc_ == 0) {                                                            \
                 size_t cl_ = j_ + (size_t)r_;                                                      \
                 size_t hb_ = 0; /* the content's first high byte (0 = none) */                     \
@@ -1824,7 +1633,6 @@ static YeptrisStatus yep_tape_walk_columns_fused(const char* p, size_t len, size
             size_t at_ = i;                                                                        \
             size_t cl_ = 0;                                                                        \
             int esc_ = 0;                                                                          \
-            lk_n_ = 0; /* the kernel's span is not the loaded word's */                            \
             if (!yep_json_string(p, len, &i, &cl_, &esc_)) {                                       \
                 goto lreject;                                                                      \
             }                                                                                      \
@@ -1871,29 +1679,6 @@ lmap: /* a member MUST follow (after ','): JW_KEY — a closer rejects */
     }
 lmapkey: { LSTR_SCAN(lmapcolon); }
 lmapcolon:
-    /* lookahead: the key's close quote and the bytes after it sit in the
-     * word the scan already loaded (keys up to 31 bytes: round 1 and the
-     * inline rounds). When the next byte is the colon, the colon, the
-     * whitespace run after it and the value's first byte are consumed from
-     * the register with no reload (strict JSON has no key-length law). A
-     * tail exhausted inside the whitespace hands the rest to LWS; any other
-     * byte runs the general path below unchanged. */
-    if (lk_n_ >= 1 && (lk_t_ & 0xFFu) == ':') {
-        lk_t_ >>= 8;
-        lk_n_--;
-        i++;          /* past the colon */
-        LK_SKIP_WS(); /* the value byte, when it is in hand too: the skip
-                       * left the cursor ON it */
-        if (lk_n_ > 0) {
-            c = (char)(lk_t_ & 0xFFu);
-            lk_n_ = 0;
-            goto lmapvalc;
-        }
-        lk_n_ = 0;
-        LWS();
-        goto lmapval;
-    }
-    lk_n_ = 0;
     if (i < len && p[i] == ':') {
         i++;
         /* compact fast path: the value byte follows the colon with no
@@ -1914,10 +1699,8 @@ lmapcolon:
     }
     i++;
     LWS();
-lmapval:
-    c = p[i];
-lmapvalc: {
-    lk_n_ = 0; /* no lookahead carries into a value dispatch */
+lmapval: {
+    char c = p[i];
     if (c == '"') {
         LSTR_SCAN(lmapafter);
     }
@@ -1972,34 +1755,19 @@ lmapvalc: {
         if (i + wl > len) {
             goto lreject;
         }
-        /* one 8-byte load: the word, the boundary byte AND the bytes after
-         * it (the lookahead for the after-dispatch); the 4-byte form only
-         * when the literal ends the input */
-        uint64_t w8_ = 0;
-        int have8_ = i + 8 <= len;
         uint32_t got4;
-        if (have8_) {
-            memcpy(&w8_, p + i, 8);
-            got4 = (uint32_t)w8_;
-        } else {
-            memcpy(&got4, p + i, 4);
-        }
+        memcpy(&got4, p + i, 4);
         if (got4 != (c == 't'   ? 0x65757274u /* "true" */
                      : c == 'n' ? 0x6C6C756Eu /* "null" */
                                 : 0x736C6166u /* "fals" */) ||
-            (c == 'f' && (have8_ ? (char)(w8_ >> 32) : p[i + 4]) != 'e')) {
+            (c == 'f' && p[i + 4] != 'e')) {
             goto lreject;
         }
-        lk_n_ = 0;
         if (i + wl < len) {
-            char z = have8_ ? (char)((w8_ >> (wl << 3)) & 0xFFu) : p[i + wl];
+            char z = p[i + wl];
             if (z != ' ' && z != '\t' && z != '\n' && z != '\r' && z != ',' && z != ']' &&
                 z != '}' && z != ':') {
                 goto lreject;
-            }
-            if (have8_) {
-                lk_t_ = w8_ >> (wl << 3); /* z and what follows it */
-                lk_n_ = 8 - (int)wl;
             }
         }
         kinds[count] = c == 'n' ? (uint8_t)YEP_T_NULL
@@ -2022,29 +1790,6 @@ lmapvalc: {
 }
 
 lmapafter:
-    /* the lookahead consumer (strings, numbers and literals all hand the
-     * bytes from the value's end on): the separator and the next key's
-     * quote — or the closer — settle with no reload; anything else
-     * runs the general path below with the cursor where it was */
-    if (lk_n_ != 0) {
-        if ((lk_t_ & 0xFFu) == ',') {
-            lk_t_ >>= 8;
-            lk_n_--;
-            i++; /* past the comma */
-            LK_SKIP_WS();
-            if (lk_n_ > 0 && (lk_t_ & 0xFFu) == '"') {
-                lk_n_ = 0;
-                goto lmapkey;
-            }
-            lk_n_ = 0;
-            goto lmap;
-        }
-        if ((lk_t_ & 0xFFu) == '}') {
-            lk_n_ = 0;
-            LCLOSE();
-        }
-    }
-    lk_n_ = 0;
     /* compact fast path: value ',' key directly — the two LWS hops the
      * general form runs both exit on byte one here */
     if (i < len && p[i] == ',') {
@@ -2074,10 +1819,8 @@ lseq1: /* [] closes here */
 
 lseq: /* a member MUST follow (after ','): JW_VALUE */
     LWS();
-lseqval:
-    c = p[i];
-lseqvalc: {
-    lk_n_ = 0; /* no lookahead carries into a value dispatch */
+lseqval: {
+    char c = p[i];
     if (c == '"') {
         LSTR_SCAN(lseqafter);
     }
@@ -2126,34 +1869,19 @@ lseqvalc: {
         if (i + wl > len) {
             goto lreject;
         }
-        /* one 8-byte load: the word, the boundary byte AND the bytes after
-         * it (the lookahead for the after-dispatch); the 4-byte form only
-         * when the literal ends the input */
-        uint64_t w8_ = 0;
-        int have8_ = i + 8 <= len;
         uint32_t got4;
-        if (have8_) {
-            memcpy(&w8_, p + i, 8);
-            got4 = (uint32_t)w8_;
-        } else {
-            memcpy(&got4, p + i, 4);
-        }
+        memcpy(&got4, p + i, 4);
         if (got4 != (c == 't'   ? 0x65757274u /* "true" */
                      : c == 'n' ? 0x6C6C756Eu /* "null" */
                                 : 0x736C6166u /* "fals" */) ||
-            (c == 'f' && (have8_ ? (char)(w8_ >> 32) : p[i + 4]) != 'e')) {
+            (c == 'f' && p[i + 4] != 'e')) {
             goto lreject;
         }
-        lk_n_ = 0;
         if (i + wl < len) {
-            char z = have8_ ? (char)((w8_ >> (wl << 3)) & 0xFFu) : p[i + wl];
+            char z = p[i + wl];
             if (z != ' ' && z != '\t' && z != '\n' && z != '\r' && z != ',' && z != ']' &&
                 z != '}' && z != ':') {
                 goto lreject;
-            }
-            if (have8_) {
-                lk_t_ = w8_ >> (wl << 3); /* z and what follows it */
-                lk_n_ = 8 - (int)wl;
             }
         }
         kinds[count] = c == 'n' ? (uint8_t)YEP_T_NULL
@@ -2176,28 +1904,6 @@ lseqvalc: {
 }
 
 lseqafter:
-    /* the lookahead consumer (see lmapafter): ',' plus the next value's
-     * first byte dispatches it directly; the closer pops */
-    if (lk_n_ != 0) {
-        if ((lk_t_ & 0xFFu) == ',') {
-            lk_t_ >>= 8;
-            lk_n_--;
-            i++;          /* past the comma */
-            LK_SKIP_WS(); /* the cursor sits on the first non-ws byte */
-            if (lk_n_ > 0) {
-                c = (char)(lk_t_ & 0xFFu);
-                lk_n_ = 0;
-                goto lseqvalc;
-            }
-            lk_n_ = 0;
-            goto lseq;
-        }
-        if ((lk_t_ & 0xFFu) == ']') {
-            lk_n_ = 0;
-            LCLOSE();
-        }
-    }
-    lk_n_ = 0;
     /* compact fast path: value ',' value directly — both LWS hops exit
      * on byte one here */
     if (i < len && p[i] == ',') {
@@ -2222,7 +1928,6 @@ lseqafter:
 
 ldone:
 #undef LWS
-#undef LK_SKIP_WS
 #undef LNUM_RUN
 #undef LPUSH
 #undef LCLOSE
