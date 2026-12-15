@@ -26439,6 +26439,22 @@ static int yd_r426_quoted_lsps_empty_line_divergence(const uint8_t* data, size_t
  *     measured on this arm: `#<NEL>.: '<PS><TAB>'` is a live DIFFER with
  *     zero claimants on the parent (both engines end the comment at the
  *     NEL) and rides the identical rewrite.
+ *  4. THE r446 TRACKER COMPLETION (issue #1917: nightly fuzz_diff run
+ *     49511580960, merge SHA e2f6ac30, 512 B artifact
+ *     crash-f193362399ac2aeff60e504dd5e9872f6943007a; same-gate ddmin
+ *     floor 11 B `.{': '<PS><TAB>'`, 87 runs, one-minimal). Item 1's law
+ *     read "flow punctuation only INSIDE a flow collection (`,[]{}`)" but
+ *     the code cleared the plain run on `{`/`[`/`}`/`]` at ANY depth (only
+ *     `,` was gated on the flow depth). The block-context plain key `.{'`
+ *     -- 1.2.2 [128] ns-plain-safe-out ::= ns-char, the bracket is
+ *     content mid-run -- therefore armed a phantom flow state, the key's
+ *     own `'` opened a phantom quote that closed on the value's real
+ *     opener, and the quoted value's site was never tracked (ZERO
+ *     claims from the chain, measured PRE). The four bytes now take the
+ *     comma's rule: content when `flow == 0 && plain`. The 512 B
+ *     artifact's giant `[{""[...` plain key and its `[`/`"`-span twins
+ *     classify through the same rungs; the byte-exact firewall is
+ *     unchanged.
  *
  * THE TWO-RUNG LADDER -- one arm, two rewrites, the SAME byte-exact
  * firewall on both (ldump(original) == ydump(rewrite) == ldump(rewrite):
@@ -26620,13 +26636,22 @@ static int yd_r427_find_sites(const uint8_t* data, size_t size, yd_r427_site* si
             continue;
         }
         if (c == '{' || c == '[') {
-            flow++;
-            plain = 0;
-        } else if (c == '}' || c == ']') {
-            if (flow > 0) {
-                flow--;
+            /* flow punctuation only INSIDE a flow collection; at depth 0
+             * a glued bracket inside a plain run is plain content
+             * (1.2.2 [128] ns-plain-safe-out ::= ns-char -- the r446
+             * correction, issue #1917: `.{'` is ONE block plain key, so
+             * the bracket must not arm a phantom flow state) */
+            if (!(flow == 0 && plain)) {
+                flow++;
+                plain = 0;
             }
-            plain = 0;
+        } else if (c == '}' || c == ']') {
+            if (!(flow == 0 && plain)) {
+                if (flow > 0) {
+                    flow--;
+                }
+                plain = 0;
+            }
         } else if (c == ',') {
             /* flow punctuation only INSIDE a flow collection; at depth 0
              * a comma is plain text (it opens no run either) */
@@ -26782,13 +26807,17 @@ static int yd_r427_build(const uint8_t* data, size_t size, const yd_r427_site* s
             continue;
         }
         if (c == '{' || c == '[') {
-            flow++;
-            plain = 0;
-        } else if (c == '}' || c == ']') {
-            if (flow > 0) {
-                flow--;
+            if (!(flow == 0 && plain)) {
+                flow++;
+                plain = 0;
             }
-            plain = 0;
+        } else if (c == '}' || c == ']') {
+            if (!(flow == 0 && plain)) {
+                if (flow > 0) {
+                    flow--;
+                }
+                plain = 0;
+            }
         } else if (c == ',') {
             if (flow > 0) {
                 plain = 0;
