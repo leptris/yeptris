@@ -13908,6 +13908,80 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-control-block.bin
     )
 
+    # r446 (issue #1917): nightly fuzz_diff run 49511580960 (merge SHA
+    # e2f6ac30, the #1916 merge) DIFFERed on the 512-byte artifact
+    # crash-f193362399ac2aeff60e504dd5e9872f6943007a, whose last line is
+    # `: '<PS><TAB>'` inside a giant flow soup. Comparator carry, no engine
+    # change (`git diff --stat origin/main -- src test/unit test/port` is
+    # empty). The same-gate ddmin floor is the one-minimal 11 bytes
+    # `.{': '<PS><TAB>'` (87 runs; the dumps' key `.{'` is byte-equal on
+    # both engines, the ONE value line reads yeptris `=VAL : <PS>\t`
+    # against libyaml `=VAL : <PS>`).
+    #
+    # THE SPEC VERDICT (settled from the fetched 1.2.2 text, never memory):
+    # [1] c-printable includes x09 (Tab) and [xA0-xD7FF] (U+2029), and
+    # [2] nb-json ::= x09 | [x20-x10FFFF] admits both; 5.4 [26] b-char ::=
+    # b-line-feed | b-carriage-return with the prose "these include the
+    # non-ASCII line breaks: next line (x85), line separator (x2028) and
+    # paragraph separator (x2029) ... YAML treats them as non-break
+    # characters as of version 1.2" (and [28] b-break is CR/LF/CRLF only),
+    # so U+2029 is NOT a break and the single-quoted scalar never folds;
+    # 7.3.2 [118] nb-single-char takes nb-json minus the quote, [119]
+    # ns-single-char excludes s-white, and Example 7.9 keeps the trailing
+    # space before the quote (`'→3rd non-empty·'` -> `"3rd non-empty "`),
+    # so the trailing TAB is content: yeptris's `<PS><TAB>` is right.
+    # libyaml's 1.1 class reads it the other way: yaml_private.h
+    # IS_BREAK_AT includes NEL/LS/PS; scanner.c READ_LINE copies a raw
+    # LS|PS verbatim (`LS|PS -> LS|PS`); scan_flow_scalar's blank/break
+    # loop sets leading_blanks on the PS, SKIPs the following TAB, and
+    # joins the leading_break verbatim because its first byte (0xE2) is
+    # not '\n' -- libyaml's scalar is `<PS>`, the TAB dropped.
+    #
+    # THE CARRIER: the standing r427 family arm (yd_r427_quoted_lsps_
+    # family_divergence) already carries the same `<PS><TAB>` body through
+    # its two rungs, but its "corrected tracker" applied its own stated law
+    # ("flow punctuation only INSIDE a flow collection (`,[]{}`)") to the
+    # comma alone: the four bracket bytes reset the plain run at depth 0
+    # too, so the block-context plain key `.{'` (1.2.2 [128]
+    # ns-plain-safe-out ::= ns-char -- the bracket is content mid-run)
+    # armed a phantom flow state and the key's own `'` opened a phantom
+    # quote that hid the real value span. ZERO claims from the chain PRE.
+    # The tracker now gives `{`/`[`/`}`/`]` the comma's depth-0 rule in both
+    # the finder and the builder; the byte-exact firewall (ldump(orig) ==
+    # ldump(rewrite) == ydump(rewrite)) is unchanged.
+    #
+    # THE PINS (measured PRE red / POST claimed unless noted; the controls
+    # pass PRE and POST -- they pin that no standing claim moved):
+    #  seats: floor (11 B, the ddmin one-minimal), artifact (the 512 B
+    #    nightly crash), glued-quote (`a{': '<PS><TAB>'`), dq (the
+    #    double-quoted `.{ "}: "<PS><TAB>"` twin), trailer (trailing LF),
+    #    crlead (CR blank lead).
+    #  controls: bracket (`.[': '<PS><TAB>'` -- the r331 `[` charset byte
+    #    keeps its claim), plain (`a: '<PS><TAB>'` -- the standing
+    #    r384/r427 block seat), rewrite (`.{': '<PS>'` -- the landing
+    #    pad), flowclosed (`{A: '<PS><TAB>'}` -- the closed flow face),
+    #    tame (a TAB-only body with no PS is EQUAL).
+    add_test(
+        NAME fuzz-diff-r446-quoted-ps-tab-brace-seats
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-glued-quote.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-dq.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-trailer.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-crlead.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r446-quoted-ps-tab-brace-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-control-bracket.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-control-plain.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-control-rewrite.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-control-flowclosed.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/quoted-exotic-tab-r446-control-tame.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
