@@ -13809,6 +13809,105 @@ add_test(
                 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/waiver-neg-anchor-cut-compose-r410.bin
     )
 
+    # r445 (issue #1915): the nightly fuzz_diff's multi-document tag/anchor
+    # soup (run 49489088985, merge SHA 928db15e) -- a COMPOSITION of two
+    # standing carried divergences, no engine change (`git diff --stat
+    # origin/main -- src test/unit test/port` is empty). The ddmin floor is
+    # the 11-byte `&I:<LF>---<LF>|<CR>#` (103 runs, same-gate = the exact
+    # DIFFER banner; the 1,301 B artifact floors to it).
+    #
+    # THE TWO HALVES, each carried ALONE (measured: both halves' pins pass
+    # PRE and POST):
+    #  1. THE ANCHOR-COLON CUT. `&I:` is ONE anchored node whose name is
+    #     `I:` and whose content is the empty scalar -- 1.2.2 [101]
+    #     c-ns-anchor-property ::= c-anchor ns-anchor-name, [103]
+    #     ns-anchor-name ::= ns-anchor-char+, [102] ns-anchor-char ::=
+    #     ns-char - c-flow-indicator with the prose "Anchor names must not
+    #     contain the "[", "]", "{", "}" and "," characters" (the colon is
+    #     NOT a flow indicator), and [105] e-scalar / [106] e-node ("YAML
+    #     allows the node content to be omitted in many cases"). libyaml's
+    #     scanner.c scan_anchor IS_ALPHA set (the 1.1 quirk, the r142/r157/
+    #     r179/r223/r428/r439 law) cuts the name at the ':' and hands it to
+    #     the VALUE token: `+MAP / =VAL : &I / =VAL : / -MAP`. Carried ALONE
+    #     by the standing anchor arms (the r428/r439 walk; the exact
+    #     one-line-vs-four-line pair).
+    #  2. THE ROOT-BLOCK COL-0 CONTENT LAW. `|<CR>#` is a literal block
+    #     scalar whose header the CR ends; 1.2.2 8.1.1 ("This header is
+    #     followed by a non-content line break with an optional comment" --
+    #     the comment belongs to the HEADER line) and 8.1.1.1 ("If no
+    #     indentation indicator is given, then the content indentation level
+    #     is equal to the number of leading spaces on the first non-empty
+    #     line of the contents" -- here 0, so the column-0 '#' line IS
+    #     content; [171] l-nb-literal-text ::= l-empty* s-indent(n) nb-char+)
+    #     plus 8.1.2 ("Inside literal scalars, all (indented) characters are
+    #     considered to be content"). libyaml's unconditional min-indent-1
+    #     clamp (parser->indent is -1 at a bare root) ends the scalar at the
+    #     first unindented line and reports an empty value -- the ledgered
+    #     W4TN/M7A3/T26H/DWX9/FP8R/DK3J upstream deviation, carried ALONE by
+    #     yd_root_block_content_divergence (the r400 family; the suite pins
+    #     col-0 content, e.g. M7A3 spec example 9.3).
+    #
+    # THE COMPOSITION: each arm claims a whole input through ONE transform,
+    # so the second delta anywhere else leaves its second firewall leg false
+    # -- exactly the r430 composition class (issue #1859). THE PLAN is the
+    # r400 arm's OWN builder (`yd_rootblock_build`, factored out of it this
+    # round): indent every column-0 content line under a root block-scalar
+    # header by one space, which changes no content byte. LEG 1 (purity):
+    # yeptris's whole dump is invariant under the plan (yeptris's block
+    # value is `#\n` before and after). LEG 2 (carry): the chain carries the
+    # rewrite's pair -- libyaml's block side collapses to the documented
+    # breakless-EOF clip residual (`#\n` vs `#`, yd_clip_breakless_
+    # divergence) and the anchor-colon half keeps its standing claim; so the
+    # original divergence is the r400 indent law's delta composed with a
+    # carried law. The plan is consulted LAST in the r430 orchestrator (and
+    # is its only plan when the input has no LS/PS at all), so no measured
+    # r430 claim moves; it is a decline on every shape its two legs do not
+    # derive, and the input gate is its own builder (an input without the
+    # root-block shape declines inside one budget unit).
+    #
+    # THE PINS (all measured PRE red / POST claimed unless noted; the
+    # controls pass PRE and POST -- they pin that the plan steals no
+    # standing claim):
+    #  seats: floor (11 B), artifact (the 1,301 B nightly crash), floor-lf
+    #    (the LF-header twin), floor-crlf (the CRLF-header twin), floor-folded
+    #    (the '>' twin), floor-reversed (the document order reversed),
+    #    floor-dots (a `...` document-end between), floor-indheader (the
+    #    r400 widening's space-indented header).
+    #  controls: half-anchor (`&I:` alone -- the standing anchor arm keeps
+    #    it), half-block / half-block-lf (`---<LF>|<CR>#` and its LF twin --
+    #    yd_root_block_content_divergence keeps them), rewrite (the plan's
+    #    own indent rewrite -- the chain's landing pad), control-anchor
+    #    (`&a:b c` -- the simple shape stays with the earlier arms),
+    #    control-block (`---<LF>|<LF>#c<LF>` -- the simple block shape stays
+    #    with the r400 arm).
+    # THE NEGATIVE FACES (never pins -- the walker aborts on them by
+    #  design): a column-0 NON-'#' body under the block header
+    #  (`|<CR>x`, `|<CR>&x`) is YEPTRIS-ONLY-ACCEPT (the DK3J verdict --
+    #  libyaml rejects), so the DIFFER-only plan is never consulted.
+    add_test(
+        NAME fuzz-diff-r445-rootblock-compose-seats
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-floor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-artifact.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-floor-lf.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-floor-crlf.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-floor-folded.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-floor-reversed.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-floor-dots.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-floor-indheader.bin
+    )
+
+    add_test(
+        NAME fuzz-diff-r445-rootblock-compose-controls
+        COMMAND fuzz_diff
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-half-anchor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-half-block.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-half-block-lf.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-rewrite.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-control-anchor.bin
+                ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse/rootblock-compose-r445-control-block.bin
+    )
+
     add_executable(gen_emitter_golden port/libyaml/gen_emitter_golden.c)
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)

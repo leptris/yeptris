@@ -23002,7 +23002,16 @@ static int yd_input_has_raw_exotic_break(const uint8_t* data, size_t size) {
     return 0;
 }
 
-static int yd_root_block_content_divergence(const uint8_t* data, size_t size) {
+/* THE r400 ARM's OWN TRACKER AND BUILDER, factored out for the r445
+ * composition plan (issue #1915): returns 1 with the indented copy in
+ * *out and *outn when the input has a column-0 content line under a root
+ * block-scalar header (the transform the arm below verifies), 0 with
+ * *out NULL otherwise (no such shape, or the identity). The walk is the
+ * arm's, unchanged -- a plan is a carried arm's own builder (the r430
+ * shape), so nothing is re-implemented. */
+static int yd_rootblock_build(const uint8_t* data, size_t size, char** out, size_t* outn) {
+    *out = NULL;
+    *outn = 0;
     if (size == 0) {
         return 0;
     }
@@ -23145,6 +23154,17 @@ static int yd_root_block_content_divergence(const uint8_t* data, size_t size) {
     }
     if (!changed) {
         free(sub);
+        return 0;
+    }
+    *out = sub;
+    *outn = o;
+    return 1;
+}
+
+static int yd_root_block_content_divergence(const uint8_t* data, size_t size) {
+    char* sub = NULL;
+    size_t o = 0;
+    if (!yd_rootblock_build(data, size, &sub, &o)) {
         return 0;
     }
     char* tdump = NULL;
@@ -28780,6 +28800,36 @@ static int yd_r430_breaknorm_plan(const uint8_t* data, size_t size, const char* 
     return known;
 }
 
+/* ONE ATTEMPT: the r400 ROOT-BLOCK INDENT REBUILD (the yeptris-pure
+ * transform) over the whole input -- the plan that carries the
+ * column-0-content-under-a-root-block-scalar side of a composition
+ * (the r445 round, issue #1915). The builder is the r400 arm's OWN
+ * (`yd_rootblock_build`, factored out of it this round): indent every
+ * column-0 content line under a root block-scalar header by one space,
+ * which changes no content byte -- yeptris's reading is leg 1's
+ * invariant, exactly as the breaknorm rebuild's is. Measured on the
+ * round's floor (`&I:<LF>---<LF>|<CR>#`, 11 B): yeptris's dump is
+ * byte-identical before and after, libyaml's block side collapses to
+ * the documented breakless-EOF clip residual, and the chain carries
+ * the rewrite's pair (the anchor-colon cut's standing claim plus
+ * yd_clip_breakless_divergence) -- so the original divergence is the
+ * r400 indent law's delta composed with a carried law. A rewrite
+ * IDENTICAL to the input is the input (the chain already declined it)
+ * and is skipped by yd_r430_plan. */
+static int yd_r430_rootblock_plan(const uint8_t* data, size_t size, const char* ydump,
+                                  const char* ldump, yd_r430_run* run) {
+    if (run->budget <= 0) {
+        return 0; /* the budget: a decline, never a claim */
+    }
+    run->budget--;
+    char* sub = NULL;
+    size_t subn = 0;
+    int built = yd_rootblock_build(data, size, &sub, &subn);
+    int known = built && yd_r430_plan(data, size, ydump, ldump, sub, subn, 1, run);
+    free(sub);
+    return known;
+}
+
 /* THE PER-DOCUMENT unit: the byte offsets where a stream's documents begin
  * -- offset 0, every column-0 `---` line, and the line after a column-0
  * `...` line (the family's own line model: LF, CR, CRLF, NEL and a raw
@@ -29020,7 +29070,11 @@ static int yd_r430_orchestrate(const uint8_t* data, size_t size, const char* ydu
         }
     }
     if (!has) {
-        return 0;
+        /* no LS/PS anywhere: the only plan that can still carry a
+         * composition is the r445 root-block indent rebuild (its own
+         * builder is its scope -- an input without the shape declines
+         * inside one budget unit). */
+        return yd_r430_rootblock_plan(data, size, ydump, ldump, run);
     }
     int per_site = run->depth == 0;
     /* the whole input: the family's whole-input cuts, the breaknorm rebuild,
@@ -29043,7 +29097,10 @@ static int yd_r430_orchestrate(const uint8_t* data, size_t size, const char* ydu
             return 1; /* the per-document cut */
         }
     }
-    return 0;
+    /* the LS/PS plans all declined: the root-block rebuild is the last
+     * plan (its builder is its own scope, and it runs after every
+     * measured LS/PS plan so no r430 claim moves). */
+    return yd_r430_rootblock_plan(data, size, ydump, ldump, run);
 }
 
 static int yd_r430_composition_divergence(const uint8_t* data, size_t size, const char* ydump,
@@ -29070,9 +29127,10 @@ static void probe_one(const uint8_t* data, size_t size) {
         fprintf(stderr,
                 "fuzz_diff: composition (%s): one carried transform is pure to its "
                 "engine (a quoted-LS/PS family cut to libyaml -- the r427 rungs / the "
-                "r429 escape spelling -- or the breaknorm rebuild to yeptris) and its "
+                "r429 escape spelling -- or the breaknorm rebuild to yeptris -- or the "
+                "r445 root-block indent rebuild to yeptris, issue #1915) and its "
                 "rewrite is carried -- the divergence is that transform's documented "
-                "delta composed with a carried law (issue #1859)\n",
+                "delta composed with a carried law (issues #1859/#1915)\n",
                 probe_id ? probe_id : "libfuzzer");
         known = 1;
     }
