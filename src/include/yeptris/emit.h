@@ -73,6 +73,19 @@ typedef struct yeptris_emit_options {
                              * canonical/JSON keep their fixed forms.
                              * Only read when the caller's struct is
                              * large enough. */
+    int prefer_single_quotes; /* (#203) nonzero: a scalar the default
+                             * routing double-quotes — recorded
+                             * double-quoted, or style-any — takes the
+                             * single-quoted form instead where
+                             * libyaml's single_quoted_allowed law
+                             * permits it (the simple scalar "a: b"
+                             * emits 'a: b'): Psych.dump's quoting
+                             * style for simple scalars. A scalar
+                             * already recorded plain/single/block
+                             * keeps its recorded style; canonical and
+                             * JSON keep their fixed forms. Only read
+                             * when the caller's struct is large
+                             * enough. */
 } yeptris_emit_options;
 
 /* Options-aware entries; opts == NULL selects the fidelity mode
