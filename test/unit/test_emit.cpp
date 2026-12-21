@@ -3326,3 +3326,104 @@ TEST(EmitR441, ASpelledTildeIsNotRewritten) {
     EXPECT_EQ(r.shape, tree_of1894("[{? {} : ~}]"));
     EXPECT_EQ(r.again, r.out);
 }
+
+/* #203: prefer_single_quotes — a scalar the default routing double-quotes
+ * (recorded double-quoted, or style-any) rides the single-quoted form where
+ * libyaml's single_quoted_allowed law permits it (Psych's spelling for a
+ * simple scalar). The default and an older struct size keep today's bytes. */
+TEST(Emit, PreferSingleQuotesOption) {
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse("k: \"a: b\"\n", 10, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    size_t len = 0;
+    char* out = yeptris_serialize(doc, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "k: \"a: b\"\n"); /* default: DQ */
+    free(out);
+
+    yeptris_emit_options opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.size = sizeof(opts);
+    out = yeptris_serialize_ex(doc, &opts, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "k: \"a: b\"\n"); /* field 0: DQ */
+    free(out);
+
+    opts.prefer_single_quotes = 1;
+    out = yeptris_serialize_ex(doc, &opts, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "k: 'a: b'\n"); /* Psych's SQ form */
+    free(out);
+
+    /* size-versioned: a caller whose struct ends before the appended
+     * field keeps the default even with the byte set past its size */
+    yeptris_emit_options old_shape;
+    memset(&old_shape, 0, sizeof(old_shape));
+    old_shape.size = (uint32_t)(offsetof(yeptris_emit_options, prefer_single_quotes));
+    old_shape.prefer_single_quotes = 1;
+    out = yeptris_serialize_ex(doc, &old_shape, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "k: \"a: b\"\n");
+    free(out);
+    yeptris_document_free(doc);
+
+    /* a control byte (TAB) is not single-quoted-allowed: stays DQ */
+    st = YEPTRIS_OK;
+    doc = yeptris_parse("k: \"a\\tb\"\n", 10, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    out = yeptris_serialize_ex(doc, &opts, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "k: \"a\\tb\"\n");
+    free(out);
+    yeptris_document_free(doc);
+
+    /* an apostrophe doubles inside the single-quoted form and re-parses */
+    st = YEPTRIS_OK;
+    doc = yeptris_parse("k: \"it's\"\n", 10, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    out = yeptris_serialize_ex(doc, &opts, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "k: 'it''s'\n");
+    YeptrisDocument back = yeptris_parse(out, len, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    char* out2 = yeptris_serialize_ex(back, &opts, &len);
+    ASSERT_NE(out2, nullptr);
+    EXPECT_EQ(std::string(out2, len), "k: 'it''s'\n"); /* fixpoint */
+    free(out);
+    free(out2);
+    yeptris_document_free(back);
+    yeptris_document_free(doc);
+}
+
+TEST(Emit, PreferSingleQuotesAppliesToBuiltDoubleStyle) {
+    /* the bulk-build lane (yeptris-rs's Value dump) marks a plain-unsafe
+     * string STYLE_DOUBLE_QUOTED; prefer_single_quotes re-spells the
+     * simple scalar single-quoted, the empty string included */
+    const char* vals[] = {"a: b", "", "true"};
+    const char* want[] = {"'a: b'", "''", "'true'"};
+    for (size_t i = 0; i < 3; i++) {
+        std::string blob = std::string("k") + vals[i];
+        std::vector<YeptrisBuildEntry> es = {
+            {YEPTRIS_BUILD_MAP, 0, 0, 0, 0},
+            {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, 0, 1}, /* key "k" */
+            {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_DOUBLE_QUOTED, 0, 1,
+             (uint32_t)strlen(vals[i])},
+            {YEPTRIS_BUILD_END, 0, 0, 0, 0},
+        };
+        YeptrisDocument doc = yeptris_document_new();
+        YeptrisStatus st = yeptris_document_build(doc, es.data(), es.size(), blob.data(),
+                                                  blob.size());
+        ASSERT_EQ(st, YEPTRIS_OK);
+        yeptris_emit_options opts;
+        memset(&opts, 0, sizeof(opts));
+        opts.size = sizeof(opts);
+        opts.prefer_single_quotes = 1;
+        size_t len = 0;
+        char* out = yeptris_serialize_ex(doc, &opts, &len);
+        ASSERT_NE(out, nullptr);
+        EXPECT_EQ(std::string(out, len), std::string("k: ") + want[i] + "\n") << vals[i];
+        free(out);
+        yeptris_document_free(doc);
+    }
+}

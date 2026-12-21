@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **emit: the `prefer_single_quotes` emit option (#203)** — the appended `yeptris_emit_options` field (size-versioned; an older struct keeps today's bytes) routes a scalar the default routing double-quotes (recorded double-quoted, or style-any) through libyaml's single_quoted_allowed law: a simple scalar emits `'a: b'` the way Psych.dump spells it, a control byte or a multiline value that libyaml would not single-quote stays double-quoted, and a scalar already recorded plain/single/block keeps its recorded style. Canonical and JSON keep their fixed forms. Exposed as `EmitOptions::prefer_single_quotes(true)` in yeptris-rs.
+
 ## [0.6.114] - 2026-12-14
 
 ### Fixed
