@@ -3407,13 +3407,12 @@ TEST(Emit, PreferSingleQuotesAppliesToBuiltDoubleStyle) {
         std::vector<YeptrisBuildEntry> es = {
             {YEPTRIS_BUILD_MAP, 0, 0, 0, 0},
             {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_PLAIN, 0, 0, 1}, /* key "k" */
-            {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_DOUBLE_QUOTED, 0, 1,
-             (uint32_t)strlen(vals[i])},
+            {YEPTRIS_BUILD_SCALAR, YEPTRIS_STYLE_DOUBLE_QUOTED, 0, 1, (uint32_t)strlen(vals[i])},
             {YEPTRIS_BUILD_END, 0, 0, 0, 0},
         };
         YeptrisDocument doc = yeptris_document_new();
-        YeptrisStatus st = yeptris_document_build(doc, es.data(), es.size(), blob.data(),
-                                                  blob.size());
+        YeptrisStatus st =
+            yeptris_document_build(doc, es.data(), es.size(), blob.data(), blob.size());
         ASSERT_EQ(st, YEPTRIS_OK);
         yeptris_emit_options opts;
         memset(&opts, 0, sizeof(opts));
