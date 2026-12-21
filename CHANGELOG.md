@@ -12,6 +12,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **emit: the `prefer_single_quotes` emit option (#203)** — the appended `yeptris_emit_options` field (size-versioned; an older struct keeps today's bytes) routes a scalar the default routing double-quotes (recorded double-quoted, or style-any) through libyaml's single_quoted_allowed law: a simple scalar emits `'a: b'` the way Psych.dump spells it, a control byte or a multiline value that libyaml would not single-quote stays double-quoted, and a scalar already recorded plain/single/block keeps its recorded style. Canonical and JSON keep their fixed forms. Exposed as `EmitOptions::prefer_single_quotes(true)` in yeptris-rs.
 
+### Fixed
+
+- **parse: the value drains agree with the recorder on untagged floats with unsigned exponents under 11_COMPAT (#1907)** — the value drains' strict-JSON shortcut built its DOM without the schema's resolver, so `[1e3]`, `[1.5e3]` and `[1e+3]` were typed FLOAT where the recorder (`yep_resolver_compat11`) answered STR — the 1.1/PyYAML/Psych verdict (`yaml.org/type/float.html` requires both the dot and the signed exponent). `drain_json_route` now installs the compat resolver on the DOM it builds under 11_COMPAT (the same rule `parse.c` uses for its own direct builders); both value-drain flavors and the Marshal input path heal together, 12_CORE was never affected.
+- **marshal: the tape classify's tab defer-scan gains the CR arm (#1913)** — past the strict loop's 256-byte budget a span falls to the lenient fused walk whose tab law rode `memchr('\n')` alone, so a tab-led continuation line behind a lone CR break (`"...\":\r\t\"\"}"`) slipped it: parse accepted, the marshal/visit drains rejected. The defer-scan now defers a tab immediately after a CR break to the engine's own law (CRLF rides the LF arm; in-line tabs and indicator-led lines stay put). Corpus pins: the budget-boundary twin and the nightly seed.
+- **build: the R444 corpus sweep compiles out on Windows (MSVC)** — `test_parse.cpp`'s dirent include rides the `_WIN32` guard like `test_ytape.cpp`'s (the MSVC shim serves C corpus walkers only); the ParseR444/MarshalR444 unit gates run everywhere.
+
+### Changed
+
+- **fuzz_diff: the r445 root-block composition and the r446 quoted PS/TAB seat carry behind the comparator, the engine untouched (#1915, #1917)** — the r400 root-block rebuild plans through the r430 orchestrator (`yd_rootblock_build` indents column-0 content under a root block-scalar header) and the quoted-LS/PS family tracker gives the four bracket bytes the comma's depth-0 rule so a block-context plain key no longer opens a phantom flow state; 8 + 6 seats pinned with controls, compare-corpus 0 regressions.
+
 ## [0.6.114] - 2026-12-14
 
 ### Fixed
