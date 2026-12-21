@@ -85,8 +85,8 @@ TEST(Emit, ExplicitDocStartOption) {
     st = YEPTRIS_OK;
     doc = yeptris_parse("a: 1\n", 5, &st);
     ASSERT_EQ(st, YEPTRIS_OK);
-    yeptris_emit_options old_shape = {4, 0, 0,
-                                      0, 0, 0, 0}; /* too small: the option fields are unread */
+    yeptris_emit_options old_shape = {4, 0, 0, 0,
+                                      0, 0, 0}; /* too small: the option fields are unread */
     out = yeptris_serialize_ex(doc, &old_shape, &len);
     ASSERT_NE(out, nullptr);
     EXPECT_EQ(std::string(out, len), "a: 1\n");
