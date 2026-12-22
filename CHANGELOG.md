@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **emit: a long block double-quoted scalar folds at best_width like libyaml (#1923, fixed by #1924)** — the block-context DQ emitter wrote the whole scalar on one line; libyaml's `write_double_quoted_scalar` folds it at an interior single space past `best_width` (break + parent-col+indent continuation, and a backslash before a space that directly follows the fold point). `emit_dq_ex` now runs that walk (the same width rule as the plain/single-quoted walks; escapes count in the column, UTF-8 by character), and the clean-DQ fused block-map member hands fold-possible rows to the general body. The gap was masked until 0.6.115: lutaml-model's dump-parity probe started riding `Yeptris::Psych.dump` after the comma-decimal plain-safety fix, and relaton's SAE round-trip fixture (a long DQ HTML `content` with `\n` escapes) diverged fleet-wide. The dump of the parsed SAE fixture now matches `Psych.dump` byte for byte. Keys and flow members keep the flat spelling.
+
 ## [0.6.115] - 2026-12-21
 
 ### Added
