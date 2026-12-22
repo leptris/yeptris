@@ -460,6 +460,100 @@ static uint32_t WR_NOINLINE wr_dq_clean_run(const char* p, uint32_t n) {
     return i;
 }
 
+/* The DQ escape for the attention byte at p[i] — emit_dq's arms in
+ * their order. The caller flushes its pending run BEFORE calling. One
+ * spelling table for the flat writer and the two fold walks. Returns
+ * how many INPUT bytes the escape consumed; 0 when the byte is an
+ * attention LEAD opening an ordinary sequence (a c2/e2/ef that is
+ * none of the arms) — the caller's raw run takes the byte. */
+static uint32_t wr_dq_escape(yep_writer* w, const char* p, uint32_t n, uint32_t i) {
+    unsigned char c = (unsigned char)p[i];
+    /* U+0085 (NEL) is a BREAK in YAML: raw it would fold on
+     * re-parse. Escape it ('\N' replaces the exact UTF-8 pair, so
+     * lengths stay equal). The nightly's fuzz_roundtrip
+     * byte-instability crasher, "\"1 \\N\"". */
+    if (c == 0xc2 && i + 1 < n && (unsigned char)p[i + 1] == 0x85) {
+        wr_put_nonl(w, "\\N", 2);
+        return 2;
+    }
+    /* C1 controls (U+0080..U+009F, the UTF-8 pairs c2 80..c2 9f)
+     * are NON-PRINTABLE: raw, the re-parse's printability gate
+     * rejects the very document we just wrote (the nightly's
+     * "\x999" catch — \x99 decodes to U+0099 and the raw pair
+     * c2 99 cannot ride). Psych escapes the whole C1 range; the
+     * \xNN escape re-enters the doc the same way it left. */
+    if (c == 0xc2 && i + 1 < n && (unsigned char)p[i + 1] >= 0x80 &&
+        (unsigned char)p[i + 1] <= 0x9f) {
+        static const char hd[] = "0123456789ABCDEF";
+        wr_byte(w, '\\');
+        wr_byte(w, 'x');
+        wr_byte(w, hd[(unsigned char)p[i + 1] >> 4]);
+        wr_byte(w, hd[(unsigned char)p[i + 1] & 0xf]);
+        return 2;
+    }
+    if (c == 0xc2) {
+        return 0; /* an ordinary two-byte sequence (e.g. U+00A0): raw */
+    }
+    /* LS/PS (U+2028/U+2029) are libyaml breaks: raw, re-parse
+     * folds them (the nightly's ";\\P" catch). 2-char escapes of
+     * 3-byte sequences: the one-pass dry count sizes them. */
+    if (c == 0xe2 && i + 2 < n && (unsigned char)p[i + 1] == 0x80 &&
+        ((unsigned char)p[i + 2] == 0xa8 || (unsigned char)p[i + 2] == 0xa9)) {
+        wr_put_nonl(w, (unsigned char)p[i + 2] == 0xa8 ? "\\L" : "\\P", 2);
+        return 3;
+    }
+    if (c == 0xe2) {
+        return 0;
+    }
+    /* U+FFFE/U+FFFF are noncharacters: the printable validator
+     * rejects them raw, so emitting them raw makes the document
+     * un-re-parseable (the nightly's "["\\uFFFE"]" catch). Their
+     * escapes re-enter the doc the same way they left. */
+    if (c == 0xef && i + 2 < n && (unsigned char)p[i + 1] == 0xbf &&
+        ((unsigned char)p[i + 2] == 0xbe || (unsigned char)p[i + 2] == 0xbf)) {
+        wr_put_nonl(w, (unsigned char)p[i + 2] == 0xbe ? "\\uFFFE" : "\\uFFFF", 6);
+        return 3;
+    }
+    /* U+FEFF must never ride raw: at the buffer head it IS the
+     * BOM and re-parse would strip it (the nightly's UTF-32LE
+     * catch); Psych escapes it everywhere ("﻿") */
+    if (c == 0xef && i + 2 < n && (unsigned char)p[i + 1] == 0xbb &&
+        (unsigned char)p[i + 2] == 0xbf) {
+        wr_put_nonl(w, "\\uFEFF", 6);
+        return 3;
+    }
+    if (c == 0xef) {
+        return 0;
+    }
+    if (c == '"' || c == '\\') {
+        wr_byte(w, '\\');
+        wr_byte(w, (char)c);
+    } else if (c == '\n') {
+        wr_put_nonl(w, "\\n", 2);
+    } else if (c == '\r') {
+        wr_put_nonl(w, "\\r", 2);
+    } else if (c == '\t') {
+        wr_put_nonl(w, "\\t", 2);
+    } else {
+        static const char* named[6] = {"\\0", "\\a", "\\b", "\\v", "\\f", "\\e"};
+        static const unsigned char code[6] = {0x00, 0x07, 0x08, 0x0b, 0x0c, 0x1b};
+        int k;
+        for (k = 0; k < 6; k++) {
+            if (code[k] == c) {
+                break;
+            }
+        }
+        if (k < 6) {
+            wr_put_nonl(w, named[k], 2);
+        } else {
+            static const char hd[] = "0123456789abcdef";
+            char hex[4] = {'\\', 'x', hd[(c >> 4) & 0xf], hd[c & 0xf]};
+            wr_put_nonl(w, hex, 4);
+        }
+    }
+    return 1;
+}
+
 static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
     wr_byte(w, '"');
     uint32_t run = 0;
@@ -478,116 +572,147 @@ static void emit_dq(yep_writer* w, const char* p, uint32_t n) {
             i += k - 1; /* the loop's increment takes the last byte */
             continue;
         }
-        /* U+0085 (NEL) is a BREAK in YAML: raw it would fold on
-         * re-parse. Escape it ('\N' replaces the exact UTF-8 pair, so
-         * lengths stay equal). The nightly's fuzz_roundtrip
-         * byte-instability crasher, "\"1 \\N\"". */
-        if (c == 0xc2 && i + 1 < n && (unsigned char)p[i + 1] == 0x85) {
-            if (run) {
-                wr_put_nonl(w, p + i - run, run);
-                run = 0;
-            }
-            wr_put_nonl(w, "\\N", 2);
-            i++;
-            continue;
-        }
-        /* LS/PS (U+2028/U+2029) are libyaml breaks: raw, re-parse
-         * folds them (the nightly's ";\\P" catch). 2-char escapes of
-         * 3-byte sequences: the one-pass dry count sizes them. */
-        if (c == 0xe2 && i + 2 < n && (unsigned char)p[i + 1] == 0x80 &&
-            ((unsigned char)p[i + 2] == 0xa8 || (unsigned char)p[i + 2] == 0xa9)) {
-            if (run) {
-                wr_put_nonl(w, p + i - run, run);
-                run = 0;
-            }
-            wr_put_nonl(w, (unsigned char)p[i + 2] == 0xa8 ? "\\L" : "\\P", 2);
-            i += 2;
-            continue;
-        }
-        /* C1 controls (U+0080..U+009F, the UTF-8 pairs c2 80..c2 9f)
-         * are NON-PRINTABLE: raw, the re-parse's printability gate
-         * rejects the very document we just wrote (the nightly's
-         * "\x999" catch — \x99 decodes to U+0099 and the raw pair
-         * c2 99 cannot ride). Psych escapes the whole C1 range; the
-         * \xNN escape re-enters the doc the same way it left. */
-        if (c == 0xc2 && i + 1 < n && (unsigned char)p[i + 1] >= 0x80 &&
-            (unsigned char)p[i + 1] <= 0x9f) {
-            static const char hd[] = "0123456789ABCDEF";
-            if (run) {
-                wr_put_nonl(w, p + i - run, run);
-                run = 0;
-            }
-            wr_byte(w, '\\');
-            wr_byte(w, 'x');
-            wr_byte(w, hd[(unsigned char)p[i + 1] >> 4]);
-            wr_byte(w, hd[(unsigned char)p[i + 1] & 0xf]);
-            i++;
-            continue;
-        }
-        /* U+FFFE/U+FFFF are noncharacters: the printable validator
-         * rejects them raw, so emitting them raw makes the document
-         * un-re-parseable (the nightly's "["\\uFFFE"]" catch). Their
-         * escapes re-enter the doc the same way they left. */
-        if (c == 0xef && i + 2 < n && (unsigned char)p[i + 1] == 0xbf &&
-            ((unsigned char)p[i + 2] == 0xbe || (unsigned char)p[i + 2] == 0xbf)) {
-            if (run) {
-                wr_put_nonl(w, p + i - run, run);
-                run = 0;
-            }
-            wr_put_nonl(w, (unsigned char)p[i + 2] == 0xbe ? "\\uFFFE" : "\\uFFFF", 6);
-            i += 2;
-            continue;
-        }
-        /* U+FEFF must never ride raw: at the buffer head it IS the
-         * BOM and re-parse would strip it (the nightly's UTF-32LE
-         * catch); Psych escapes it everywhere ("﻿") */
-        if (c == 0xef && i + 2 < n && (unsigned char)p[i + 1] == 0xbb &&
-            (unsigned char)p[i + 2] == 0xbf) {
-            if (run) {
-                wr_put_nonl(w, p + i - run, run);
-                run = 0;
-            }
-            wr_put_nonl(w, "\\uFEFF", 6);
-            i += 2;
-            continue;
-        }
-        if (c >= 0x20 && c != '"' && c != '\\' && c != 0x7f) {
-            run++;
-            continue;
-        }
         if (run) {
             wr_put_nonl(w, p + i - run, run);
             run = 0;
         }
-        if (c == '"' || c == '\\') {
-            wr_byte(w, '\\');
-            wr_byte(w, (char)c);
-        } else if (c == '\n') {
-            wr_put_nonl(w, "\\n", 2);
-        } else if (c == '\r') {
-            wr_put_nonl(w, "\\r", 2);
-        } else if (c == '\t') {
-            wr_put_nonl(w, "\\t", 2);
-        } else if (c < 0x20 || c == 0x7f) {
-            static const char* named[6] = {"\\0", "\\a", "\\b", "\\v", "\\f", "\\e"};
-            static const unsigned char code[6] = {0x00, 0x07, 0x08, 0x0b, 0x0c, 0x1b};
-            int k;
-            for (k = 0; k < 6; k++) {
-                if (code[k] == c) {
-                    break;
-                }
-            }
-            if (k < 6) {
-                wr_put_nonl(w, named[k], 2);
-            } else {
-                static const char hd[] = "0123456789abcdef";
-                char hex[4] = {'\\', 'x', hd[(c >> 4) & 0xf], hd[c & 0xf]};
-                wr_put_nonl(w, hex, 4);
-            }
+        uint32_t used = wr_dq_escape(w, p, n, i);
+        if (used == 0) {
+            run = 1; /* an attention lead opening an ordinary sequence: raw */
+        } else {
+            i += used - 1; /* the loop's increment takes the last byte */
         }
     }
     if (run) {
         wr_put_nonl(w, p + n - run, run);
+    }
+    wr_byte(w, '"');
+}
+
+/* defined with the #903 walks below; the DQ twin (#1923) calls it first */
+static void wr_fold_break(yep_writer* w, int fold_col);
+
+/* The double-quoted fold walks (#1923): libyaml's
+ * yaml_emitter_write_double_quoted_scalar, the DQ twin of the #903
+ * plain/single-quoted walks. At an interior single space (not the
+ * value's first or last byte) whose column is past best_width, when
+ * the previous unit was not a space (libyaml's `spaces` flag — an
+ * escape clears it, so a space after \n folds), the break REPLACES
+ * the space and the continuation re-indents to the fold column; a
+ * space FOLLOWING the folded one is protected by a backslash (the
+ * break folds to one space on re-parse, so the second space must not
+ * fold with it). Escapes ride wr_dq_escape — the one spelling table
+ * the flat writer uses, flushed before the escape like emit_dq.
+ * Columns are BYTES here (a pure-ASCII span); the _mb twin prices
+ * the pending run in code points (#1490). */
+static void emit_dq_folded(yep_writer* w, const char* p, uint32_t n, int fold_col, int fold_width) {
+    wr_byte(w, '"');
+    uint32_t run = 0;
+    int spaces = 0;
+    uint32_t i = 0;
+    while (i < n) {
+        unsigned char c = (unsigned char)p[i];
+        if (c == ' ') {
+            if (!spaces && i > 0 && i + 1 < n && w->col + (int)run > fold_width) {
+                if (run) {
+                    wr_put_nonl(w, p + i - run, run);
+                    run = 0;
+                }
+                wr_fold_break(w, fold_col);
+                if (p[i + 1] == ' ') {
+                    wr_byte(w, '\\'); /* the next space must not fold with the break */
+                }
+                spaces = 1;
+                i++;
+                continue;
+            }
+            run++;
+            i++;
+            spaces = 1;
+            continue;
+        }
+        if (c < 0x20 || c == '"' || c == '\\' || c == 0x7f || c == 0xc2 || c == 0xe2 || c == 0xef) {
+            if (run) {
+                wr_put_nonl(w, p + i - run, run);
+                run = 0;
+            }
+            uint32_t used = wr_dq_escape(w, p, n, i);
+            if (used == 0) {
+                run = 1; /* an attention lead opening an ordinary sequence: raw */
+                i++;
+            } else {
+                i += used;
+            }
+            spaces = 0;
+            continue;
+        }
+        run++;
+        i++;
+        spaces = 0;
+    }
+    if (run) {
+        wr_put_nonl(w, p + n - run, run);
+    }
+    wr_byte(w, '"');
+}
+
+/* The character-priced twin (#1490) of emit_dq_folded: the same walk
+ * with the pending run priced in code points (run stays in bytes for
+ * the write). */
+static void emit_dq_folded_mb(yep_writer* w, const char* p, uint32_t n, int fold_col,
+                              int fold_width) {
+    wr_byte(w, '"');
+    uint32_t run = 0; /* pending flush span length (bytes) */
+    int run_cols = 0; /* the same span in characters */
+    int spaces = 0;
+    uint32_t i = 0;
+    while (i < n) {
+        unsigned char c = (unsigned char)p[i];
+        if (c == ' ') {
+            if (!spaces && i > 0 && i + 1 < n && w->col + run_cols > fold_width) {
+                if (run) {
+                    wr_put(w, p + i - run, run);
+                    run = 0;
+                    run_cols = 0;
+                }
+                wr_fold_break(w, fold_col);
+                if (p[i + 1] == ' ') {
+                    wr_byte(w, '\\');
+                }
+                spaces = 1;
+                i++;
+                continue;
+            }
+            run++;
+            run_cols++;
+            i++;
+            spaces = 1;
+            continue;
+        }
+        if (c < 0x20 || c == '"' || c == '\\' || c == 0x7f || c == 0xc2 || c == 0xe2 || c == 0xef) {
+            if (run) {
+                wr_put(w, p + i - run, run);
+                run = 0;
+                run_cols = 0;
+            }
+            uint32_t used = wr_dq_escape(w, p, n, i);
+            if (used == 0) {
+                run = 1;
+                run_cols = 1;
+                i++;
+            } else {
+                i += used;
+            }
+            spaces = 0;
+            continue;
+        }
+        run_cols += ((unsigned char)p[i] & 0xC0u) != 0x80u;
+        run++;
+        i++;
+        spaces = 0;
+    }
+    if (run) {
+        wr_put(w, p + n - run, run);
     }
     wr_byte(w, '"');
 }
@@ -1664,9 +1789,25 @@ static void emit_scalar(yep_writer* w, const yep_dnode* n, int parent_col, int a
     case YEP_SC_LITERAL:
         emit_literal(w, n, parent_col);
         break;
-    default:
-        emit_dq(w, p, len);
+    default: {
+        /* The DQ twin of the fold walks (#1923): libyaml folds a
+         * double-quoted body at best_width like the plain and
+         * single-quoted ones (allow_breaks outside simple-key
+         * context; keys and flow members stay flat — wr_fold_decide).
+         * The unwrap mode (fold_width INT_MAX) keeps the flat writer:
+         * a content break there is the \n escape, never a raw break. */
+        wr_fold_form ff = wr_fold_decide(w, p, len, as_key);
+        if (ff.fold && ff.fold_width != INT_MAX) {
+            if (w->doc_ascii == 1 || wr_span_ascii(p, len)) {
+                emit_dq_folded(w, p, len, parent_col + w->indent, ff.fold_width);
+            } else {
+                emit_dq_folded_mb(w, p, len, parent_col + w->indent, ff.fold_width);
+            }
+        } else {
+            emit_dq(w, p, len);
+        }
         break;
+    }
     }
 }
 
@@ -3061,6 +3202,16 @@ static void emit_block_map_n(yep_emitter* em, const yep_dnode* n, int content_co
                  * fold candidate (the plain arm's law) */
                 int64_t line =
                     (int64_t)m_start + (int64_t)kv.len + (int64_t)av.len + (int64_t)vv.len + 4;
+                if (line > (int64_t)best_width && yep_span_has(vv.p, vv.len, ' ')) {
+                    break;
+                }
+            }
+            if (cls == 1 && block_fold && best_width != INT_MAX && vv.len > 0) {
+                /* the DQ twin (#1923): a DQ member's line must end inside
+                 * the width, or carry no fold candidate — the flat clean
+                 * write here has no fold decision; the general member's
+                 * DQ fold walk is the wider layout */
+                int64_t line = (int64_t)m_start + (int64_t)kv.len + (int64_t)vv.len + 4;
                 if (line > (int64_t)best_width && yep_span_has(vv.p, vv.len, ' ')) {
                     break;
                 }

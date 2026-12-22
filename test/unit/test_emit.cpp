@@ -1617,9 +1617,8 @@ TEST(EmitFold, DefaultUnfoldsSmall) {
  * Reference bytes below were produced by libyaml 0.2.5's own emitter
  * (yaml_emitter_set_width / best_indent) on the same parsed content.
  * Fold parity is byte-exact (the column counts characters, as in
- * libyaml); the documented divergence is that double-quoted bodies
- * never fold (libyaml folds them; the engine's canonical/DQ form is
- * fixed by design). */
+ * libyaml); the double-quoted bodies fold too (#1923's DQ twin of the
+ * walk — the pre-#1923 divergence was the missing DQ fold). */
 
 namespace {
 
@@ -1714,6 +1713,92 @@ TEST(EmitFold903, BlockPlainFoldsAt80) {
     ASSERT_NE(vbytes, nullptr);
     EXPECT_EQ(std::string(vbytes, vlen), std::string(v, strlen(v)));
     yeptris_document_free(d2);
+}
+
+/* ---- #1923: the double-quoted fold walk ---------------------------------
+ *
+ * Reference bytes below were produced by libyaml 0.2.5's own emitter
+ * (Psych::Visitors::Emitter over a double-quoted scalar node, the
+ * same widths). A double-quoted body folds at best_width like the
+ * plain and single-quoted ones (write_double_quoted_scalar's
+ * allow_breaks outside simple-key context): the fold REPLACES an
+ * interior single space whose column is past the width, the
+ * continuation re-indents to the fold column, and a space FOLLOWING
+ * the folded one is protected by a backslash (the break folds to one
+ * space on re-parse). An escape clears libyaml's `spaces` flag, so a
+ * space right after `\n` is a fold candidate — the issue's shape. */
+TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
+    yeptris_emit_options fold20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0};
+    yeptris_emit_options fold80 = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0};
+
+    /* the issue's shape: a DQ scalar carrying a newline escape past the
+     * width (relaton's SAE fixture: an HTML string with \n escapes) */
+    std::string words;
+    for (int i = 0; i < 30; i++) {
+        words += "word ";
+    }
+    std::string issue = "m: \"line1\\nline2 " + words + "\"\n";
+    std::string folded = ser_opts(issue.c_str(), fold80);
+    EXPECT_EQ(folded,
+              "m: \"line1\\nline2 word word word word word word word word word word word word "
+              "word\n"
+              "  word word word word word word word word word word word word word word word word\n"
+              "  word \"\n");
+
+    /* a recorded-double-quoted clean body — the fused block-member
+     * lane's flat DQ write declines it to the general member's walk */
+    EXPECT_EQ(ser_opts("m: \"aaa bbb ccc ddd eee fff ggg hhh iii\"\n", fold20),
+              "m: \"aaa bbb ccc ddd eee\n  fff ggg hhh iii\"\n");
+    EXPECT_EQ(ser_opts("m: \"The quick brown fox jumps over the lazy dog and keeps running "
+                       "through the meadow while the sun sets slowly behind the distant hills "
+                       "casting long shadows across the quiet valley floor below\"\n",
+                       fold80),
+              "m: \"The quick brown fox jumps over the lazy dog and keeps running through the "
+              "meadow\n"
+              "  while the sun sets slowly behind the distant hills casting long shadows across "
+              "the\n"
+              "  quiet valley floor below\"\n");
+
+    /* a space following the folded one rides behind a backslash */
+    EXPECT_EQ(ser_opts("m: \"aaaa bbbb cccc dddd  eeee ffff gggg hhhh\"\n", fold20),
+              "m: \"aaaa bbbb cccc dddd\n  \\ eeee ffff gggg hhhh\"\n");
+
+    /* escapes are content and priced in columns: a quote inside, a tab */
+    EXPECT_EQ(ser_opts("m: \"say \\\"hi\\\" aaa bbb ccc ddd eee fff ggg hhh iii\"\n", fold20),
+              "m: \"say \\\"hi\\\" aaa bbb\n  ccc ddd eee fff ggg\n  hhh iii\"\n");
+    EXPECT_EQ(ser_opts("m: \"a\\tb ccc ddd eee fff ggg hhh iii jjj\"\n", fold20),
+              "m: \"a\\tb ccc ddd eee fff\n  ggg hhh iii jjj\"\n");
+    /* the character-priced twin: a dirty document folds at code points */
+    EXPECT_EQ(ser_opts("m: \"h\xc3\xa9llo w\xc3\xb6rld aaa bbb ccc ddd \xc3\xa9\xc3\xa9\xc3\xa9 "
+                       "fff ggg hhh iii\"\n",
+                       fold20),
+              "m: \"h\xc3\xa9llo w\xc3\xb6rld aaa bbb\n  ccc ddd \xc3\xa9\xc3\xa9\xc3\xa9 fff ggg\n"
+              "  hhh iii\"\n");
+
+    /* keys never fold (libyaml's simple-key context) — the flat writer */
+    EXPECT_EQ(ser_opts("\"aaa bbb ccc ddd eee fff ggg hhh iii\": 1\n", fold20),
+              "\"aaa bbb ccc ddd eee fff ggg hhh iii\": 1\n");
+
+    /* the unwrap doors keep the one-line bytes: block_fold off, or the
+     * never-fold width (Psych's line_width: -1) */
+    yeptris_emit_options unwrap = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0};
+    EXPECT_EQ(ser_opts(issue.c_str(), unwrap), issue);
+    yeptris_emit_options never = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0};
+    EXPECT_EQ(ser_opts(issue.c_str(), never), issue);
+
+    /* the folded form re-parses to the same value (the break folds to
+     * the space it replaced) */
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d = yeptris_parse(folded.data(), folded.size(), &st);
+    ASSERT_NE(d, nullptr);
+    YeptrisNode root = yeptris_document_root(d, 0);
+    YeptrisNode val = yeptris_node_map_get(root, "m", 1);
+    ASSERT_NE(val, nullptr);
+    size_t vlen = 0;
+    const char* vbytes = yeptris_node_value(val, &vlen);
+    ASSERT_NE(vbytes, nullptr);
+    EXPECT_EQ(std::string(vbytes, vlen), "line1\nline2 " + words);
+    yeptris_document_free(d);
 }
 
 /* the #1257 fold-default law: the default (and any pre-#903 16-byte

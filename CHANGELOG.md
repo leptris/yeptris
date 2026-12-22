@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **emit: a double-quoted block scalar folds at best_width, the DQ twin of the #903 walk (#1923)** — a double-quoted body longer than the width was written on one line while libyaml/Psych folds it (`m: "line1\nline2 word word …"` ran past 80 columns; Psych breaks it at the first interior space past the width and re-indents the continuation). The block fold walk covered plain and single-quoted bodies only. `emit_dq_folded` (and its character-priced `_mb` twin) now rides `wr_fold_decide` for the DQ route in block context: libyaml's `write_double_quoted_scalar` law — the fold REPLACES an interior single space whose column is past the width, the previous unit must not be a space (an escape clears the flag, so the space after `\n` is a candidate — the issue's shape), a space FOLLOWING the folded one is protected by a backslash, keys and flow members stay flat. The escape spelling is ONE table now (`wr_dq_escape`: the flat writer and the two fold walks share it), and the fused block-member lane declines a DQ member whose line would fold to the general member's walk. Found by relaton's SAE round-trip fixture through lutaml-model's native-dump parity battery (the comma-decimal fix in 0.6.115 unmasked it); pinned byte-exact against libyaml 0.2.5 at widths 20 and 80, including the backslash-protected double space, escapes inside the body, the multibyte (character-priced) fold, the key exclusion and the unwrap doors.
+
 ## [0.6.115] - 2026-12-21
 
 ### Added
