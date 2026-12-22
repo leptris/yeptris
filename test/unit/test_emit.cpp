@@ -1617,9 +1617,8 @@ TEST(EmitFold, DefaultUnfoldsSmall) {
  * Reference bytes below were produced by libyaml 0.2.5's own emitter
  * (yaml_emitter_set_width / best_indent) on the same parsed content.
  * Fold parity is byte-exact (the column counts characters, as in
- * libyaml); the documented divergence is that double-quoted bodies
- * never fold (libyaml folds them; the engine's canonical/DQ form is
- * fixed by design). */
+ * libyaml). The double-quoted fold walk is #1923's (EmitFold1923
+ * below): libyaml's write_double_quoted_scalar law on the same width. */
 
 namespace {
 
@@ -1780,6 +1779,92 @@ TEST(EmitFold1257, FoldedRoundtripByteStable) {
     const char* vbytes = yeptris_node_value(val2, &vlen);
     ASSERT_NE(vbytes, nullptr);
     EXPECT_EQ(std::string(vbytes, vlen), std::string(v, strlen(v)));
+    yeptris_document_free(d2);
+}
+
+/* #1923: the double-quoted fold walk — libyaml's
+ * write_double_quoted_scalar law. At an interior single space of the
+ * value (not the first or last byte, no adjacent space) with the column
+ * past best_width the space is replaced by the break + the continuation
+ * indent, and a space immediately following the fold point is escaped
+ * (a backslash before the space) so the re-parse keeps it. Reference
+ * bytes: libyaml 0.2.5's own emitter (Psych re-emit at line_width 20 /
+ * 80) on the same parsed content. */
+TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
+    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0};
+    yeptris_emit_options w80 = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0};
+
+    /* map value: fold column = key's column + indent (2); the embedded
+     * newline is the \n escape, not a line break */
+    EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", w20),
+              "key: \"aaa bbb ccc\\nddd\n  eee fff ggg hhh iii\"\n");
+    EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", w80),
+              "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n");
+
+    /* root scalar: fold column 0 + indent; seq item: dash column + indent */
+    EXPECT_EQ(ser_opts("\"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", w20),
+              "\"aaa bbb ccc\\nddd eee\n  fff ggg hhh iii\"\n");
+    EXPECT_EQ(ser_opts("- \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", w20),
+              "- \"aaa bbb ccc\\nddd eee\n  fff ggg hhh iii\"\n");
+
+    /* nested level: key column 2 + indent = 4 */
+    EXPECT_EQ(ser_opts("a:\n  key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", w20),
+              "a:\n  key: \"aaa bbb ccc\\nddd\n    eee fff ggg hhh iii\"\n");
+
+    /* the adjacent-space guard: the fold lands on the first of the two
+     * spaces, the second is escaped (backslash before the space) so it
+     * survives the re-parse */
+    EXPECT_EQ(ser_opts("key: \"aaaa bbbb cccc dddd  eeee ffff gggg\"\n", w20),
+              "key: \"aaaa bbbb cccc dddd\n  \\ eeee ffff gggg\"\n");
+    EXPECT_EQ(ser_opts("key: \"aa  bb  cc dd ee\\nff gg hh ii jj\"\n", w20),
+              "key: \"aa  bb  cc dd ee\\nff\n  gg hh ii jj\"\n");
+
+    /* escapes count in the column (\" \\ \t) and the fold goes between
+     * them like libyaml's */
+    EXPECT_EQ(ser_opts("key: \"a \\\"b\\\" c\\\\d eee fff\\nggg hhh iii jjj\"\n", w20),
+              "key: \"a \\\"b\\\" c\\\\d eee\n  fff\\nggg hhh iii jjj\"\n");
+    EXPECT_EQ(ser_opts("key: \"aaa bbb\\tccc ddd eee fff ggg hhh\"\n", w20),
+              "key: \"aaa bbb\\tccc ddd\n  eee fff ggg hhh\"\n");
+
+    /* multi-byte content folds by character column, as in libyaml */
+    EXPECT_EQ(ser_opts("key: \"aaa bbb \xc3\xa9"
+                       "ccc ddd eee fff ggg hhh\"\n",
+                       w20),
+              "key: \"aaa bbb \xc3\xa9"
+              "ccc ddd\n  eee fff ggg hhh\"\n");
+
+    /* keys never fold (libyaml: allow_breaks = !simple_key_context) */
+    EXPECT_EQ(ser_opts("\"aaaa bbbb cccc dddd eeee ffff\": v\n", w20),
+              "\"aaaa bbbb cccc dddd eeee ffff\": v\n");
+
+    /* the unwrap doors: block_fold = 0 and best_width < 0 keep the flat
+     * DQ bytes (Psych's line_width: -1) */
+    yeptris_emit_options unfold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0};
+    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0};
+    EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", unfold),
+              "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n");
+    EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", neg),
+              "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n");
+}
+
+/* the folded DQ form re-parses to the same scalar VALUE and round-trips
+ * byte-stably (the fuzz_roundtrip invariant). */
+TEST(EmitFold1923, FoldedRoundtripByteStable) {
+    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0};
+    const char* y = "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n";
+    std::string s1 = ser_opts(y, w20);
+    std::string s2 = ser_opts(s1.c_str(), w20);
+    EXPECT_EQ(s1, s2);
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d2 = yeptris_parse(s1.data(), s1.size(), &st);
+    ASSERT_NE(d2, nullptr);
+    YeptrisNode root2 = yeptris_document_root(d2, 0);
+    YeptrisNode val2 = yeptris_node_map_get(root2, "key", 3);
+    ASSERT_NE(val2, nullptr);
+    size_t vlen = 0;
+    const char* vbytes = yeptris_node_value(val2, &vlen);
+    ASSERT_NE(vbytes, nullptr);
+    EXPECT_EQ(std::string(vbytes, vlen), std::string("aaa bbb ccc\nddd eee fff ggg hhh iii"));
     yeptris_document_free(d2);
 }
 
