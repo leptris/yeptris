@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **win32 (32-bit x86 MSVC) build: `yep_ctz64` no longer calls `_BitScanForward64`** — the win32 wheel leg in the yeptris-py matrix failed to link (`unresolved external symbol __BitScanForward64`, LNK2001) because 32-bit x86 MSVC has only the 32-bit scan intrinsic. The MSVC branch now scans the low word and the high word offset by 32 on non-64-bit targets (`_M_X64`/`_M_ARM64` keep the 64-bit scan); the clang/gcc `__builtin_ctzll` path is unchanged.
+
 ## [0.6.117] - 2026-12-22
 
 ### Fixed
