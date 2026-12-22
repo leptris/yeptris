@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **32-bit (ILP32) hosts build and run the plan tape walk: the `YeptrisValue` layout pin and the result str-lane discriminator (yeptris-py#244's wheel matrix)** — the i686/armv7l wheel legs surfaced two ILP32 assumptions. (1) `values.h` pinned `sizeof(YeptrisValue) == 24`: on the i386 SysV ABI `uint64_t` is 4-aligned, so `p` sits at 12 and the record is 20 bytes (armv7l AAPCS is 8-aligned and stays 24) — the assert now states the real invariant, `sizeof(YeptrisValue) == offsetof(YeptrisValue, p) + sizeof(uint64_t)` (no pad after `p`, fixed-width fields before it). (2) `plan_result_carve` told the tape leg (offs+lens lanes) from the DOM leg (views lane) by comparing the lane size with `sizeof(yeptris_plan_str)` — 8 bytes on ILP32 for both, so the tape walk took the views branch and wrote through NULL offs/lens pointers (SIGSEGV on the first str column). The leg is now an explicit parameter. On LP64 neither change alters a byte; the full suite passes on 64-bit and the 32-bit legs' full pytest suites re-run in the yeptris-py wheel matrix's validation (yeptris-py#244).
+
 ## [0.6.116] - 2026-12-22
 
 ### Fixed
