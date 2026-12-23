@@ -118,3 +118,40 @@ TEST(Nametab, RepeatedUpsertKeepsCount) {
     EXPECT_EQ(yep_nametab_get(&t, view(same)), 999u);
     yep_nametab_free(&t);
 }
+
+TEST(Nametab, EightByteKeysAreDistinct) {
+    /* The prefix is the key's first eight bytes: two distinct 8-byte
+     * keys must never collide on prefix+length (the byte-decomposition
+     * loader skipped n == 8, leaving every 8-byte key with a zero
+     * prefix so a probe answered the first same-length definition). */
+    yep_nametab t;
+    ASSERT_EQ(yep_nametab_init(&t, yep_system_allocator()), 1);
+    std::string a = "abcdefgh", b = "bcdefghi";
+    EXPECT_EQ(yep_nametab_set(&t, view(a), 11u), 1);
+    EXPECT_EQ(yep_nametab_set(&t, view(b), 22u), 1);
+    EXPECT_EQ(yep_nametab_get(&t, view(a)), 11u);
+    EXPECT_EQ(yep_nametab_get(&t, view(b)), 22u);
+    EXPECT_EQ(yep_nametab_get(&t, view("abcdefgi")), YEP_NAMETAB_NIL);
+    yep_nametab_free(&t);
+}
+
+TEST(Nametab, InlineKeysSurviveRehash) {
+    /* Every inline length (<=8 bytes) must stay resolvable after the
+     * table grows: rehash rebuilds the inline key's bytes from the
+     * stored prefix, so the prefix packing and the hash must round
+     * trip for each length 1..8. */
+    yep_nametab t;
+    ASSERT_EQ(yep_nametab_init(&t, yep_system_allocator()), 1);
+    std::vector<std::string> keys;
+    keys.reserve(600);
+    for (int i = 0; i < 600; i++) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%0*d", 5 + (i % 4), i);
+        keys.push_back(buf);
+        EXPECT_EQ(yep_nametab_set(&t, view(keys.back()), (uint32_t)i), 1) << keys.back();
+    }
+    for (int i = 0; i < 600; i++) {
+        EXPECT_EQ(yep_nametab_get(&t, view(keys[i])), (uint32_t)i) << keys[i];
+    }
+    yep_nametab_free(&t);
+}

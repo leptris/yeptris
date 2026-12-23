@@ -6,6 +6,13 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **big-endian hosts (s390x): the SWAR walks load words in canonical little-endian lane order** — the scalar kernels' lane math (the line-facts sweep, the plain-safety adjacency shifts, the JSON eight-digit run, the tape string/digit/literal walks, the writer's DQ clean run and block scan, the DOM fact memo) assumes byte 0 in bits 0..7: `memcpy`-loaded words feed `yep_ctz64(mask) >> 3` byte indices, `blank >> 8` / `<< 8` neighbour shifts, partial-chunk `valid` masks and the packed `"true"`/`"null"`/`"fals"` compares. On a big-endian host the first byte sits in the top lane, so those walks mis-read — on s390x the YAML parse mis-shaped scalars (the `!!binary` loads failed) and an escaped-NUL scalar spun the recorder feed until the leg timed out. New `yep_load_le64` / `yep_load_le32` (port.h) byte-swap right after the load on big-endian so the same arithmetic applies; little-endian hosts compile to the identical loads.
+- **nametab: `load_small` handles n == 8 and packs canonical little-endian bytes** — the `n & 4/2/1` byte decomposition skipped n == 8, so every 8-byte anchor name shared the zero prefix: two distinct 8-byte anchor names collided on prefix+length and an alias answered the first same-length definition (last-definition-wins broke; `*abcdefgh` resolved to the node of `&bcdefghi`). The 5-7 byte packings also left the stored prefix bytes out of key order, so a rehash of inline keys rebuilt different bytes than the key and misplaced the entries. The loader now packs canonical little-endian (the 8-byte word included) and rehash reconstructs the key bytes through `unload_small`.
+
 ## [0.6.118] - 2026-12-22
 
 ### Fixed
