@@ -70,6 +70,8 @@ TEST(View, Hash) {
     /* Length-class boundaries: 8/16 straddle the load paths. */
     EXPECT_EQ(yep_view_hash(v("12345678")), yep_view_hash(yep_view_slice(v("x12345678x"), 1, 8)));
     EXPECT_NE(yep_view_hash(v("12345678")), yep_view_hash(v("123456789")));
+    /* the 8-byte path must see the content (it once loaded a zero) */
+    EXPECT_NE(yep_view_hash(v("12345678")), yep_view_hash(v("23456789")));
     EXPECT_EQ(yep_view_hash(v("1234567890123456")),
               yep_view_hash(yep_view_slice(v("y1234567890123456y"), 1, 16)));
     EXPECT_NE(yep_view_hash(v("1234567890123456")), yep_view_hash(v("12345678901234567")));
