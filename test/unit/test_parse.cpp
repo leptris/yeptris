@@ -8560,3 +8560,83 @@ TEST(MarshalR444, ParseableCorpusMustMarshal) {
     EXPECT_GT(parsed, 50u) << "the corpus sweep parsed";
 }
 #endif /* _WIN32 */
+
+/* #1935's small-document row: the canonical small.yaml fixture opens
+ * with a "---" line and every one of its keys LEADS with a
+ * non-structural ':' (":config:", the Ruby symbol shape). The fused
+ * block runner bailed on both — the sweep's stop sat on the key's own
+ * first byte, and the marker line was the engine's alone — so the whole
+ * ~160-byte document rode the engine route, whose create memset (205
+ * KiB of tables) was half the parse. Both shapes ride the fused runner
+ * now: this pins the ROUTE (the ledger's law: output parity cannot see
+ * a route-identity break — the runner must own them), the tree parity
+ * against the eager engine-built DOM, and the shapes that stay with the
+ * engine (a same-line node, a marker comment, an empty key, the
+ * mapping-values error, a second document, an explicit end marker, the
+ * marker alone, a flow value). */
+TEST(Parse, LeadingMarkerAndSymbolKeysRideTheFusedWalk) {
+    const char* rides[] = {
+        "---\n:config:\n  :database:\n    :host: localhost\n    :port: 5432\n",
+        ":config:\n  :cache:\n    :enabled: true\n    :ttl: 3600\n",
+        ":a:b: 1\n", /* an embedded non-structural colon stays in the key */
+        ":a : 1\n",  /* the trailing spaces trim off the key */
+        "k:\n  :a: 1\n",
+        ":a:\n  :b:\n    :c: 3\n",
+        "---\r\n:config:\r\n  :host: localhost\r\n",
+        "---\t \n:config: 1\n",
+        ":a: 1 # comment\n",
+        ":a:\n  b: 1\n",
+        "x: 1\n:a: 2\n",
+        ":a:\n  - 1\n  - 2\n",
+    };
+    for (const char* y : rides) {
+        /* route: the fused runner must own the whole document */
+        yep_ytape t;
+        ASSERT_EQ(ytap_init(&t, y, strlen(y), 0), 0) << y;
+        int owned = ytap_fused_run(&t, NULL);
+        ytap_free(&t);
+        ASSERT_EQ(owned, 0) << y;
+        /* tree parity: the lazy (fused-owned) route vs the eager engine DOM */
+        YeptrisStatus se = YEPTRIS_OK, sl = YEPTRIS_OK;
+        YeptrisDocument e = yeptris_parse_eager_ex(y, strlen(y), NULL, &se);
+        YeptrisDocument l = yeptris_parse_ytape_ex(y, strlen(y), NULL, &sl);
+        ASSERT_NE(e, nullptr) << y;
+        ASSERT_NE(l, nullptr) << y;
+        size_t elen = 0, llen = 0;
+        char* es = yeptris_serialize_json(e, &elen);
+        char* ls = yeptris_serialize_json(l, &llen);
+        ASSERT_NE(es, nullptr);
+        ASSERT_NE(ls, nullptr);
+        EXPECT_EQ(std::string(es, elen), std::string(ls, llen)) << y;
+        /* the key IS the symbol: the leading ':' never splits it */
+        YeptrisNode re = yeptris_document_root(e, 0);
+        YeptrisNode rl = yeptris_document_root(l, 0);
+        YeptrisNode k0 = NULL, v0 = NULL;
+        ASSERT_EQ(yeptris_node_map_at(rl, 0, &k0, &v0), 0) << y;
+        YeptrisNode ek0 = NULL, ev0 = NULL;
+        ASSERT_EQ(yeptris_node_map_at(re, 0, &ek0, &ev0), 0) << y;
+        EXPECT_EQ(val(k0), val(ek0)) << y;
+        free(es);
+        free(ls);
+        yeptris_document_free(e);
+        yeptris_document_free(l);
+    }
+    /* the shapes that stay with the engine route */
+    const char* engine_owns[] = {
+        "---\n",                        /* the marker alone: an empty document */
+        "--- a: 1\n",                   /* a same-line node after the marker */
+        "--- # c\n:config: 1\n",        /* a comment on the marker line */
+        ": 1\n",                        /* the empty key: the two-scalar form */
+        ":a: b: c\n",                   /* mapping values are not allowed here */
+        ":config: 1\n...\n",            /* the explicit document end */
+        ":config: 1\n---\n:other: 2\n", /* a second document */
+        ":a: [1, 2]\n",                 /* a flow value */
+    };
+    for (const char* y : engine_owns) {
+        yep_ytape t;
+        ASSERT_EQ(ytap_init(&t, y, strlen(y), 0), 0) << y;
+        int owned = ytap_fused_run(&t, NULL);
+        ytap_free(&t);
+        EXPECT_NE(owned, 0) << y;
+    }
+}

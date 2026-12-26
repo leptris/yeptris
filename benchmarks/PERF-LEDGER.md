@@ -5969,3 +5969,236 @@ constant pools all measured flat or hostile in #474).
   reproduce it on a quiet box.
 - CI bench pairs on shared runners are not an instrument below ~30%: two
   dispatches per ref disagreed by 20% on both sides of the same table.
+
+## 2026-12-26 — the small-document faces and the JSON tape write (#1935): the engine route's deferred create, the fused runner's marker and symbol keys, the DOM's scoped zero, the kind-derived tokens and the bounded clean probe (WIN: YAML parse small 7.08x, YAML generation small 2.94x, CBOR parse small 1.43x, JSON generation 1.14-1.31x on every size)
+
+Issue #1935: the serialbench C lane's small canonical documents lose
+3-4x to the field (`small.json` 142 B, `small.yaml` 163 B, `small.cbor`
+103 B) and JSON generation reads ~3x behind yyjson on all three sizes
+after #1815. The ask named the shape: fixed per-document setup
+dominating a ~1 KB input, and the generation lane's remaining gap.
+
+### The instruments
+
+The box ran at a 1-minute load of 183 when the round opened and 60-90
+through the measurements, so **every verdict below is thread-CPU time**
+(`CLOCK_THREAD_CPUTIME_ID`, `probe1935`: one process per side, the
+serialbench lanes reproduced call for call — `parse + free`, `parse +
+serialize + free`, the hot `serialize + free` on a parsed document),
+interleaved alternating pairs, the median of per-pair ratios and the
+band the min/max pair. The same-binary floor (base against a copy of
+itself, `jserhot medium`, 9 pairs): **0.970 [0.949-1.037]**. The
+serialbench-c harness pair (two binaries differing only in the engine
+archive; ryml v0.7.2 / yyjson 0.13.0 pins) rides beside it — its
+`iters = {10, 3, 1}` and wall clock quantize the small cells at 100
+ns/op and swing the medium/large cells ±30% on identical code, so its
+small rows are reported and its medium/large cells are not.
+
+Libs: non-LTO Release both sides (AppleClang 15 — the serialbench lane's
+own configuration). Base = main 14e1da79.
+
+### The profiles
+
+**yparse small, base (`sample`, 2,314 samples):** `yep_engine_create` →
+`__bzero` **1,183 (51%)** — `sizeof(yep_engine)` is 205,680 B and the
+8,192-line fold array alone is 196,608 of it, zeroed on EVERY parse,
+including the parses whose document the fused block runner then owns
+without ever running the engine; `engine_run_impl` 451 (19%); the fused
+runner's bail attempt 42; `yep_engine_destroy` 38; `ytap_init` 25;
+`yep_engine_detach_pool` 13; the gate scan 12; the `&` memchr 9.
+
+**Why the runner bailed:** `small.yaml` opens with a `---` line (the
+marker was the engine's alone) and every key LEADS with a non-structural
+`:` (`:config:`). The sweep's stop is the first `:` or `#` at/after the
+indent, so the stop sat ON the key's own first byte, the key arm's
+"colon followed by blank" test failed, and the line fell to the
+unclassified bail — `./yprobe` reads `fused_rc=1` on the fixture at
+base and `fused_rc=0` at the cut.
+
+**ygen small, cut (`sample`, 2,049 samples):** `yep_doc_dom` →
+`dom_from_ytape` **751 (55%)** of the lane — the replay's facts
+(`plain_safe_walk` 155, `yep_scan_dq_forced` 56, `yep_scan_scalar_facts`
+19, `yep_core12_plain` 35), `yep_dom_create`'s memset **243 (18%)**,
+`dom_reserve_total` → `yep_pool_alloc` 96; the serialize walk 283 (21%);
+the fused parse 318 (23%).
+
+**jserhot medium, base (`sample`, ~3,000 samples):** `yep_emit_json_tape`
+self 1,402 (47%) | `yep_scan_json_clean` **955 (32%)** | `tq_write_tok`
+327 (11%) | `tq_resolve` 216 (7%) | `json_typed_token` 174 +
+`yep_tag_bool_value` 169 (11%) | `wr_copy` 91 + memmove 70 (5%) |
+`tq_room` 65 (2%). After: the loop 1,203 (50%), `tq_resolve` 568 (23%,
+the probe now inlined into it), `tq_write_tok` 259 (11%), the copies
+163 (7%), `tq_room` 80, the delegated `yep_scan_json_clean` tail 80.
+
+**jparse medium, base:** 99.8% `yep_tape_walk_lenient_fused`; `madvise`
+166 (5% — the 3 MB carve's free, #1901's first-touch item).
+
+### The cuts
+
+- **A — `parse.c`: the engine exists for the engine route alone.** The
+  create (205 KiB memset + the nametab + the finish pool), the option
+  plumbing, the `&` memchr and `yep_engine_prepare` move into the branch
+  that runs `yep_engine_run`; the flow-rooted and fused-block routes
+  never create it. Every failure path keeps its own cleanup order.
+- **B — `dom/ytape.c`: a leading `---` line.** `"---"` as the very first
+  line, followed by spaces/tabs and the break (CR, LF or CRLF), is
+  skipped before the sweep: the engine's DOCUMENT_START for it is the
+  `3u` record already written (an implicit document gets the same one)
+  and every span below is an absolute offset into the same buffer, so the
+  records replay identically. Same-line content, a comment on the
+  marker, EOF after it, a marker anywhere later and `...` all stay with
+  the engine.
+- **C — `dom/ytape.c`: a plain key may lead with a non-structural `:`.**
+  When the sweep's stop IS the indent and the byte after that colon is
+  not blank (":config: v"), a byte loop re-scans the line for the first
+  STRUCTURAL `:` (blank or EOL after it) — the separator the key arm
+  expects, where the engine's plain scan ends the key. A `#` first or no
+  structural colon leaves the line to the arms exactly as the sweep's own
+  answer did (both bail to the engine: `: v`, `:a: b: c`).
+- **D — `dom/dom.c`: the DOM's scoped zero.** `yep_dom_create` zeroes
+  the header (through the lazy side tables) and the span memo; the three
+  per-frame stacks (`stack`, `map_pending_key`, `pending_key_id` — 12 KiB
+  at `YEP_DOM_MAX_DEPTH`) are write-before-read by construction (every
+  push initializes its slot's flags before `depth++`, every read sits at
+  `depth-1` — `dom.c`'s on_block_open/on_map_start, `ytape.c`'s replay
+  and the CBOR sink all follow the law), so they take no zero. 15,368 B
+  → 3.4 KiB.
+- **E — `emit/tape_json.c`: the kind spells the token.** `null`/`true`/
+  `false` from the record's kind (tape.c's literal arm matched the word
+  byte for byte and checked its boundary) and an INT record's source text
+  raw (its digits-only arm, `strict_nums=1` — this route's only producer
+  is `parse_json`'s clean walk — proved exactly JSON's
+  `-?(0|[1-9][0-9]*)`). FLOAT keeps `json_typed_token`: its
+  shortest-round-trip spelling is the printer's. `tq_room` and
+  `tq_write_tok` are `static inline` (the compiler's choice).
+- **F — `scan/scan.h`: `yep_scan_json_clean_bounded`.** The flat-tape
+  write probes every string it writes and object documents are short
+  spans: one masked word answers up to 8 bytes, two up to 16 — the SSOT
+  kernel's own three tests — with every load bounded by the caller's
+  window (the tape's source end; a read past the span is legal only
+  inside the document's input). Longer spans and short windows ride
+  `yep_scan_json_clean`.
+
+### Measured (thread-CPU interleaved pairs; median of per-pair ratios, band in brackets)
+
+| lane | base | cut | ratio |
+|---|---|---|---|
+| yparse small — parse + free | 3.74 us | **0.53 us** | **7.080x** [6.735-7.548] (11 pairs) |
+| ygen small — parse + serialize + free | 5.21 us | **1.80 us** | **2.937x** [2.841-3.199] (11 pairs) |
+| cparse small — decode + free | 0.88 us | **0.62 us** | **1.433x** [1.342-1.459] / 1.456x [1.316-1.592] (9 + 11 pairs) |
+| jserhot medium — the tape write | 275 us | **210 us** | **1.305x** [1.226-1.387] (9 pairs) |
+| jserhot large | 3.30 ms | **2.81 ms** | **1.219x** [1.138-1.337] (7 pairs) |
+| jgen medium — parse + serialize + free | 410 us | **342 us** | **1.183x** [1.144-1.295] (9 pairs) |
+| jgen large | 4.77 ms | **4.25 ms** | **1.141x** [1.105-1.184] (7 pairs) |
+| jgen small | 0.46 us | **0.41 us** | **1.137x** [1.075-1.168] (9 pairs) |
+| *the same-binary floor* | | | *0.970x* [0.949-1.037] |
+| yparse medium (control) | 1.36 ms | 1.36 ms | 1.001x [0.929-1.041] |
+| ygen medium (control) | 2.00 ms | 2.00 ms | 1.003x [0.938-1.115] |
+| yserhot small (control) | 0.36 us | 0.36 us | 1.011x [0.990-1.048] |
+| yparse large (control) | 14.3 ms | 13.6 ms | 1.047x [0.947-1.064] |
+| jparse small (control) | 0.20 us | 0.20 us | 1.014x [0.997-1.044] |
+| jparse medium (control) | 145 us | 142 us | 1.057x [0.978-1.151] |
+| cparse medium (control) | 0.60 ms | 0.62 ms | 0.974x [0.865-1.056] |
+| cparse large (control) | 10.9 ms | 11.0 ms | 0.990x [0.968-1.032] |
+
+The serialbench-c harness pair (3 alternating runs per side, medians;
+the referee columns ride in the same runs):
+
+| row (small — the cells the harness can resolve) | base | cut | referee, base → cut |
+|---|---|---|---|
+| yaml parsing, yeptris | 285,714 ips | **1,666,670 ips (5.83x)** | rapidyaml 1,081,080 → 1,038,963 (0.96x) |
+| yeptris against rapidyaml, in-pair | 0.26x | **1.60x** | |
+| yaml generation, yeptris | 196,078 ips | **588,235 ips (3.00x)** | rapidyaml 805,345 → 781,742 (0.97x) |
+| yeptris against rapidyaml, in-pair | 0.24x | **0.75x** | |
+| json generation, yeptris | 2,000,008 ips | 2,499,981 ips (1.25x, one 100 ns quantum) | yyjson 3,333,373 → 4,999,962 (1.50x — the same quantum) |
+| cbor parsing, yeptris | 1,428,572 ips | 1,666,670 ips (1.17x, the quantum) | tinycbor 3,333,373 → 3,333,308 (1.00x) |
+
+Against the issue's table (ubuntu-24.04-gcc, a different box — a
+PROJECTION by the factors above, not a measurement): yaml parse small
+168,291 -> ~1.19M ips against rapidyaml's 662,778 (~1.8x, ahead); yaml
+generation small 121,457 -> ~357K against 514,774 (~0.69x); cbor parse
+small 702,445 -> ~1.01M against 2,376,426 (~0.43x); json generation
+small/medium/large 0.29 / 0.39 / 0.33 -> ~0.33 / ~0.46 / ~0.38 of
+yyjson.
+
+### Parity and the gates
+
+- **Tree + face parity, base against cut:** FNV-1a64 over the DOM tree
+  hash (kind, style, tag id, value, anchor, children in order) and ten
+  serialize faces per file (YAML, three JSON lanes, the post-tree faces,
+  the CBOR decode's tree and both of its serializations) — byte-identical
+  on **2,980 files** (yaml-test-suite, json-test-suite, psych-pure, the
+  fuzz corpora, jsonschema) plus 48 hand vectors (the marker/symbol-key
+  rides and the shapes that stay with the engine).
+- **The route gate:** the engine route's ytape against the fused route's,
+  word for word — 0 mismatches on the same 2,980 files + 48 vectors. The
+  three corpus files where the pair differs (r75-tape-raw-ps,
+  anchor-charset-ps-comment-artifact, tape-root-pending-sibling) differ
+  IDENTICALLY on base (the first two carry raw PS/NEL, which
+  `parse_impl`'s `norm_kept_raw` gate keeps off the fused route — the
+  probe has no such gate; the third is a pre-existing record-count
+  difference the FusedTape suite pins as tree-identical).
+- **fuzz_diff (the libyaml DIFFER), ledger-aware, over the corpora +
+  snapshots + the serialbench fixtures + the vectors: 405 inputs, 0
+  divergences.**
+- Release ctest (LTO) **920/920**; the libyaml-differential build
+  **1445/1445**; Debug+ASan+UBSan **916/917** — the one red is
+  `JsonHpp.Errors`, which aborts identically on a PRISTINE origin/main
+  ASan build (the #1824 row's documented local toolchain case).
+- `leaks --atExit` x3 on ygen small and once each on jgen medium, cparse
+  small, yparse small: **0 leaks**.
+- New unit pins: `Parse.LeadingMarkerAndSymbolKeysRideTheFusedWalk` (the
+  route, the tree parity against the eager engine DOM, and the eight
+  engine-owned shapes), `TapeJsonRoute.TypedTokensSpellFromTheirKind`
+  (every literal kind + the int edges, against the materialized tree
+  walk), `LineShape.JsonCleanBoundedMatchesTheKernel` (the bounded probe
+  against the SSOT kernel: 200 random buffers x 41 lengths x 16 start
+  alignments x 9 window ends, the specials biased in).
+- clang-format 18 and 22 clean; `-Wall -Wextra` clean (the one build-log
+  line is the pre-existing `ld: ignoring duplicate libraries` at a test
+  link).
+
+### Measured and reverted
+
+- **`always_inline` on the tape walk's helpers** (`tq_resolve`, `tq_room`,
+  `tq_write_tok`, the #1815 cut-3 shape): the hot serialize read 185-198
+  us (another 1.08x) but the generation lanes PAID for the code size —
+  `jgen small` 403-409 -> 422-449 ns and `jgen medium` 337-346 -> 355-368
+  us; the resolve+room-only variant read worse on both. Reverted to the
+  compiler's own choice. Do not retry forced inlining on this walk.
+
+### Verdict
+
+KEPT. The issue's small rows move from 3-4x behind to at-or-near the
+field on the YAML parse row (0.26x -> 1.60x of rapidyaml in the harness
+pair) and 2.9x on the YAML generation row; CBOR's small decode gains the
+DOM's scoped zero (1.43x); JSON generation gains 1.14-1.31x on every
+size with the medium/large prize still open.
+
+### What remains (for whoever reopens this lane)
+
+- **ygen small is materialization-bound now** (55% `dom_from_ytape` of a
+  1.80 us lane): the per-scalar facts (`plain_safe_walk` 155 +
+  `yep_scan_dq_forced` 56 + `yep_core12_plain` 35 + `yep_scan_scalar_facts`
+  19 samples of 2,049), `dom_reserve_total`'s pool block (96) and the
+  DOM's remaining 3.4 KiB zero. The yyjson-shaped end state is the #1815
+  cut-1 twin: a `yeptris_serialize` that walks the YAML RECORDS and never
+  builds the tree.
+- **The engine route's 205 KiB create memset is untouched** — it now
+  costs only the documents that run the engine, where it is under 0.2%
+  of the parse. The shape, if a small engine-route document matters: the
+  fold array (96% of the struct) allocated on the second fold piece (the
+  single-line case never touches it), the frames inline.
+- **The fused runner's remaining small-fixture bails:** root sequences,
+  single-quoted values (medium.yaml's timestamps — the whole medium
+  fixture rides the engine), `--- a: 1` (a same-line node), `--- # c`.
+- **JSON generation:** the walk's own loop is 50% of the serialize and
+  the parse leg is 145 us of medium's 342 (99.8% the fused walk; 5%
+  `madvise` on the 3 MB carve — #1901's first-touch item, memory/'s).
+  `tq_write_tok`/`tq_room` stay out-of-line by the compiler's choice
+  (the forced-inline dead end above); `tq_resolve`'s two calls per pair
+  hand a 64-byte token by address — the next shape is a pair-local
+  resolve that writes through the cursor without the token struct.
+- **CBOR medium/large are per-item costs** (the DOM build: `dom_place`
+  17%, `dom_open_node` 14%, `yep_utf8_validate` 7.5% of the small
+  decode), not setup — tinycbor validates without building a tree.

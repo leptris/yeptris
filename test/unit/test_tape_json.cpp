@@ -321,3 +321,32 @@ TEST(TapeJsonRoute, RespelledFloatTokensOutliveResolve) {
     EXPECT_EQ(json(pair.h),
               "{\"a\": 0.000000001, \"b c\": -0.0000000012345678901234566, \"d\": 1e+21}\n");
 }
+
+/* The kind-derived typed spellings (#1935): the walk writes the literal
+ * words and the JSON-number ints from the record's KIND alone — the
+ * strict record walk validated the literal word and the int grammar at
+ * record time (tape.c's literal/digits-only arms), so the resolver's
+ * bool scan and json_int_token re-derivation answered what the kind
+ * already says. The bytes must equal the materialized tree walk's,
+ * which still re-derives the tag through json_typed_token. Every
+ * literal kind, the int edge shapes (-0, 0, negative, 64-bit overflow
+ * — source text kept), and a float beside them. */
+TEST(TapeJsonRoute, TypedTokensSpellFromTheirKind) {
+    const char* docs[] = {
+        R"([null, true, false, 0, -0, 1, -1, 12345678901234567890, -9223372036854775809])",
+        R"({"a": null, "b": true, "c": false, "d": 0, "e": -0, "f": 12345})",
+        R"({"n": null, "t": true, "f": false, "i": 7, "fl": 1.5, "e": 1e10, "big": 1e309})",
+        R"([{"k": [true, false, null]}, {"k": 12}])",
+    };
+    for (const char* src : docs) {
+        Lazy a(src);
+        a.expect_lazy();
+        const std::string tape = json(a.h);
+        const std::string tape_c = json(a.h, 1);
+        /* the tree route: force the materialization, then serialize */
+        Lazy b(src);
+        ASSERT_NE(yeptris_document_root(b.h, 0), nullptr);
+        EXPECT_EQ(tape, json(b.h)) << src;
+        EXPECT_EQ(tape_c, json(b.h, 1)) << src;
+    }
+}

@@ -356,3 +356,42 @@ TEST(LineShapeArms, QuotedAndTaggedStillParse) {
 }
 
 } // namespace
+
+/* #1935: yep_scan_json_clean_bounded — the flat-tape JSON write's
+ * inlined word probes — must agree with the SSOT byte kernel over every
+ * span length, every start alignment and every window edge: its word
+ * loads may read past the span only INSIDE [p, end), and special bytes
+ * past the span in the same word must be masked out. */
+TEST(LineShape, JsonCleanBoundedMatchesTheKernel) {
+    char buf[96];
+    uint32_t seed = 0x9E3779B9u;
+    auto rnd = [&seed]() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return seed;
+    };
+    static const char specials[] = {'"', '\\', 0x00, 0x01,       0x1f,
+                                    ' ', 'a',  0x7f, (char)0x80, (char)0xff};
+    for (int round = 0; round < 200; round++) {
+        for (int i = 0; i < 96; i++) {
+            unsigned v = rnd() & 0xFFu;
+            if ((rnd() & 3u) == 0u) {
+                v = (unsigned char)specials[rnd() % sizeof(specials)];
+            }
+            buf[i] = (char)v;
+        }
+        for (uint32_t len = 0; len <= 40; len++) {
+            for (uint32_t start = 0; start < 16; start++) {
+                const char* p = buf + start;
+                int want = yep_scan_json_clean(p, len);
+                for (uint32_t extra = 0; extra <= 8; extra++) {
+                    const char* end = p + len + extra;
+                    ASSERT_EQ(yep_scan_json_clean_bounded(p, len, end), want)
+                        << "start=" << start << " len=" << len << " extra=" << extra
+                        << " round=" << round;
+                }
+            }
+        }
+    }
+}
