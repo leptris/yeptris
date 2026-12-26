@@ -36,11 +36,35 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.115 — live across all five runtimes** (C +
-ruby `0.6.115.0` + py `0.6.115.0` + rs `0.6.114`/ts `0.6.115`, registry-checked
-2026-12-21; the rs crate number trails the engine by one — release-plz
-bumps from the crate's own version — while its vendored snapshot IS the
-v0.6.115 engine, per ENGINE_REF). **v0.6.115** — the `prefer_single_quotes`
+**Latest release: v0.6.120 — live across all five runtimes** (C +
+ruby `0.6.120.0` + py `0.6.120.0` + rs `0.6.120`/ts `0.6.120`, registry-checked
+2026-12-27; the rs crate number met the engine line at 0.6.120 — release-plz
+bumps from the crate's own version — and its vendored snapshot IS the
+v0.6.120 engine, per ENGINE_REF). **v0.6.120** — the small-document
+faces (#1935; #1936): the parser engine is created only for the route
+that runs it (its 205 KiB create memset was half of a small YAML
+parse), the fused block runner owns the leading `---` marker and the
+symbol-shaped plain keys (`:config: v`), the DOM's per-frame depth
+stacks are no longer zeroed per document, and the JSON tape write
+spells its typed tokens from the record kind behind a bounded clean
+probe — YAML parse small **7.08x**, YAML generation small **2.94x**,
+CBOR parse small **1.43x**, the JSON serialize walk 1.31x/1.22x and the
+generation lane 1.18x/1.14x on medium/large, byte-identical on 2,980
+corpus files x 10 faces. The same wave landed binding-side: the wasm
+tape's small-document path (yeptris-ts #97/#98), the Ruby object-graph
+CBOR dump/load walk (yeptris-ruby #514/#515) and the Python
+document-sized key cache + reused wire encoder (yeptris-py #249/#250).
+The cut before it: v0.6.119 — big-endian hosts (s390x): the SWAR walks
+load their words in canonical little-endian lane order
+(`yep_load_le64`/`yep_load_le32` — the s390x wheel hang), and nametab's
+`load_small` handles 8-byte anchor names and packs canonical bytes
+(#1932). The cut before it: v0.6.118 — the win32 build: `yep_ctz64`
+scans word by word on 32-bit MSVC (#1929). The cut before it: v0.6.117
+— the ILP32 layout pins: the `sizeof(YeptrisValue)` assert states its
+real invariant and the plan result's str-lane discriminator is an
+explicit parameter (#1927). The cut before it: v0.6.116 — a long block
+double-quoted scalar folds at `best_width` like libyaml (#1923; #1924).
+The cut before it: v0.6.115 — the `prefer_single_quotes`
 emit option (#1919): an appended, size-versioned `yeptris_emit_options`
 field that routes a scalar the default routing double-quotes through
 libyaml's single_quoted_allowed law — `'a: b'` the way Psych.dump spells
@@ -49,7 +73,7 @@ styles kept (exposed as `EmitOptions::prefer_single_quotes(true)` in
 yeptris-rs, #203); and two value-drain fixes: untagged floats with
 unsigned exponents now answer PyYAML's string through every drain under
 11_COMPAT (#1907), and the tape classify's tab defer-scan gains the CR
-arm (#1913). The previous cut: v0.6.114 — two round-trip fixes and the
+arm (#1913). The cut before it: v0.6.114 — two round-trip fixes and the
 last two emit lanes: an empty value inside a flow collection that is a
 sequence item was spelled `~`, changing the tree on every emit face —
 1,545 DATA rows repaired with 0 regressions (#1904); an alias node no
