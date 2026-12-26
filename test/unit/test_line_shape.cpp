@@ -371,8 +371,8 @@ TEST(LineShape, JsonCleanBoundedMatchesTheKernel) {
         seed ^= seed << 5;
         return seed;
     };
-    static const char specials[] = {'"', '\\', 0x00, 0x01,       0x1f,
-                                    ' ', 'a',  0x7f, (char)0x80, (char)0xff};
+    static const unsigned char specials[] = {'"', '\\', 0x00, 0x01, 0x1f,
+                                             ' ', 'a',  0x7f, 0x80, 0xff};
     for (int round = 0; round < 200; round++) {
         for (int i = 0; i < 96; i++) {
             unsigned v = rnd() & 0xFFu;
