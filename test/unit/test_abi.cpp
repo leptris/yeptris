@@ -6,6 +6,7 @@
  * (docs/ABI.md, TODO.impl/20).
  */
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -13,6 +14,7 @@
 
 #include <yeptris.h>
 #include <yeptris/json.h>
+#include <yeptris/query.h>
 
 /* ---- Handle sizes: opaque, pointer-sized — by construction and by test. */
 static_assert(sizeof(YeptrisDocument) == sizeof(void*), "YeptrisDocument must be pointer-sized");
@@ -34,6 +36,22 @@ static_assert(YEPTRIS_ERROR_IO == 5, "pinned ABI value");
 static_assert(YEPTRIS_ERROR_ARG == 6, "pinned ABI value");
 static_assert(YEPTRIS_ERROR_UNSUPPORTED == 7, "pinned ABI value");
 static_assert(YEPTRIS_ERROR_INTERNAL == 8, "pinned ABI value");
+static_assert(YEPTRIS_ERROR_SCHEMA == 9, "pinned ABI value");
+static_assert(YEPTRIS_ERROR_NOT_FOUND == 10, "pinned ABI value (#1944)");
+static_assert(YEPTRIS_ERROR_PATCH == 11, "pinned ABI value (#1946)");
+
+/* ---- JSON Pointer (RFC 6901) view: kinds + layout pinned (#1944). */
+static_assert(YEPTRIS_POINTER_NULL == 0, "pinned ABI value");
+static_assert(YEPTRIS_POINTER_BOOL == 1, "pinned ABI value");
+static_assert(YEPTRIS_POINTER_INT == 2, "pinned ABI value");
+static_assert(YEPTRIS_POINTER_FLOAT == 3, "pinned ABI value");
+static_assert(YEPTRIS_POINTER_STRING == 4, "pinned ABI value");
+static_assert(YEPTRIS_POINTER_SEQUENCE == 5, "pinned ABI value");
+static_assert(YEPTRIS_POINTER_MAPPING == 6, "pinned ABI value");
+static_assert(offsetof(YeptrisPointerView, str) == 8, "pointer view layout pinned");
+static_assert(offsetof(YeptrisPointerView, i64) ==
+                  offsetof(YeptrisPointerView, str) + sizeof(const char*) + sizeof(size_t),
+              "pointer view: the 64-bit payload follows str/str_len with no padding");
 
 /* ---- Node kind / scalar style enums: pinned (TODO.impl/11). */
 static_assert(YEPTRIS_NODE_SCALAR == 0, "pinned ABI value");

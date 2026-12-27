@@ -1,0 +1,2 @@
+{"a/b":1,"m~n":2}
+[{"op":"test","path":"/a~1b","value":1},{"op":"remove","path":"/m~0n"}]

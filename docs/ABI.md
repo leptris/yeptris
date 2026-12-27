@@ -8,9 +8,12 @@
   fields in public headers — bindings hard-code nothing but the
   pointer.
 - **Enum values are ABI**: `YeptrisStatus`, node kinds, scalar styles,
-  tag ids, event types. Changing a value requires a major bump and a
-  binding rebuild; adding new values at the end is compatible.
-- **Status codes are 0..8, contiguous, 0 = OK.**
+  tag ids, event types, `YeptrisPointerKind`. Changing a value requires
+  a major bump and a binding rebuild; adding new values at the end is
+  compatible.
+- **Status codes are 0..11, contiguous, 0 = OK** (9 `SCHEMA`, 10
+  `NOT_FOUND` (#1944, JSON Pointer), 11 `PATCH` (#1946, JSON Patch) —
+  all appended).
 
 ## Option structs are versioned by size
 
@@ -49,6 +52,15 @@
   answer as an allocation failure, never as an empty tape.
 - `yeptris_schema_column` / `yeptris_desc_node` (`schema.h`): gated
   by `YEPTRIS_DESC_ABI` (see docs/schema-abi.md).
+- `yeptris_pointer_view` (`query.h`, #1944): the JSON Pointer answer a
+  binding reads after `yeptris_tape_at_pointer` /
+  `yeptris_document_at_pointer` — `kind`/`owned`/`exact`/`b` then
+  `str`/`str_len`/`i64`/`f64` (pinned by offsets in `test_abi.cpp`).
+  Never reorder; only append. A view with `owned == 1` (a tape string
+  that had to be unescaped) is released with
+  `yeptris_pointer_view_free`; every other view borrows. The JSON
+  Patch faces (`yeptris_json_patch`, `yeptris_json_merge_patch`) are
+  appended exports — the symbol set grows, no existing entry changes.
 
 ## Shared library versioning (when `YEPTRIS_BUILD_SHARED` ships)
 

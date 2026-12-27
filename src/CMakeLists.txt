@@ -70,6 +70,8 @@ set(YEPTRIS_SOURCES
     yeptris/emit/float/print.c
     yeptris/emit/float/dragon.c
     yeptris/emit/float/fpconv.c
+    yeptris/query/ptr.c
+    yeptris/query/patch.c
 )
 
 if(YEPTRIS_WITH_CBOR)
@@ -130,6 +132,7 @@ set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/visit.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/json.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/types.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/query.h
 )
 
 set(YEPTRIS_INCLUDE_DIRS

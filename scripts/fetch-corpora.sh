@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fetch-corpora.sh — pinned conformance corpora (TODO.impl/16, 08C).
 #
-# Both corpora are fetched at pinned revisions into test/conformance/data/
+# The corpora are fetched at pinned revisions into test/conformance/data/
 # (gitignored). Reproducible: the pins live here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 DATA=test/conformance/data
 YTS_PIN=da267a5c4782e7361e82889e76c0dc7df0e1e870 # yaml-test-suite
 JTS_PIN=1ef36fa01286573e846ac449e8683f8833c5b26a # JSONTestSuite (nst)
+JPT_PIN=2a928f9044aad35c74e2788d498bcf2c6b91adea # json-patch-tests (RFC 6902 vectors, #1946)
 
 mkdir -p "$DATA"
 
@@ -27,3 +28,12 @@ if [ ! -d "$DATA/json-test-suite" ]; then
 else
     echo "corpora: $DATA/json-test-suite already present"
 fi
+
+if [ ! -d "$DATA/json-patch-tests" ]; then
+    git -c core.autocrlf=false clone -q https://github.com/json-patch/json-patch-tests.git "$DATA/json-patch-tests"
+    git -C "$DATA/json-patch-tests" checkout -q "$JPT_PIN"
+    echo "corpora: fetched json-patch-tests at $JPT_PIN"
+else
+    echo "corpora: $DATA/json-patch-tests already present"
+fi
+
