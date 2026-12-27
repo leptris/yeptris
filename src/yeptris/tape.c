@@ -33,7 +33,6 @@
 #include "common/error.h"
 #include "common/simd_text.h"
 #include "encoding/encoding.h"
-#include "memory/allocator.h"
 #include "memory/carve.h"
 #include "parse/scalars.h"
 #include "scan/json.h"
