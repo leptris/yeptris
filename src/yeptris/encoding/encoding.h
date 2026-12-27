@@ -18,6 +18,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h> /* memcpy: the windowed word loads below */
 
 #include "memory/allocator.h"
 
@@ -54,6 +55,38 @@ int yep_utf8_validate(const unsigned char* p, size_t len, size_t* err_pos);
  * either end). Verdict-only: no err_pos (the authoritative walk re-runs
  * on the reject route). The rules are yep_utf8_validate's, one DFA. */
 int yep_utf8_validate_span(const unsigned char* p, size_t len);
+
+/* The well-formedness gate for a caller that holds the input window
+ * (#1935 remainder): a pure-ASCII span is well-formed by construction, and
+ * two masked SWAR word tests answer a span up to 16 bytes in registers —
+ * the CBOR decode validates every text string in the corpus, and the
+ * validator's call frame plus its per-byte ASCII tail was 10-13% of that
+ * lane. Branchless inside the window on purpose (the same lesson the flat
+ * tape's byte-presence probe taught: `len < 8`-shaped branches on a corpus
+ * whose string lengths vary cost more than the tests). Any high byte, or a
+ * span past the window, defers to yep_utf8_validate — the authority, and
+ * the only place a rejection is decided (err_pos included). `end` bounds
+ * the loads: a word may be read only while it sits inside [p, end). */
+static inline int yep_utf8_span_ok(const unsigned char* p, size_t len, const unsigned char* end) {
+    if (len == 0) {
+        return 1;
+    }
+    if (len > 16u || (size_t)(end - p) < 16u) {
+        return yep_utf8_validate(p, len, NULL);
+    }
+    uint64_t w0;
+    uint64_t w1;
+    memcpy(&w0, p, 8);
+    memcpy(&w1, p + 8, 8);
+    size_t n0 = len < 8u ? len : 8u;
+    size_t n1 = len > 8u ? len - 8u : 0u;
+    uint64_t m0 = 0x8080808080808080ull >> (64u - 8u * (unsigned)n0);
+    uint64_t m1 = n1 != 0u ? (0x8080808080808080ull >> (64u - 8u * (unsigned)n1)) : 0u;
+    if (((w0 & m0) | (w1 & m1)) != 0) {
+        return yep_utf8_validate(p, len, NULL);
+    }
+    return 1;
+}
 
 /* ---- c-printable (YAML 1.2.2 [1]) — THE CHARSET SSOT -------------------
  *
