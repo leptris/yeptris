@@ -33,6 +33,7 @@ add_executable(test_unit
     unit/test_cpu.cpp
     unit/test_encoding.cpp
     unit/test_events.cpp
+    unit/test_json_events.cpp
     unit/test_stepping.cpp
     unit/test_emit.cpp
     unit/test_float.cpp
@@ -334,6 +335,26 @@ add_test(
     COMMAND fuzz_schema_compile ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/schema_compile
 )
 
+# the JSON pull face (#1960): pull verdicts against yeptris_parse_json,
+# the rejected-input emptiness, the stream's balance and the batch /
+# single-step equality — over the JSON corpus and the parse regression
+# family (YAML bytes answer the same verdict on both faces)
+add_executable(fuzz_json_events fuzz/fuzz_json_events.c)
+target_link_libraries(fuzz_json_events PRIVATE yeptris_static)
+target_include_directories(fuzz_json_events PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+target_compile_definitions(fuzz_json_events PRIVATE YEP_FUZZ_STANDALONE)
+yeptris_set_warnings(fuzz_json_events)
+
+add_test(
+    NAME fuzz-json-events-corpus
+    COMMAND fuzz_json_events
+            ${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-test-suite/test_parsing
+)
+add_test(
+    NAME fuzz-json-events-regression
+    COMMAND fuzz_json_events ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse
+)
+
 # ---- JSON-Schema-Test-Suite (draft2020-12) driver (#885 item 2) --------
 # The vendored fixtures under conformance/jsonschema/tests are the
 # official suite's main tests; optional/ carries the pieces the
@@ -441,6 +462,12 @@ if(YEPTRIS_ENABLE_FUZZING)
     target_include_directories(fuzz_schema_compile_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
     yeptris_set_warnings(fuzz_schema_compile_lf)
     target_link_options(fuzz_schema_compile_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
+
+    add_executable(fuzz_json_events_lf fuzz/fuzz_json_events.c)
+    target_link_libraries(fuzz_json_events_lf PRIVATE yeptris_static)
+    target_include_directories(fuzz_json_events_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+    yeptris_set_warnings(fuzz_json_events_lf)
+    target_link_options(fuzz_json_events_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
 endif()
 endif()
 
@@ -497,6 +524,20 @@ yeptris_set_warnings(tape_diff)
 add_test(
     NAME tape-diff
     COMMAND tape_diff ${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-test-suite/test_parsing
+)
+
+# the JSON pull face over the JSONTestSuite corpus (#1960): verdict
+# parity with yeptris_parse_json on every case, the events rebuilding
+# parse_json's DOM where both accept, and every mark addressing the
+# bytes it names
+add_executable(json_events_suite flow/json_events_suite.c)
+target_link_libraries(json_events_suite PRIVATE yeptris_static)
+target_include_directories(json_events_suite PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+yeptris_set_warnings(json_events_suite)
+add_test(
+    NAME json-events-suite
+    COMMAND json_events_suite
+            ${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-test-suite/test_parsing
 )
 
 # ---- emitter differential vs libyaml's own emission (TODO.impl/17B) ---

@@ -38,6 +38,7 @@ set(YEPTRIS_SOURCES
     yeptris/events/pull.c
     yeptris/events/recorder.c
     yeptris/events/iterparse.c
+    yeptris/events/json_pull.c
     yeptris/events/yaml_compat.c
     yeptris/resolve/tags.c
     yeptris/resolve/core12.c
@@ -120,6 +121,7 @@ set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/dom.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/error.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/events.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/json_events.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/emit.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/resolve.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/parse.h
