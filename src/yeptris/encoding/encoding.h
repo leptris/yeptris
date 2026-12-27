@@ -128,6 +128,50 @@ int yep_printable_validate(const unsigned char* p, size_t len, size_t* err_pos);
 int yep_transcode_to_utf8(const yep_allocator* sys, yep_encoding enc, const unsigned char* src,
                           size_t len, unsigned char** out, size_t* out_len, size_t* err_pos);
 
+/* ---- output transcoding (#1951) -----------------------------------------
+ *
+ * The emitter writes UTF-8; the UTF-16 output options transcode at the
+ * flush (libyaml's yaml_emitter_set_encoding writes the same three
+ * encodings). The BOM rule is libyaml's: a non-UTF-8 stream OPENS with
+ * its BOM — UTF-16LE FF FE, UTF-16BE FE FF (yaml_emitter_emit_stream_start's
+ * yaml_emitter_write_bom, U+FEFF in the target encoding) — and UTF-8
+ * emits none. The encoder is stateful so a streaming flush may cut the
+ * UTF-8 at ANY byte: an incomplete sequence is carried to the next
+ * chunk. MECE: charset truth lives here; emit/ only asks for the bytes. */
+
+typedef struct yep_utf16_writer {
+    int big_endian;  /* 1 = UTF-16BE, 0 = UTF-16LE */
+    int bom_pending; /* the BOM rides the first emitted chunk */
+    uint32_t cp;     /* in-progress code point (the UTF-8 decode accumulator) */
+    uint32_t min;    /* the shortest well-formed value for the sequence in flight */
+    uint32_t need;   /* continuation bytes still owed (0 = between code points) */
+} yep_utf16_writer;
+
+/* The worst-case UTF-16 bytes for an n-byte UTF-8 chunk: 2x (an ASCII
+ * byte is one 16-bit unit), the two-byte BOM, and room for a sequence
+ * carried in from the previous chunk. SIZE_MAX on overflow. */
+size_t yep_utf16_room(size_t len);
+
+void yep_utf16_writer_init(yep_utf16_writer* w, int big_endian);
+
+/* Encodes the UTF-8 chunk [src, src+len) into dst, which must hold
+ * yep_utf16_room(len) bytes; writes the BOM on the first call.
+ * *out_len is the byte count written (0 when the chunk ended mid
+ * sequence and nothing complete is ready). Returns 0 on success, -1 on
+ * a short dst / size overflow, -2 on ill-formed UTF-8 (*err_pos names
+ * the offending byte — the emitter's own output is well-formed by
+ * construction, so -2 is a "cannot happen" guard). */
+int yep_utf16_encode(yep_utf16_writer* w, const unsigned char* src, size_t len, unsigned char* dst,
+                     size_t dst_cap, size_t* out_len, size_t* err_pos);
+
+/* The whole-buffer form: allocates yep_utf16_room(len) bytes through
+ * sys (the caller frees through the same allocator; the block carries
+ * a spare byte past *out_len), writes the BOM + the encoded bytes.
+ * Returns 0 ok, -1 allocation failure / overflow, -2 ill-formed UTF-8
+ * (or a truncated final sequence). */
+int yep_utf8_to_utf16(const yep_allocator* sys, int big_endian, const unsigned char* src,
+                      size_t len, unsigned char** out, size_t* out_len);
+
 #ifdef __cplusplus
 }
 #endif

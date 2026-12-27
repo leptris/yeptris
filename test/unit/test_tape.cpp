@@ -1238,3 +1238,37 @@ TEST(Tape, ColumnsMaterializeOnEveryRoute) {
         yeptris_tape_free(&t);
     }
 }
+
+TEST(JsonTape, OverCapLengthRefusedBeforeAnyRead) {
+    /* #1953: the 4 GiB - 16 input cap (0xFFFFFFF0: the tape's spans are
+     * uint32). The public tape faces and yeptris_parse_json answer ONE
+     * verdict — YEPTRIS_ERROR_ARG with the same message — and refuse
+     * BEFORE reading a byte: the buffer below is 3 bytes long, so any
+     * read of the claimed length would fault (and ASan would say so). */
+    const size_t over = (size_t)0xFFFFFFF0u + 1;
+    char tiny[4] = "[1]";
+    yeptris_json_tape t;
+    memset(&t, 0, sizeof(t));
+
+    EXPECT_EQ(yeptris_parse_json_tape(tiny, over, &t), YEPTRIS_ERROR_ARG);
+    std::string msg_strict = yeptris_last_error(NULL, NULL);
+    EXPECT_NE(msg_strict.find("4 GiB"), std::string::npos) << msg_strict;
+
+    memset(&t, 0, sizeof(t));
+    EXPECT_EQ(yeptris_parse_json_tape_lenient(tiny, over, &t), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_last_error(NULL, NULL), msg_strict);
+
+    YeptrisStatus st = YEPTRIS_OK;
+    EXPECT_EQ(yeptris_parse_json(tiny, over, &st), nullptr);
+    EXPECT_EQ(st, YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_last_error(NULL, NULL), msg_strict);
+
+    /* below the cap nothing changes: an ordinary document still parses
+     * on both faces */
+    ASSERT_EQ(yeptris_parse_json_tape("[1]", 3, &t), YEPTRIS_OK);
+    yeptris_tape_free(&t);
+    YeptrisDocument d = yeptris_parse_json("[1]", 3, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(d, nullptr);
+    yeptris_document_free(d);
+}
