@@ -2437,7 +2437,9 @@ YEPTRIS_API YeptrisStatus yeptris_parse_json_tape(const char* source, size_t len
 
 YEPTRIS_API size_t yeptris_tape_convert(yeptris_json_tape* t, size_t from, size_t to,
                                         int64_t* ivals, double* dvals) {
-    yeptris_tape_columns(t);
+    if (yeptris_tape_columns(t) != 0) {
+        return SIZE_MAX; /* the columns could not be materialized */
+    }
     if (t == NULL || t->_src == NULL || from > to || to > t->count) {
         return SIZE_MAX;
     }

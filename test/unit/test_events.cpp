@@ -498,6 +498,14 @@ TEST(Events, IterparseResumeSurvivesEncodingFrontEnd) {
                                 ' ',  0,    '2', 0, '\n', 0, '-',  0, '-', 0, '-',  0,
                                 '\n', 0,    'c', 0, ':',  0, ' ',  0, '3', 0, '\n', 0};
     EXPECT_EQ(iterparse_docs((const char*)le, sizeof(le)), 3) << "UTF-16LE transcode + resume";
+
+    /* a BOM-only UTF-16/32 source transcodes to NO bytes (the gate's
+     * buffer is NULL from there on): the empty stream frames once and
+     * ends — the runs must never form NULL+0 (UBSan's pointer-overflow) */
+    const unsigned char bomonly[] = {0xFF, 0xFE};
+    EXPECT_EQ(iterparse_docs((const char*)bomonly, sizeof(bomonly)), 0) << "BOM-only UTF-16LE";
+    const unsigned char bomonly32[] = {0x00, 0x00, 0xFE, 0xFF};
+    EXPECT_EQ(iterparse_docs((const char*)bomonly32, sizeof(bomonly32)), 0) << "BOM-only UTF-32BE";
 }
 
 /* (a) OOM mapping, route-level: the engine's fold cap (8192 pieces) is

@@ -125,7 +125,16 @@ YEPTRIS_API void yeptris_tape_free(yeptris_json_tape* tape);
  * records (no-op when the tape was built column-primary or the
  * columns are already materialized). Consumers reading the column
  * pointers directly (the FFI binding) must call this once first.
- * Returns 0 on success, nonzero on allocation failure. */
+ * Returns 0 on success, nonzero on failure. Today the columns are
+ * carved inside the same block as the records (tape_carve), so the
+ * materialization only copies fields and the call never allocates —
+ * it returns 0 for every tape the library builds (NULL included, which
+ * is a no-op). The int return is the ABI's forward contract: callers
+ * that read the columns off it (dom_from_tape, yeptris_tape_plan_walk,
+ * yeptris_tape_convert) branch on a nonzero as MEMORY, so a future
+ * separately-allocated column block fails there and never walks a
+ * NULL column. Tape.ColumnsNeverFailOnAnyRoute pins the 0 verdict on
+ * every route. */
 YEPTRIS_API int yeptris_tape_columns(yeptris_json_tape* t);
 
 YEPTRIS_API size_t yeptris_tape_convert(yeptris_json_tape* t, size_t from, size_t to,

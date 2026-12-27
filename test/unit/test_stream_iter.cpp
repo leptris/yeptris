@@ -12,6 +12,7 @@
 #include <string>
 
 #include <yeptris/dom.h>
+#include <yeptris/emit.h>
 #include <yeptris/parse.h>
 
 namespace {
@@ -227,5 +228,111 @@ TEST(StreamIter, SliceServesTheLastSuccessfulFrame) {
     EXPECT_EQ(bp, src);
     EXPECT_EQ(bl, strlen(src));
     EXPECT_EQ(yeptris_stream_iter_buffer(nullptr, &bp, &bl), YEPTRIS_ERROR_ARG);
+    yeptris_stream_iter_free(it);
+}
+
+/* ---- the returned documents own their bytes ---------------------------- */
+
+/* The iterator's gate may copy the input (UTF-16/32 transcode, NEL/LS/PS
+ * normalization). A returned document is the caller's to keep past the
+ * iterator — every view in it borrows its parse input — so on the owned
+ * routes the document carries its own slice copy (the parse front-end's
+ * `transcoded` law). Before the copy, freeing the iterator freed the
+ * bytes under live documents: an ASan heap-use-after-free on the first
+ * read. */
+TEST(StreamIter, DocumentsOutliveTheIteratorOwnedBuffer) {
+    /* "a: 1\n---\nb: 2\n" as UTF-16LE with the BOM: the iterator owns its
+     * (transcoded) buffer */
+    static const unsigned char in[] = {0xFF, 0xFE, 'a', 0, ':', 0, ' ', 0, '1',  0,
+                                       '\n', 0,    '-', 0, '-', 0, '-', 0, '\n', 0,
+                                       'b',  0,    ':', 0, ' ', 0, '2', 0, '\n', 0};
+    yeptris_stream_iter* it = yeptris_stream_iter_new((const char*)in, sizeof in, nullptr);
+    ASSERT_NE(it, nullptr);
+    YeptrisDocument docs[4] = {nullptr, nullptr, nullptr, nullptr};
+    size_t n = 0;
+    for (;;) {
+        YeptrisDocument d = nullptr;
+        YeptrisStatus st = yeptris_stream_iter_next(it, &d, nullptr);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        if (d == nullptr) {
+            break;
+        }
+        ASSERT_LT(n, 4u);
+        docs[n++] = d;
+    }
+    ASSERT_EQ(n, 2u);
+    /* the iterator handed out its OWN buffer (the transcode copy), so the
+     * documents must not borrow it */
+    const char* b = nullptr;
+    size_t bl = 0;
+    EXPECT_EQ(yeptris_stream_iter_buffer(it, &b, &bl), YEPTRIS_OK);
+    EXPECT_NE(b, (const char*)in);
+    yeptris_stream_iter_free(it); /* the documents must survive this */
+
+    for (size_t i = 0; i < n; i++) {
+        size_t len = 0;
+        char* out = yeptris_serialize(docs[i], &len);
+        ASSERT_NE(out, nullptr);
+        const std::string want = i == 0 ? std::string("a: 1\n") : std::string("b: 2\n");
+        EXPECT_EQ(std::string(out, len), want);
+        yeptris_free(out);
+        yeptris_document_free(docs[i]);
+    }
+}
+
+TEST(StreamIter, DocumentsOutliveTheIteratorNormalizedBuffer) {
+    /* the same two documents with NEL (U+0085) as the line break: the gate
+     * normalizes it to '\n' in its OWN copy, and the documents borrow
+     * that copy */
+    const std::string src = "a: 1\xC2\x85"
+                            "---\xC2\x85"
+                            "b: 2\xC2\x85";
+    yeptris_stream_iter* it = yeptris_stream_iter_new(src.data(), src.size(), nullptr);
+    ASSERT_NE(it, nullptr);
+    YeptrisDocument docs[2] = {nullptr, nullptr};
+    size_t n = 0;
+    for (;;) {
+        YeptrisDocument d = nullptr;
+        YeptrisStatus st = yeptris_stream_iter_next(it, &d, nullptr);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        if (d == nullptr) {
+            break;
+        }
+        ASSERT_LT(n, 2u);
+        docs[n++] = d;
+    }
+    ASSERT_EQ(n, 2u);
+    const char* b = nullptr;
+    size_t bl = 0;
+    EXPECT_EQ(yeptris_stream_iter_buffer(it, &b, &bl), YEPTRIS_OK);
+    EXPECT_NE(b, src.data());     /* the normalized copy is the iterator's */
+    yeptris_stream_iter_free(it); /* the documents must survive this */
+    for (size_t i = 0; i < n; i++) {
+        size_t len = 0;
+        char* out = yeptris_serialize(docs[i], &len);
+        ASSERT_NE(out, nullptr);
+        const std::string want = i == 0 ? std::string("a: 1\n") : std::string("b: 2\n");
+        EXPECT_EQ(std::string(out, len), want);
+        yeptris_free(out);
+        yeptris_document_free(docs[i]);
+    }
+}
+
+/* A BOM-only UTF-16 source transcodes to NO bytes: the gate's buffer is
+ * empty from there on. The runs must ride a non-NULL base (NULL+0 is UB
+ * — UBSan's pointer-overflow) and the stream is simply over. */
+TEST(StreamIter, BomOnlyUtf16SourceIsAnEmptyStream) {
+    static const unsigned char in[] = {0xFF, 0xFE};
+    yeptris_stream_iter* it = yeptris_stream_iter_new((const char*)in, sizeof in, nullptr);
+    ASSERT_NE(it, nullptr);
+    YeptrisDocument d = (YeptrisDocument)0x1;
+    size_t idx = 99;
+    EXPECT_EQ(yeptris_stream_iter_next(it, &d, &idx), YEPTRIS_OK);
+    EXPECT_EQ(d, nullptr);
+    EXPECT_EQ(idx, 0u);
+    const char* b = nullptr;
+    size_t bl = 1;
+    EXPECT_EQ(yeptris_stream_iter_buffer(it, &b, &bl), YEPTRIS_OK);
+    EXPECT_EQ(bl, 0u);
     yeptris_stream_iter_free(it);
 }

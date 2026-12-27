@@ -1145,3 +1145,96 @@ TEST(JsonTape, SixteenMiBKeyMeetsTheSimpleKeyLaw) {
         EXPECT_NE(lwhy.find("simple key"), std::string::npos) << lwhy;
     }
 }
+
+/* ---- the columns contract (tape.h): 0 on every route ------------------- */
+
+namespace {
+
+/* One document through both faces: the strict face builds the columns
+ * natively (recs == NULL), the lenient face builds the records and leaves
+ * the columns lazy (_rec_primary). The materialization's verdict is 0 on
+ * both — the columns live in the tape's own carved block, so the call
+ * copies fields and never allocates — and the verdict is idempotent and
+ * NULL-safe. dom_from_tape, yeptris_tape_plan_walk and
+ * yeptris_tape_convert branch on a nonzero as MEMORY; this pins that the
+ * arm is unreachable on every tape the library builds, so their walks
+ * always find the columns. */
+void columns_never_fail(const char* doc, int lenient) {
+    yeptris_json_tape t{};
+    YeptrisStatus rc = lenient ? yeptris_parse_json_tape_lenient(doc, strlen(doc), &t)
+                               : yeptris_parse_json_tape(doc, strlen(doc), &t);
+    ASSERT_EQ(rc, YEPTRIS_OK);
+    if (lenient) {
+        EXPECT_EQ(t._rec_primary, 1);
+        EXPECT_NE(t.recs, nullptr);
+        EXPECT_EQ(t._cols_ready, 0); /* lazy until the first touch */
+    } else {
+        EXPECT_EQ(t._rec_primary, 0);
+        EXPECT_EQ(t.recs, nullptr); /* the strict face's columns route */
+        EXPECT_NE(t.kinds, nullptr);
+    }
+    EXPECT_EQ(yeptris_tape_columns(&t), 0);
+    EXPECT_EQ(t._cols_ready, 1);
+    ASSERT_NE(t.kinds, nullptr);
+    ASSERT_NE(t.offs, nullptr);
+    ASSERT_NE(t.lens, nullptr);
+    ASSERT_GE(t.count, 2u);
+    /* the columns ARE the records: the root opener's link is its CLOSE */
+    EXPECT_EQ(t.kinds[0], (uint8_t)YEP_T_DOC);
+    EXPECT_TRUE(t.kinds[1] == YEP_T_SEQ_OPEN || t.kinds[1] == YEP_T_MAP_OPEN);
+    size_t close = t.offs[1];
+    ASSERT_LT(close, t.count);
+    EXPECT_EQ(t.kinds[close], (uint8_t)YEP_T_CLOSE);
+    EXPECT_EQ(t.offs[close], 1u);
+    if (lenient) {
+        yeptris_tape_rec r1 = t.recs[1];
+        EXPECT_EQ((uint8_t)(r1 & 0xFFu), t.kinds[1]);
+        EXPECT_EQ((uint32_t)(r1 >> 32), t.offs[1]);
+    }
+    /* idempotent: the second touch changes nothing and still answers 0 */
+    std::string kinds((const char*)t.kinds, t.count);
+    EXPECT_EQ(yeptris_tape_columns(&t), 0);
+    EXPECT_EQ(memcmp(kinds.data(), t.kinds, t.count), 0);
+    yeptris_tape_free(&t);
+}
+
+} // namespace
+
+TEST(Tape, ColumnsNeverFailOnAnyRoute) {
+    columns_never_fail("[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"}]", 0);
+    columns_never_fail("[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"}]", 1);
+    columns_never_fail("{\"a\":[1,2,3],\"b\":{\"c\":true}}", 0);
+    columns_never_fail("{\"a\":[1,2,3],\"b\":{\"c\":true}}", 1);
+    /* the scalar roots: one record past DOC on each face */
+    {
+        yeptris_json_tape t{};
+        ASSERT_EQ(yeptris_parse_json_tape("42", 2, &t), YEPTRIS_OK);
+        EXPECT_EQ(yeptris_tape_columns(&t), 0);
+        EXPECT_EQ(t.kinds[1], (uint8_t)YEP_T_INT);
+        yeptris_tape_free(&t);
+    }
+    {
+        yeptris_json_tape t{};
+        ASSERT_EQ(yeptris_parse_json_tape_lenient("42", 2, &t), YEPTRIS_OK);
+        EXPECT_EQ(yeptris_tape_columns(&t), 0);
+        EXPECT_EQ(t.kinds[1], (uint8_t)YEP_T_NUM);
+        yeptris_tape_free(&t);
+    }
+    /* NULL is a no-op, never a failure */
+    EXPECT_EQ(yeptris_tape_columns(nullptr), 0);
+    /* the convert entry rides the same contract: a lenient tape converts
+     * without an explicit materialization first */
+    {
+        yeptris_json_tape t{};
+        const char* doc = "[1, 2.5, 3]";
+        ASSERT_EQ(yeptris_parse_json_tape_lenient(doc, strlen(doc), &t), YEPTRIS_OK);
+        int64_t iv[8] = {0};
+        double dv[8] = {0};
+        size_t n = yeptris_tape_convert(&t, 0, t.count, iv, dv);
+        EXPECT_EQ(n, 3u);
+        EXPECT_EQ(iv[2], 1);
+        EXPECT_DOUBLE_EQ(dv[3], 2.5);
+        EXPECT_EQ(iv[4], 3);
+        yeptris_tape_free(&t);
+    }
+}
