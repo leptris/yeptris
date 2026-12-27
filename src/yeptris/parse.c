@@ -819,6 +819,35 @@ YEPTRIS_API void yeptris_document_free(YeptrisDocument handle) {
     yep_free(doc->sys, doc);
 }
 
+/* The contents half of yeptris_document_free (doc.h): frees everything
+ * the document owns and leaves the handle empty (its mutex stays
+ * initialized — the swap target query/patch.c adopts a scratch
+ * document into). */
+void yep_doc_release_contents(yeptris_document* doc) {
+    if (doc == NULL) {
+        return;
+    }
+    if (doc->lazy_tape != NULL) {
+        if (doc->lazy_kind == 1) {
+            ytap_free((yep_ytape*)doc->lazy_tape);
+        } else {
+            yeptris_tape_free((yeptris_json_tape*)doc->lazy_tape);
+        }
+        yep_free(doc->sys, doc->lazy_tape);
+        doc->lazy_tape = NULL;
+    }
+    yep_dom_destroy(doc->dom);
+    doc->dom = NULL;
+    yep_pool_destroy((yep_pool*)doc->finish_pool);
+    doc->finish_pool = NULL;
+    yep_free(doc->sys, doc->transcoded);
+    doc->transcoded = NULL;
+    doc->transcoded_len = 0;
+    doc->input = NULL;
+    doc->lazy_kind = 0;
+    doc->lazy_input_ascii = 0;
+}
+
 YEPTRIS_API size_t yeptris_document_count(YeptrisDocument handle) {
     yeptris_document* doc = (yeptris_document*)handle;
     yep_dom* dom = doc ? yep_doc_dom(doc) : NULL; /* NULL: the lazy

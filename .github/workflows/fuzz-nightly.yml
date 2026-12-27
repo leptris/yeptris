@@ -1516,6 +1516,12 @@ jobs:
       - name: fuzz_batch
         run: ulimit -s 32768 || true; ./build/test/fuzz_batch_lf -max_total_time="$YEP_FUZZ_SECS" -timeout=5 -rss_limit_mb=4096 corpus
 
+      # the JSON Pointer + Patch faces (#1944/#1946): untrusted TARGET
+      # and PATCH bytes — atomicity (a failed patch leaves the document
+      # byte-identical) and the JSON image's fixed point are the contracts
+      - name: fuzz_json_patch
+        run: ulimit -s 32768 || true; ./build/test/fuzz_json_patch_lf -max_total_time="$YEP_FUZZ_SECS" -timeout=5 -rss_limit_mb=4096 test/fuzz/corpus/json_patch
+
       - name: Retain crash artifacts
         if: failure()
         uses: actions/upload-artifact@v4

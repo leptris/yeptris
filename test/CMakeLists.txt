@@ -69,13 +69,16 @@ add_executable(test_unit
     unit/test_ytape.cpp
     unit/test_tape_json.cpp
     unit/test_plan.cpp
+    unit/test_json_pointer.cpp
+    unit/test_json_patch.cpp
     unit/test_cbor.cpp
     unit/test_cbor_marshal.cpp
 )
 target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"
     TEST_FUZZ_PARSE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse"
-    TEST_JSONSCHEMA_OUTPUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/output")
+    TEST_JSONSCHEMA_OUTPUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/output"
+    TEST_JSON_PATCH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-patch-tests")
 
 find_package(Threads REQUIRED)
 target_link_libraries(test_unit PRIVATE yeptris_static Threads::Threads
@@ -300,6 +303,21 @@ add_test(
     COMMAND fuzz_batch ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse
 )
 
+# the JSON Pointer + Patch faces (#1944/#1946): untrusted TARGET and
+# PATCH bytes through yeptris_json_patch / yeptris_json_merge_patch and
+# the pointer resolver — atomicity (a failed patch leaves the document
+# byte-identical) and the JSON image's fixed point are the contracts
+add_executable(fuzz_json_patch fuzz/fuzz_json_patch.c)
+target_link_libraries(fuzz_json_patch PRIVATE yeptris_static)
+target_include_directories(fuzz_json_patch PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+target_compile_definitions(fuzz_json_patch PRIVATE YEP_FUZZ_STANDALONE)
+yeptris_set_warnings(fuzz_json_patch)
+
+add_test(
+    NAME fuzz-json-patch-corpus
+    COMMAND fuzz_json_patch ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/json_patch
+)
+
 # the compiled-schema economy (#885 item 3): untrusted SCHEMA bytes —
 # not just instance bytes — through compile/validate/free must be
 # crash- and leak-clean (statuses OK/SCHEMA/PARSE/DEPTH/ENCODING/
@@ -411,6 +429,12 @@ if(YEPTRIS_ENABLE_FUZZING)
     target_include_directories(fuzz_batch_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
     yeptris_set_warnings(fuzz_batch_lf)
     target_link_options(fuzz_batch_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
+
+    add_executable(fuzz_json_patch_lf fuzz/fuzz_json_patch.c)
+    target_link_libraries(fuzz_json_patch_lf PRIVATE yeptris_static)
+    target_include_directories(fuzz_json_patch_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+    yeptris_set_warnings(fuzz_json_patch_lf)
+    target_link_options(fuzz_json_patch_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
 
     add_executable(fuzz_schema_compile_lf fuzz/fuzz_schema_compile.c)
     target_link_libraries(fuzz_schema_compile_lf PRIVATE yeptris_static)
