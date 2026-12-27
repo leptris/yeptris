@@ -1146,20 +1146,20 @@ TEST(JsonTape, SixteenMiBKeyMeetsTheSimpleKeyLaw) {
     }
 }
 
-/* ---- the columns contract (tape.h): 0 on every route ------------------- */
+/* ---- the columns contract (tape.h): 0 when the lazy carve succeeds ---- */
 
 namespace {
 
 /* One document through both faces: the strict face builds the columns
  * natively (recs == NULL), the lenient face builds the records and leaves
- * the columns lazy (_rec_primary). The materialization's verdict is 0 on
- * both — the columns live in the tape's own carved block, so the call
- * copies fields and never allocates — and the verdict is idempotent and
- * NULL-safe. dom_from_tape, yeptris_tape_plan_walk and
- * yeptris_tape_convert branch on a nonzero as MEMORY; this pins that the
- * arm is unreachable on every tape the library builds, so their walks
- * always find the columns. */
-void columns_never_fail(const char* doc, int lenient) {
+ * the columns lazy (_rec_primary). The column region is the tape's LAZY
+ * auxiliary block — carved on first touch by the materialization, so
+ * the call can allocate there — and a successful carve answers 0 on both
+ * faces; the verdict is idempotent and NULL-safe. The nonzero arm
+ * (allocation failure, the column pointers left NULL) is what
+ * dom_from_tape, yeptris_tape_plan_walk and yeptris_tape_convert branch
+ * on as MEMORY before any column read. */
+void columns_materialize(const char* doc, int lenient) {
     yeptris_json_tape t{};
     YeptrisStatus rc = lenient ? yeptris_parse_json_tape_lenient(doc, strlen(doc), &t)
                                : yeptris_parse_json_tape(doc, strlen(doc), &t);
@@ -1200,11 +1200,11 @@ void columns_never_fail(const char* doc, int lenient) {
 
 } // namespace
 
-TEST(Tape, ColumnsNeverFailOnAnyRoute) {
-    columns_never_fail("[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"}]", 0);
-    columns_never_fail("[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"}]", 1);
-    columns_never_fail("{\"a\":[1,2,3],\"b\":{\"c\":true}}", 0);
-    columns_never_fail("{\"a\":[1,2,3],\"b\":{\"c\":true}}", 1);
+TEST(Tape, ColumnsMaterializeOnEveryRoute) {
+    columns_materialize("[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"}]", 0);
+    columns_materialize("[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"}]", 1);
+    columns_materialize("{\"a\":[1,2,3],\"b\":{\"c\":true}}", 0);
+    columns_materialize("{\"a\":[1,2,3],\"b\":{\"c\":true}}", 1);
     /* the scalar roots: one record past DOC on each face */
     {
         yeptris_json_tape t{};

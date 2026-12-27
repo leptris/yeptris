@@ -40,7 +40,13 @@
   per-value call. The struct layout (pointer fields, `int_min`
   flag) is ABI like an option struct: never reorder, only append.
   `_block` is the library's; hosts free via `yeptris_tape_free`
-  only.
+  only. On the record-primary routes (the lenient entry,
+  `yeptris_parse_json`'s lazy tape) the parse reserves the 8-byte
+  records alone and `yeptris_tape_columns` carves the column region —
+  its nonzero return means the pointers are still NULL and a later
+  call retries, so a binding reading the pointers makes that call
+  first (the shape every binding already rides) and treats a nonzero
+  answer as an allocation failure, never as an empty tape.
 - `yeptris_schema_column` / `yeptris_desc_node` (`schema.h`): gated
   by `YEPTRIS_DESC_ABI` (see docs/schema-abi.md).
 

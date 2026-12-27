@@ -6202,3 +6202,133 @@ size with the medium/large prize still open.
 - **CBOR medium/large are per-item costs** (the DOM build: `dom_place`
   17%, `dom_open_node` 14%, `yep_utf8_validate` 7.5% of the small
   decode), not setup — tinycbor validates without building a tree.
+
+## 2026-12-27 — the carve's first-touch: the record-primary carve drops the columns and the DOM build reads the records (WIN: json-doc lenient 1.135x, DOM 1.169x, the document-read route 1.111x, json-users 1.131x/1.160x; the one-deep park measured DEAD on top of it)
+
+Front: memory/ (the allocation policy) — the 2026-12-14 entry's "finding
+that IS worth a next slice". Profile: not a hotspot profile but a page
+accounting — `tape_carve` reserved 9 B/input byte on the strict route and
+17 B on the record-primary routes (records + the three column regions),
+while the lenient walk and `yeptris_parse_json`'s lazy tape WRITE the
+records only: the 9 B/byte column region was reserved and never touched.
+On macOS libmalloc the 45 MiB reservation misses the large cache's byte
+budget under churn and every parse re-faults the ~4.5 MB it does touch
+(allocprobe, 2026-12-14: 445 us fresh vs 83 us kept); glibc unmaps an
+mmap'd block above its dynamic threshold and re-faults 4 KiB at a time.
+
+### The cuts
+
+1. **`memory/carve.{h,c}`** — the document carve, with the policy in
+   memory/ where it belongs. A 16-byte header (`aux` link + payload size)
+   precedes the payload: the consumer hands out interior pointers and
+   releases everything through the one base it keeps, and the release path
+   knows the size without the consumer's bookkeeping (a rejected walk
+   releases its tape before any length field is set). No public struct
+   field moves — four bindings mirror `yeptris_json_tape` and a stale
+   mirror is a silent heap overflow (docs/ABI.md), so the auxiliary block
+   hangs off the header instead of a new field.
+2. **The lazy auxiliary columns** (`tape.c`) — the record-primary carve
+   reserves the RECORDS ALONE (8 B/input byte); `yeptris_tape_columns`
+   carves the 9 B/byte column region on first touch (its documented
+   nonzero allocation-failure return is now live: `yeptris_tape_convert`
+   ignored it and would have dereferenced NULL — fixed;
+   `yep_tape_long_simple_key` already handled NULL; plan.c's ignored
+   return is the sibling slice). The column layout derives from the
+   record carve's own size, so the flow recorder's reused scratch block
+   keeps agreeing with the pointers a prior materialization left.
+3. **`dom_from_tape` reads the records** (`dom.c`) — the document-read
+   route needs (kind, off, len) per record and nothing else, so it decodes
+   the 8-byte record instead of materializing columns: cut 2 alone made
+   that route 0.970x (the aux carve + free per parse); with cut 3 it is
+   1.111x and the column write is gone entirely.
+
+### Measured — interleaved alternating process pairs (CLOCK_PROCESS_CPUTIME_ID)
+
+Instrument: `laneprobe.c` (in the slice's artifact dir) — one process per
+side, every lane interleaved so each lane's carve is churned out of the
+cache by the other lanes' parses (the referee's shape), per-lane CPU
+medians; A/B order alternates per pair. Shared box, load 70-122.
+
+| pair (base a4213053 → cut) | strict | lenient | DOM | document-read (dom_from_tape) |
+|---|---|---|---|---|
+| json-doc, 60 rounds x 1 parse, 12 pairs | 0.999x [0.968-1.106] | **1.135x** [1.073-1.298] | **1.169x** [1.145-1.253] | — |
+| json-doc, 3 rounds x 4 parses (the 12-14 instrument), 12 pairs | 1.010x [0.832-1.089] | **1.125x** [1.061-1.385] | **1.134x** [1.044-1.254] | — |
+| json-doc, 60x1, four lanes, 10 pairs | 0.992x [0.934-1.050] | **1.120x** [1.072-1.184] | **1.158x** [1.061-1.218] | **1.111x** [1.059-1.151] |
+| json-users, 60x1, 12 pairs | 0.988x [0.959-1.063] | **1.131x** [1.083-1.195] | **1.160x** [1.103-1.216] | — |
+
+Same-binary floor (base vs base, same instruments): 3-lane cold 0.992 /
+0.996 / 0.986 (12 pairs, bands 0.92-1.10); 4-lane 0.989 / 1.000 / 0.984 /
+0.988 (10 pairs, bands 0.94-1.05). The strict route is its own control —
+its carve and layout are untouched and it reads 0.988-1.010x.
+
+### The park, measured DEAD on top of the lazy carve
+
+The 2026-12-14 directional arm (a) — a thread-local one-deep park of the
+released block, built here as `YEP_CARVE_PARK=1` in `memory/carve.c` and
+measured cut vs cut+park on the same instruments: 3-lane json-doc strict
+0.931x [0.895-1.055], lenient 0.992x [0.929-1.039], DOM 0.966x
+[0.913-1.049]; 4-lane strict 0.955x, lenient 1.006x, DOM 1.007x,
+document-read 1.008x. **The park buys nothing once the reservation is
+8 B/byte** — the 22 MiB block already stays in libmalloc's large cache —
+and the one slot costs the strict lane (its 24 MiB block and the lenient
+route's 22 MiB block fight over the same exact-size slot). Removed, not
+shipped: the park's own footprint (a retained multi-MiB block per thread)
+buys no cycle on this route. Do not retry the park on the tape carve
+unless a route's reservation grows past the cache again.
+
+### Footprint (memprobe: one parse per process, result held)
+
+| route (json-doc, 2,793,680 B) | reserved map, base | reserved map, cut | held RSS base -> cut |
+|---|---|---|---|
+| strict (`yeptris_parse_json_tape`) | 25.17 MB (9 B/byte) | 25.17 MB (unchanged) | 5.14 -> 5.16 MB |
+| lenient (`..._tape_lenient`) | 47.51 MB (17 B/byte) | **22.38 MB (8 B/byte, -52.9%)** | 4.57 -> 4.55 MB |
+| DOM (`yeptris_parse_json`, lazy tape) | 47.51 MB | **22.38 MB (-52.9%)** | 4.64 -> 4.60 MB |
+| document-read (+ `dom_from_tape`) | 82.80 MB | **49.28 MB (-40.5%)** | peak RSS 36.91 -> **31.74 MB (-14.0%)** |
+
+json-users (6.17 MB): lenient/DOM 104.82 -> **49.35 MB (-52.9%)**;
+document-read 169.62 -> **114.15 MB (-32.7%)**, peak RSS 67.01 -> 57.93 MB.
+RSS on the parse-only routes is unchanged by design — the walk touches the
+same 4.5 MB of records; the cut halves the RESERVATION, and the re-fault it
+was causing is what the CPU column above prices. The document-read route
+loses real resident bytes too (no column write).
+
+### The 18B standing, reproduced (bench_matrix --quick, the counting allocator)
+
+Unchanged row for row against base — the tape carve is the library's own
+system-allocator block and is not on the engine+DOM path that table
+prices (json-doc 3 allocs/MB, 12.09x churn and peak; json-users 2, 17.73x).
+
+| shape | allocs/MB | churn/input | peak heap/input | ledger 2026-09-02 peak |
+|---|---|---|---|---|
+| scalar-heavy | 41 | 3.74x | 3.34x | 4.33x |
+| flow-json | 3 | 11.76x | 11.76x | 19.43x |
+| deep-nesting | 41 | 4.85x | 4.81x | 10.87x |
+| block-heavy | 5 | 11.76x | 11.34x | 22.85x |
+| wide-mapping | 6 | 9.19x | 8.62x | 18.89x |
+| flow-single | 22 | 25.96x | 25.96x | — |
+| anchor-heavy | 30 | 17.73x | 16.40x | — |
+| json-doc | 3 | 12.09x | 12.09x | — |
+| json-users | 2 | 17.73x | 17.73x | — |
+| realworld-suite | 1196 | 28.30x | 28.28x | — |
+
+### Parity
+
+Digests base vs cut: strict tape 560003 records / same column hash, lenient
+tape 560003 / same, serialized DOM 10,192,265 bytes / same hash (json-doc);
+json-users 1,000,006 records / same. ctest 920/920 (Release).
+`fuzz_diff` DIFFER 0 on the ledgered corpus (405 snapshot inputs) and on
+yaml-test-suite (351 inputs); the raw `fuzz/corpus/parse` seeds and
+json-test-suite abort on the SAME carried seed as base with byte-identical
+dumps (pre-existing, not this cut). `leaks --atExit` x4 (JsonTape.*,
+PlanWalk.*, tape_diff, Marshal.*:YTape.*): 0 leaks. clang-format clean
+(LLVM 22; the pristine tree is LLVM-22-clean too, so no LLVM-18 drift).
+
+### Verdict
+
+KEPT. The lane's "other 10%" was an allocation decision and it is now
+priced: lenient 1.125-1.135x, DOM 1.134-1.169x, and the document-read route
+1.111x, with the strict route as the unchanged control and the reservation
+halved. The park is the ledger's newest dead end. What remains on this
+lane is unchanged from 2026-12-14's ceiling statement: the record walk's
+per-token cost (no dispatch-level restructure moves it on arm64) and the
+ground-up NEON stage 1.
