@@ -6453,13 +6453,14 @@ PROJECTION, not a measurement): json generation small/medium/large
 
 ### Parity and the gates
 
-- **Face parity, base against cut:** FNV-1a64 over the parse verdict and
-  thirteen serialize faces per file (YAML parse + JSON serialize /
-  serialize_json / compact / pretty / YAML serialize / CBOR encode, then
-  the same again after materialization; JSON parse the same; CBOR decode
-  lenient AND strict the same) — byte-identical on **1,656 files**
-  (yaml-test-suite src, json-test-suite test_parsing, psych-pure, the
-  serialbench fixtures: small/medium/large .json/.yaml/.cbor).
+- **Face parity, base against cut:** FNV-1a64 per file over four parse
+  verdicts (YAML, JSON, CBOR lenient, CBOR strict) and EIGHT serialize
+  faces per parse that succeeded (serialize_json, its compact form, the
+  pretty form, the YAML serialize, the CBOR encode, then JSON / YAML /
+  CBOR again after materialization — 36 hashed inputs per file):
+  byte-identical on **1,656 files** (yaml-test-suite src, json-test-suite
+  test_parsing, psych-pure, the serialbench fixtures:
+  small/medium/large .json/.yaml/.cbor).
 - **ctest (Release+LTO): 922/922** (the conformance corpora fetched).
 - **fuzz_diff (the libyaml DIFFER), ledger-aware: 405 inputs, 0
   divergences**; the six serialbench fixtures also probe clean (6, 0).
