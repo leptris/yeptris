@@ -719,6 +719,44 @@ TEST(ValidateJsonSchema, PatternMatchesThroughTheBoundedKernel) {
     free_report(r);
 }
 
+TEST(ValidateJsonSchema, PatternClassBudgetFailsCleanly) {
+    // #1953: more character classes than the kernel's RE_MAX_CLS budget
+    // (24) is a SyntaxError the kernel ignores (never a guess, never a
+    // short allocation); the class table's cls_n * 32 byte count is
+    // guarded against size_t wrap on ILP32. 30 classes exceed the budget.
+    std::string pat = "^";
+    for (int i = 0; i < 30; i++) {
+        pat += "[a]";
+    }
+    pat += "$";
+    std::string schema = "{\"type\":\"string\",\"pattern\":\"" + pat + "\"}";
+    yeptris_validate_report* r = NULL;
+    ASSERT_EQ(js_first(schema.c_str(), "\"a\"", &r), nullptr); // ignored, valid
+    free_report(r);
+    ASSERT_EQ(js_first(schema.c_str(), "\"b\"", &r), nullptr); // still ignored
+    free_report(r);
+
+    // the budget boundary itself still compiles: 24 classes match
+    std::string okpat = "^";
+    for (int i = 0; i < 24; i++) {
+        okpat += "[a]";
+    }
+    okpat += "$";
+    std::string okschema = "{\"type\":\"string\",\"pattern\":\"" + okpat + "\"}";
+    std::string okdoc = "\"";
+    okdoc += std::string(24, 'a');
+    okdoc += "\"";
+    ASSERT_EQ(js_first(okschema.c_str(), okdoc.c_str(), &r), nullptr);
+    free_report(r);
+    std::string baddoc = "\"";
+    baddoc += std::string(23, 'a');
+    baddoc += "b\"";
+    const yeptris_diagnostic* d = js_first(okschema.c_str(), baddoc.c_str(), &r);
+    ASSERT_NE(d, nullptr);
+    EXPECT_EQ(d->code, (uint32_t)YEPTRIS_DIAG_PATTERN);
+    free_report(r);
+}
+
 TEST(ValidateJsonSchema, ArrayBoundsUniqueItems) {
     yeptris_validate_report* r = NULL;
     const yeptris_diagnostic* d = js_first("{\"minItems\":2}", "[1]", &r);

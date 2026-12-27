@@ -5,8 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -63,7 +65,7 @@ TEST(Emit, ExplicitDocStartOption) {
     free(out);
 
     /* the option carries the leading marker (Psych implicit=false) */
-    yeptris_emit_options opts = {sizeof(opts), 0, 0, 1, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 0, 0, 1, 0, 0, 0, 0};
     out = yeptris_serialize_ex(doc, &opts, &len);
     ASSERT_NE(out, nullptr);
     EXPECT_EQ(std::string(out, len), "---\nversion: 1.2.3\n");
@@ -86,7 +88,7 @@ TEST(Emit, ExplicitDocStartOption) {
     doc = yeptris_parse("a: 1\n", 5, &st);
     ASSERT_EQ(st, YEPTRIS_OK);
     yeptris_emit_options old_shape = {4, 0, 0, 0,
-                                      0, 0, 0}; /* too small: the option fields are unread */
+                                      0, 0, 0, 0}; /* too small: the option fields are unread */
     out = yeptris_serialize_ex(doc, &old_shape, &len);
     ASSERT_NE(out, nullptr);
     EXPECT_EQ(std::string(out, len), "a: 1\n");
@@ -112,7 +114,7 @@ TEST(Emit, OldStructFieldsStayLive) {
 
     /* the pre-#909 struct: size covers only size/canonical/best_width/
      * explicit_doc_start — best_width=30 MUST still fold the flow */
-    yeptris_emit_options old_shape = {16, 0, 30, 0, 0, 0, 0};
+    yeptris_emit_options old_shape = {16, 0, 30, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &old_shape, &len);
     ASSERT_NE(out, nullptr);
@@ -130,7 +132,7 @@ TEST(Emit, OldStructFieldsStayLive) {
     free(out);
 
     /* the full struct still folds (the versioned fields ride too) */
-    yeptris_emit_options full = {sizeof(yeptris_emit_options), 0, 30, 0, 4, 0, 0};
+    yeptris_emit_options full = {sizeof(yeptris_emit_options), 0, 30, 0, 4, 0, 0, 0};
     out = yeptris_serialize_ex(doc, &full, &len);
     ASSERT_NE(out, nullptr);
     EXPECT_NE(std::string(out, len).find("\n    1"), std::string::npos);
@@ -1060,7 +1062,7 @@ static std::string canon(const char* y) {
     if (doc == nullptr) {
         return "<parse-failed>";
     }
-    yeptris_emit_options opts = {sizeof(opts), 1, 0, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 1, 0, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &opts, &len);
     yeptris_document_free(doc);
@@ -1435,7 +1437,8 @@ TEST(EmitCanonical, TypedValuesKeepYamlSpelling937) {
 }
 
 TEST(EmitCanonical, OptionsVersioning) {
-    yeptris_emit_options opts = {4, 1, 0, 0, 0, 0, 0}; /* too small: the option fields are unread */
+    yeptris_emit_options opts = {4, 1, 0, 0,
+                                 0, 0, 0, 0}; /* too small: the option fields are unread */
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse("a: 1\n", 5, &st);
     ASSERT_NE(doc, nullptr);
@@ -1562,7 +1565,7 @@ TEST(EmitFold, FlowWrapsPastBestWidth) {
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse(y, strlen(y), &st);
     ASSERT_NE(doc, nullptr);
-    yeptris_emit_options opts = {sizeof(opts), 0, 30, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 0, 30, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &opts, &len);
     ASSERT_NE(out, nullptr);
@@ -1603,7 +1606,7 @@ TEST(EmitFold, DefaultUnfoldsSmall) {
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse(y, strlen(y), &st);
     ASSERT_NE(doc, nullptr);
-    yeptris_emit_options opts = {sizeof(opts), 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 0, 0, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &opts, &len);
     ASSERT_NE(out, nullptr);
@@ -1648,8 +1651,8 @@ std::string ser_opts(const char* y, const yeptris_emit_options& opts) {
 TEST(EmitFold903, BlockPlainMatchesLibyaml) {
     const char* words = "aaa bbb ccc ddd eee fff ggg hhh iii";
     char y[256];
-    yeptris_emit_options fold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0};
-    yeptris_emit_options fold4 = {sizeof(yeptris_emit_options), 0, 20, 0, 4, 1, 0};
+    yeptris_emit_options fold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0};
+    yeptris_emit_options fold4 = {sizeof(yeptris_emit_options), 0, 20, 0, 4, 1, 0, 0};
 
     /* root scalar: fold column is the scalar's own level (0 + indent) */
     snprintf(y, sizeof(y), "%s\n", words);
@@ -1690,7 +1693,7 @@ TEST(EmitFold903, BlockPlainFoldsAt80) {
                     "shadows across the quiet valley floor below";
     char y[512];
     snprintf(y, sizeof(y), "key: %s\n", v);
-    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0};
+    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0};
     std::string out = ser_opts(y, opts);
     EXPECT_EQ(out,
               "key: The quick brown fox jumps over the lazy dog and keeps running through the "
@@ -1723,17 +1726,18 @@ TEST(EmitFold1257, DefaultFoldsAtPsychParity) {
     const char* y = "key: aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n";
     const char* folded =
         "key: aaa bbb ccc ddd eee\n  fff ggg hhh iii jjj\n  kkk lll mmm nnn ooo\n  ppp\n";
-    yeptris_emit_options width20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0};
-    yeptris_emit_options old_struct = {16, 0, 20, 0, 7, 7, 0}; /* pre-#903 size: fold defaults ON */
-    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 1, 0};
+    yeptris_emit_options width20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0};
+    yeptris_emit_options old_struct = {16, 0, 20, 0,
+                                       7,  7, 0,  0}; /* pre-#903 size: fold defaults ON */
+    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 1, 0, 0};
     EXPECT_EQ(ser_opts(y, width20), folded);
     EXPECT_EQ(ser_opts(y, old_struct), folded);
     EXPECT_EQ(ser_opts(y, default_opts), y); /* 68 cols < 80: no fold fires */
     /* the unwrap doors: an explicit block_fold = 0, or best_width < 0
      * (Psych's line_width: -1) — both reproduce the legacy bytes */
-    yeptris_emit_options unfold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0};
+    yeptris_emit_options unfold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts(y, unfold), y);
-    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0};
+    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0, 0};
     EXPECT_EQ(ser_opts(y, neg), y);
     /* keys never fold (libyaml: allow_breaks = !simple_key_context) */
     EXPECT_EQ(ser_opts("aaa bbb ccc ddd eee fff ggg hhh: v\n", width20),
@@ -1743,7 +1747,7 @@ TEST(EmitFold1257, DefaultFoldsAtPsychParity) {
     const char* long_y =
         "key: The quick brown fox jumps over the lazy dog and keeps running through the meadow "
         "while the sun sets slowly behind the distant hills\n";
-    yeptris_emit_options w1 = {sizeof(yeptris_emit_options), 0, 1, 0, 0, 1, 0};
+    yeptris_emit_options w1 = {sizeof(yeptris_emit_options), 0, 1, 0, 0, 1, 0, 0};
     EXPECT_EQ(ser_opts(long_y, w1), ser_opts(long_y, default_opts));
 }
 
@@ -1751,7 +1755,7 @@ TEST(EmitFold1257, DefaultFoldsAtPsychParity) {
  * block_fold = 0 was the old default and stays an explicit choice. */
 TEST(EmitFold1257, ExplicitUnwrapMatchesLegacyBytes) {
     const char* y = "key: aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n";
-    yeptris_emit_options legacy = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0};
+    yeptris_emit_options legacy = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0};
     legacy.block_fold = 0;
     EXPECT_EQ(ser_opts(y, legacy), y);
 }
@@ -1764,7 +1768,7 @@ TEST(EmitFold1257, FoldedRoundtripByteStable) {
                     "epsilon zeta eta theta iota kappa";
     char y[512];
     snprintf(y, sizeof(y), "key: %s\nother: 1\n", v);
-    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0};
     std::string s1 = ser_opts(y, default_opts);
     std::string s2 = ser_opts(s1.c_str(), default_opts);
     EXPECT_EQ(s1, s2) << "s1 [" << s1 << "]";
@@ -1791,8 +1795,8 @@ TEST(EmitFold1257, FoldedRoundtripByteStable) {
  * bytes: libyaml 0.2.5's own emitter (Psych re-emit at line_width 20 /
  * 80) on the same parsed content. */
 TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
-    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0};
-    yeptris_emit_options w80 = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0};
+    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0};
+    yeptris_emit_options w80 = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0};
 
     /* map value: fold column = key's column + indent (2); the embedded
      * newline is the \n escape, not a line break */
@@ -1839,8 +1843,8 @@ TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
 
     /* the unwrap doors: block_fold = 0 and best_width < 0 keep the flat
      * DQ bytes (Psych's line_width: -1) */
-    yeptris_emit_options unfold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0};
-    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0};
+    yeptris_emit_options unfold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0};
+    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0, 0};
     EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", unfold),
               "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n");
     EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", neg),
@@ -1850,7 +1854,7 @@ TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
 /* the folded DQ form re-parses to the same scalar VALUE and round-trips
  * byte-stably (the fuzz_roundtrip invariant). */
 TEST(EmitFold1923, FoldedRoundtripByteStable) {
-    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0};
+    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0};
     const char* y = "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n";
     std::string s1 = ser_opts(y, w20);
     std::string s2 = ser_opts(s1.c_str(), w20);
@@ -1885,7 +1889,7 @@ namespace {
  * so the block_fold = 0 row keeps a LIVE width — the content break must
  * still come out multi-line with that width off. */
 yeptris_emit_options opts1890(int block_fold, int width) {
-    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0};
     o.best_width = width;
     o.block_fold = block_fold;
     return o;
@@ -2148,14 +2152,14 @@ TEST(EmitFold903, CanonicalByteStableUnderBothOptions) {
         "- - 1\n  - 2\n- k: v\n",
     };
     for (const char* y : cases) {
-        yeptris_emit_options opts = {sizeof(yeptris_emit_options), 1, 30, 0, 4, 1, 0};
+        yeptris_emit_options opts = {sizeof(yeptris_emit_options), 1, 30, 0, 4, 1, 0, 0};
         std::string c1 = ser_opts(y, opts);
         std::string c2 = ser_opts(c1.c_str(), opts);
         EXPECT_EQ(c1, c2) << "input [" << y << "] -> [" << c1 << "]";
         /* indent and block_fold cannot alter the fixed canonical form
          * (same width both sides — the 13B flow wrap is width-driven
          * and stays) */
-        yeptris_emit_options opts_bare = {sizeof(yeptris_emit_options), 1, 30, 0, 0, 0, 0};
+        yeptris_emit_options opts_bare = {sizeof(yeptris_emit_options), 1, 30, 0, 0, 0, 0, 0};
         EXPECT_EQ(ser_opts(y, opts_bare), c1);
     }
 }
@@ -2264,7 +2268,7 @@ rt1894 round1894(const char* y, const yeptris_emit_options& o) {
 }
 
 yeptris_emit_options opts1894(int indent, int block_fold, int width) {
-    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0};
     o.best_width = width;
     o.best_indent = indent;
     o.block_fold = block_fold;
@@ -2330,7 +2334,7 @@ static_assert(sizeof(shapes1894_name) / sizeof(shapes1894_name[0]) ==
 /* (pin b) indent=4 shapes: libyaml parity for maps, indentless seq
  * values, seq-item levels, and literal pads. */
 TEST(EmitIndent903, ShapesAt4) {
-    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0};
+    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0, 0};
     EXPECT_EQ(ser_opts("a:\n  - 1\n  - 2\nb:\n    c: 3\n", i4), "a:\n- 1\n- 2\nb:\n    c: 3\n");
     EXPECT_EQ(ser_opts("- a: 1\n  b: 2\n- c: 3\n", i4), "-   a: 1\n    b: 2\n-   c: 3\n");
     EXPECT_EQ(ser_opts("- - 1\n  - 2\n- - 3\n", i4), "-   - 1\n    - 2\n-   - 3\n");
@@ -2346,7 +2350,7 @@ TEST(EmitIndent903, ShapesAt4) {
      * indentless at column 0 and the item's first key rides the level
      * column — so every CONTINUATION key aligns under that first key, not
      * at the dash's column 0. Both fold modes: the shape is fold-inert. */
-    yeptris_emit_options i4f = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 1, 0};
+    yeptris_emit_options i4f = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 1, 0, 0};
     EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n", i4), "k:\n-   a: 1\n    b: 2\n");
     EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n", i4f), "k:\n-   a: 1\n    b: 2\n");
     EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n  - c: 3\n", i4),
@@ -2388,8 +2392,8 @@ TEST(EmitIndent903, RoundTripsAt4) {
         "k:\n  - &x\n    a: 1\n    b: 2\n",
         "k:\n  - a: |\n      line one\n      line two\n    b: 2\n",
     };
-    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0};
-    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0, 0};
+    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0};
     for (const char* y : cases) {
         const std::string want = tree_of1894(y);
         rt1894 r = round1894(y, i4);
@@ -2502,17 +2506,17 @@ TEST(EmitIndent1894, TreeEqualAcrossTheMatrix) {
 
 /* out-of-range indents ride the default 2 (libyaml's clamp). */
 TEST(EmitIndent903, ClampsOutOfRange) {
-    yeptris_emit_options i1 = {sizeof(yeptris_emit_options), 0, 0, 0, 1, 0, 0};
-    yeptris_emit_options i0 = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0};
-    yeptris_emit_options i10 = {sizeof(yeptris_emit_options), 0, 0, 0, 10, 0, 0};
-    yeptris_emit_options i9 = {sizeof(yeptris_emit_options), 0, 0, 0, 9, 0, 0};
+    yeptris_emit_options i1 = {sizeof(yeptris_emit_options), 0, 0, 0, 1, 0, 0, 0};
+    yeptris_emit_options i0 = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options i10 = {sizeof(yeptris_emit_options), 0, 0, 0, 10, 0, 0, 0};
+    yeptris_emit_options i9 = {sizeof(yeptris_emit_options), 0, 0, 0, 9, 0, 0, 0};
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i1), "a:\n  b: 1\n");
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i0), "a:\n  b: 1\n");
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i10), "a:\n  b: 1\n");
     /* 9 is honored */
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i9), "a:\n         b: 1\n");
     /* a pre-#903 struct size keeps the default */
-    yeptris_emit_options old_shape = {16, 0, 0, 0, 7, 7, 0};
+    yeptris_emit_options old_shape = {16, 0, 0, 0, 7, 7, 0, 0};
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", old_shape), "a:\n  b: 1\n");
 }
 
@@ -2521,7 +2525,7 @@ TEST(EmitFold903, StreamMatchesBufferedWithFold) {
     const char* y = "key: aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n"
                     "list:\n  - aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt\n"
                     "  - plain second item\n";
-    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 40, 0, 2, 1, 0};
+    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 40, 0, 2, 1, 0, 0};
     std::string buffered = ser_opts(y, opts);
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse(y, strlen(y), &st);
@@ -2537,7 +2541,7 @@ TEST(EmitFold903, StreamMatchesBufferedWithFold) {
  * libyaml's emitter->column. Reference bytes are Psych.dump /
  * Psych::Nodes#to_yaml (libyaml) on the same data. */
 TEST(EmitFold903, MultibyteFoldsByCharacterColumn) {
-    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0};
+    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0};
 #define RUS                                                                                        \
     "\xD0\xBF\xD1\x80\xD0\xBE\xD1\x86\xD0\xB5\xD1\x81\xD1\x81 "                                    \
     "\xD0\xBF\xD0\xBE\xD0\xB3\xD0\xBB\xD0\xBE\xD1\x89\xD0\xB5\xD0\xBD\xD0\xB8\xD1\x8F "            \
@@ -3510,4 +3514,194 @@ TEST(Emit, PreferSingleQuotesAppliesToBuiltDoubleStyle) {
         free(out);
         yeptris_document_free(doc);
     }
+}
+
+namespace {
+
+int utf16_collect_sink(void* ctx, const char* bytes, size_t n) {
+    static_cast<std::string*>(ctx)->append(bytes, n);
+    return 0;
+}
+
+std::string bytes_str(const std::initializer_list<unsigned char>& b) {
+    return std::string(reinterpret_cast<const char*>(b.begin()), b.size());
+}
+
+} // namespace
+
+TEST(Emit, Utf16OutputEncodingOption) {
+    /* #1951: the appended `encoding` emit option — libyaml's
+     * yaml_emitter_set_encoding parity. Reference rows captured from
+     * Psych 5.5.5 (Psych::Emitter#start_stream, libyaml's yaml_encoding_t:
+     * 2=UTF16LE, 3=UTF16BE) for the document "a: 1\n":
+     *   UTF16LE FF FE 61 00 3A 00 20 00 31 00 0A 00
+     *   UTF16BE FE FF 00 61 00 3A 00 20 00 31 00 0A
+     * The BOM rides stream start (LE FF FE, BE FE FF); UTF-8 has none. */
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse("a: 1\n", 5, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+
+    yeptris_emit_options opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.size = sizeof(opts);
+
+    size_t len = 0;
+    char* out = yeptris_serialize_ex(doc, &opts, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "a: 1\n"); /* default: UTF-8, no BOM */
+    free(out);
+
+    const std::string le =
+        bytes_str({0xFF, 0xFE, 'a', 0x00, ':', 0x00, ' ', 0x00, '1', 0x00, 0x0A, 0x00});
+    const std::string be =
+        bytes_str({0xFE, 0xFF, 0x00, 'a', 0x00, ':', 0x00, ' ', 0x00, '1', 0x00, 0x0A});
+    const int encs[2] = {YEPTRIS_EMIT_ENCODING_UTF16LE, YEPTRIS_EMIT_ENCODING_UTF16BE};
+    const std::string* wants[2] = {&le, &be};
+
+    for (int i = 0; i < 2; i++) {
+        opts.encoding = encs[i];
+        out = yeptris_serialize_ex(doc, &opts, &len);
+        ASSERT_NE(out, nullptr);
+        EXPECT_EQ(std::string(out, len), *wants[i]) << "encoding " << encs[i];
+
+        /* the UTF-16 output parses back through our own front-end
+         * (BOM sniff) to the UTF-8 output's tree */
+        YeptrisStatus bst = YEPTRIS_OK;
+        YeptrisDocument back = yeptris_parse(out, len, &bst);
+        ASSERT_EQ(bst, YEPTRIS_OK);
+        ASSERT_NE(back, nullptr);
+        char* re = yeptris_serialize(back, &len);
+        ASSERT_NE(re, nullptr);
+        EXPECT_EQ(std::string(re, len), "a: 1\n");
+        free(re);
+        yeptris_document_free(back);
+        free(out);
+    }
+
+    /* non-ASCII: 2-byte, 3-byte and a supplementary 4-byte code point
+     * (U+1F600 is a surrogate pair D83D DE00 in UTF-16) */
+    const char* u8 = "k: \xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\n";
+    YeptrisDocument uni = yeptris_parse(u8, strlen(u8), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(uni, nullptr);
+    const std::string uni_le = bytes_str({0xFF, 0xFE, 'k', 0x00, ':', 0x00, ' ', 0x00, 0xE9, 0x00,
+                                          0xAC, 0x20, 0x3D, 0xD8, 0x00, 0xDE, 0x0A, 0x00});
+    const std::string uni_be = bytes_str({0xFE, 0xFF, 0x00, 'k', 0x00, ':', 0x00, ' ', 0x00, 0xE9,
+                                          0x20, 0xAC, 0xD8, 0x3D, 0xDE, 0x00, 0x00, 0x0A});
+    const std::string* uni_wants[2] = {&uni_le, &uni_be};
+    for (int i = 0; i < 2; i++) {
+        opts.encoding = encs[i];
+        out = yeptris_serialize_ex(uni, &opts, &len);
+        ASSERT_NE(out, nullptr);
+        EXPECT_EQ(std::string(out, len), *uni_wants[i]) << "encoding " << encs[i];
+        YeptrisStatus bst = YEPTRIS_OK;
+        YeptrisDocument back = yeptris_parse(out, len, &bst);
+        ASSERT_EQ(bst, YEPTRIS_OK);
+        ASSERT_NE(back, nullptr);
+        char* re = yeptris_serialize(back, &len);
+        ASSERT_NE(re, nullptr);
+        EXPECT_EQ(std::string(re, len), u8);
+        free(re);
+        yeptris_document_free(back);
+        free(out);
+    }
+
+    /* every emit face answers the same encoded bytes: the caller
+     * buffer (size query, fit, short buffer), trusted cap, streaming */
+    opts.encoding = YEPTRIS_EMIT_ENCODING_UTF16LE;
+    const size_t need = le.size();
+    EXPECT_EQ(yeptris_serialize_into_ex(doc, &opts, NULL, 0), need);
+
+    std::vector<char> buf(need + 1, 0x7F);
+    EXPECT_EQ(yeptris_serialize_into_ex(doc, &opts, buf.data(), buf.size()), need);
+    EXPECT_EQ(std::string(buf.data(), need), le);
+    EXPECT_EQ(buf[need], '\0');
+
+    std::vector<char> small(need / 2, 0x7F);
+    EXPECT_EQ(yeptris_serialize_into_ex(doc, &opts, small.data(), small.size()), need);
+    for (char c : small) {
+        EXPECT_EQ(c, 0x7F); /* too small: nothing written */
+    }
+
+    std::vector<char> tbuf(need + 1, 0x7F);
+    EXPECT_EQ(yeptris_serialize_into_trusted(doc, &opts, tbuf.data(), tbuf.size()), need);
+    EXPECT_EQ(std::string(tbuf.data(), need), le);
+    EXPECT_EQ(tbuf[need], '\0');
+
+    std::vector<char> tpart(5, 0x7F);
+    EXPECT_EQ(yeptris_serialize_into_trusted(doc, &opts, tpart.data(), tpart.size()), need);
+    EXPECT_EQ(std::string(tpart.data(), 4), le.substr(0, 4)); /* a real prefix */
+
+    std::string streamed;
+    EXPECT_EQ(yeptris_serialize_stream(doc, &opts, utf16_collect_sink, &streamed), need);
+    EXPECT_EQ(streamed, le);
+
+    /* options law: a caller whose struct ends before the appended
+     * encoding field keeps UTF-8 even with the byte set past its size */
+    yeptris_emit_options old_shape;
+    memset(&old_shape, 0, sizeof(old_shape));
+    old_shape.size = (uint32_t)offsetof(yeptris_emit_options, encoding);
+    old_shape.encoding = YEPTRIS_EMIT_ENCODING_UTF16LE;
+    out = yeptris_serialize_ex(doc, &old_shape, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "a: 1\n");
+    free(out);
+
+    /* a value outside the enum rides the default UTF-8 */
+    opts.encoding = 99;
+    out = yeptris_serialize_ex(doc, &opts, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), "a: 1\n");
+    free(out);
+
+    yeptris_document_free(uni);
+    yeptris_document_free(doc);
+}
+
+TEST(Emit, Utf16StreamCutsMidSequence) {
+    /* the streaming window cuts at arbitrary bytes (the watermark flush
+     * and wr_put_raw's chunked put); the encoder must carry an
+     * incomplete UTF-8 sequence across the cut. 50,000 "€" (3 UTF-8
+     * bytes each) puts a 1-byte cut inside a sequence at the
+     * 131,071-byte window boundary. The streamed bytes must equal the
+     * whole-buffer output, and parse back to the UTF-8 output's tree. */
+    std::string src = "k: ";
+    src.reserve(src.size() + 50000 * 3 + 2);
+    for (int i = 0; i < 50000; i++) {
+        src += "\xE2\x82\xAC"; /* U+20AC */
+    }
+    src += "\n";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(src.data(), src.size(), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    std::string utf8 = ser(doc);
+
+    const int encs[2] = {YEPTRIS_EMIT_ENCODING_UTF16LE, YEPTRIS_EMIT_ENCODING_UTF16BE};
+    for (int i = 0; i < 2; i++) {
+        yeptris_emit_options opts;
+        memset(&opts, 0, sizeof(opts));
+        opts.size = sizeof(opts);
+        opts.encoding = encs[i];
+
+        size_t len = 0;
+        char* whole = yeptris_serialize_ex(doc, &opts, &len);
+        ASSERT_NE(whole, nullptr);
+        std::string want(whole, len);
+        free(whole);
+
+        std::string got;
+        size_t total = yeptris_serialize_stream(doc, &opts, utf16_collect_sink, &got);
+        EXPECT_EQ(total, want.size());
+        EXPECT_EQ(got, want);
+
+        YeptrisStatus bst = YEPTRIS_OK;
+        YeptrisDocument back = yeptris_parse(got.data(), got.size(), &bst);
+        ASSERT_EQ(bst, YEPTRIS_OK);
+        ASSERT_NE(back, nullptr);
+        EXPECT_EQ(ser(back), utf8);
+        yeptris_document_free(back);
+    }
+    yeptris_document_free(doc);
 }

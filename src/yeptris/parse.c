@@ -157,6 +157,18 @@ YEPTRIS_API YeptrisDocument yeptris_parse_json(const char* buf, size_t len, Yept
         st = YEPTRIS_ERROR_ARG;
         goto jfail;
     }
+    /* #1953: the tape faces' input cap, made explicit here. A tape
+     * record's span is uint32, so the public tape entries refuse a
+     * document past 4 GiB - 16 BEFORE any byte is read; this entry runs
+     * the fused walk first (which refuses the same document) and then
+     * falls to the eager DOM, whose verdicts below the cap are
+     * byte-identical. The gate keeps ONE answer on every JSON face —
+     * and keeps the walk off a buffer whose length is a lie. */
+    if (len > YEP_JSON_LEN_MAX) {
+        yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, 0, 0, 0, YEP_JSON_LEN_REFUSED_MSG);
+        st = YEPTRIS_ERROR_ARG;
+        goto jfail;
+    }
     /* Clean-walk fast route (TODO.restructure/81 stage 2, #342): the
      * fused walk runs clean_only — tabs and non-ASCII bytes REJECT —
      * and ANY reject falls to the original sequence below, whose error

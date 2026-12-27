@@ -36,6 +36,7 @@
 #include "memory/carve.h"
 #include "parse/scalars.h"
 #include "scan/json.h"
+#include "tape_in.h"
 
 typedef struct {
     yeptris_json_tape* t;
@@ -2237,9 +2238,8 @@ YEPTRIS_API YeptrisStatus yeptris_parse_json_tape_lenient(const char* source, si
         return YEPTRIS_ERROR_ARG;
     }
     memset(tape, 0, sizeof(*tape));
-    if (len > 0xFFFFFFF0u) {
-        yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, 0, 0, 0,
-                      "tape spans are uint32; document exceeds 4 GiB");
+    if (len > YEP_JSON_LEN_MAX) {
+        yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, 0, 0, 0, YEP_JSON_LEN_REFUSED_MSG);
         return YEPTRIS_ERROR_ARG;
     }
 
@@ -2369,9 +2369,8 @@ YEPTRIS_API YeptrisStatus yeptris_parse_json_tape(const char* source, size_t len
         return YEPTRIS_ERROR_ARG;
     }
     memset(tape, 0, sizeof(*tape));
-    if (len > 0xFFFFFFF0u) {
-        yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, 0, 0, 0,
-                      "tape spans are uint32; document exceeds 4 GiB");
+    if (len > YEP_JSON_LEN_MAX) {
+        yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, 0, 0, 0, YEP_JSON_LEN_REFUSED_MSG);
         return YEPTRIS_ERROR_ARG;
     }
 
