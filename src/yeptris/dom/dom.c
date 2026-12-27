@@ -130,9 +130,20 @@ yep_sview yep_dom_str_put(yep_dom* d, const char* p, uint32_t len) {
      * committed view through dom_str_in): snapshot the self-offset
      * BEFORE str_grow — the grow reallocates and frees the old buffer
      * (the #1468 heap-use-after-free). A staged piece is always
-     * committed first, so the region read is within str_len. */
+     * committed first, so the region read is within str_len.
+     *
+     * "Inside" is STRICTLY inside the committed bytes. The old `<=` also
+     * admitted a pointer exactly one past them, and that address belongs
+     * to whoever the allocator sat next door: a caller's own buffer that
+     * starts there is a FOREIGN span, but the guard read it as a
+     * self-reference, took the staged-past-str_len arm, and handed back
+     * an EMPTY view — a document built with two same-size names silently
+     * lost the second one (the emitted alias read "- *", which re-parses
+     * as nothing: windows-11-arm, where a 255-byte name is exactly the
+     * arena's first block and the caller's 256-byte string landed right
+     * after it). One past the end is nobody's self-reference. */
     uint32_t self_off = UINT32_MAX;
-    if (d->str != NULL && p >= d->str && p <= d->str + d->str_len) {
+    if (d->str != NULL && p >= d->str && p < d->str + d->str_len) {
         uint64_t off = (uint64_t)(p - d->str);
         if (off + len > d->str_len) {
             /* a staged region extending past str_len would be garbage
