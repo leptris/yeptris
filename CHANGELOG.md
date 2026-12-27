@@ -6,6 +6,14 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **stream iterator: a returned document no longer borrows the iterator's own buffer (heap-use-after-free)** — `yeptris_stream_iter_next` parses each frame out of the iterator's ACTIVE buffer, and the encoding gate may have replaced the caller's bytes with a copy it owns (a UTF-16/32 transcode, a NEL/LS/PS normalization). Every view in the returned document (the DOM's `input_base` spans, the lazy tape's records) borrows those bytes, so `yeptris_stream_iter_free` freed them under live documents; the first later read — a materialize, a serialize — was an ASan `heap-use-after-free` (`plain_safe_walk` through `yep_doc_dom`). On the owned routes the document now carries its own copy of its slice (the parse front-end's `transcoded` law: the document owns and frees it); the caller's own-buffer route stays zero-copy exactly as before (the caller already owns those bytes — keep `buf` alive, as for `yeptris_parse`). The boundary run and every verdict are unchanged. Pins: `StreamIter.DocumentsOutliveTheIteratorOwnedBuffer` (UTF-16LE), `StreamIter.DocumentsOutliveTheIteratorNormalizedBuffer` (NEL breaks).
+- **stream iterator and iterparse: a BOM-only UTF-16/32 source no longer forms `NULL + 0`** — a source that is nothing but the mark transcodes to zero bytes, which leaves the gate's buffer NULL; the normalizer, the stats sweep and the engine run then computed `NULL + 0` (undefined behavior — UBSan's `pointer-overflow`; the nightly's fatal UBSan). Both iterators now ride a non-NULL base for an empty stream and report the stream over (`OK` + `NULL` / the once-framed `+STR -STR`). Pins: `StreamIter.BomOnlyUtf16SourceIsAnEmptyStream`, the BOM-only legs of `Events.IterparseResumeSurvivesEncodingFrontEnd`.
+- **plan walk / tape convert: `yeptris_tape_columns`'s verdict is honored, and the header states the real contract** — `yeptris_tape_plan_walk` discarded the return and read `kinds`/`offs`/`lens` right after while tape.h promised "nonzero on allocation failure" (a reader of the header had to assume a NULL-column walk); `yeptris_tape_convert` did the same. The columns have been carved inside the tape's own block since the interleaved-record cut, so the materialization never allocates and answers 0 for every tape the library builds (no reachable failure on main) — the header now says so, and both callers branch on the nonzero as MEMORY / `SIZE_MAX` the way `dom_from_tape` already did, so a future separately-allocated column block fails in the callers instead of walking a NULL column. No behavior change on any input. Pins: `Tape.ColumnsNeverFailOnAnyRoute` (both faces, container and scalar roots, idempotent, NULL, the convert entry), `PlanWalk.LenientTapeMaterializesItsOwnColumns`.
+
 ## [0.6.120] - 2026-12-26
 
 ### Performance

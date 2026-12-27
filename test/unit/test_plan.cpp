@@ -278,6 +278,41 @@ TEST(PlanWalk, LenientTapeNumRecordsConvert) {
     yeptris_tape_free(&t);
 }
 
+/* The walk materializes the lenient tape's columns ITSELF (item 07) and
+ * honors the materialization's verdict before any column read: a lazy
+ * lenient tape walks with no explicit yeptris_tape_columns call, and the
+ * verdict arm (nonzero = MEMORY, NULL result) stays reachable for a tape
+ * shape the library does not build today. */
+TEST(PlanWalk, LenientTapeMaterializesItsOwnColumns) {
+    PlanGuard plan;
+    plan.compile(R"({"kind":"seq","children":[{"name":"n","kind":"int"},
+                                              {"name":"s","kind":"str"}]})");
+    yeptris_json_tape t;
+    const char* doc = "[{\"n\":7,\"s\":\"a\"},{\"n\":8,\"s\":\"b\"}]";
+    ASSERT_EQ(yeptris_parse_json_tape_lenient(doc, strlen(doc), &t), YEPTRIS_OK);
+    ASSERT_EQ(t._rec_primary, 1);
+    ASSERT_EQ(t._cols_ready, 0); /* still lazy: the walk's own touch */
+
+    YeptrisStatus st = YEPTRIS_ERROR_INTERNAL;
+    yeptris_plan_result* r = yeptris_tape_plan_walk(&t, plan.p, &st);
+    EXPECT_EQ(t._cols_ready, 1); /* materialized by the walk */
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(r, nullptr);
+    EXPECT_EQ(yeptris_plan_result_rows(r), 2u);
+    EXPECT_EQ(yeptris_plan_result_ints(r, 0)[0], 7);
+    EXPECT_EQ(yeptris_plan_result_ints(r, 0)[1], 8);
+    const uint32_t* soff = yeptris_plan_result_str_offs(r, 1);
+    const uint32_t* slen = yeptris_plan_result_str_lens(r, 1);
+    ASSERT_NE(soff, nullptr);
+    ASSERT_NE(slen, nullptr);
+    EXPECT_EQ(slen[0], 1u);
+    EXPECT_EQ(doc[soff[0]], 'a'); /* the tape leg's spans point into the source */
+    EXPECT_EQ(doc[soff[1]], 'b');
+    EXPECT_EQ(yeptris_plan_result_strs(r, 1), nullptr); /* tape leg: offs/lens only */
+    yeptris_plan_result_free(r);
+    yeptris_tape_free(&t);
+}
+
 TEST(PlanWalk, SegmentedPathWalksNestedMaps) {
     PlanGuard plan;
     plan.compile(R"({"kind":"seq","path":["data","items"],"children":[
