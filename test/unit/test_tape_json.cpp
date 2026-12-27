@@ -18,6 +18,7 @@
 #include <string>
 
 #include "doc.h"
+#include "scan/scan.h"
 #include <yeptris.h>
 #include <yeptris/json.h>
 #include <yeptris/tape.h>
@@ -348,5 +349,48 @@ TEST(TapeJsonRoute, TypedTokensSpellFromTheirKind) {
         ASSERT_NE(yeptris_document_root(b.h, 0), nullptr);
         EXPECT_EQ(tape, json(b.h)) << src;
         EXPECT_EQ(tape_c, json(b.h, 1)) << src;
+    }
+}
+
+/* The escape-free proof is ONE byte test (#1935 remainder): the walk
+ * proves a string span json-clean with yep_span_has_short for '\\'
+ * alone, which is sound only because these tapes have ONE producer —
+ * parse_json's clean_only fused walk. Its STR spans carry no quote (the
+ * scan closed the string on the first unescaped one), no C0 control
+ * (raw controls reject) and no high byte (clean_only rejects them), so
+ * the yep_scan_json_clean fact reduces to "no backslash". Pin the
+ * invariant against the producer over every escape shape, and pin the
+ * routed bytes against the materialized tree walk. */
+TEST(TapeJsonRoute, CleanSpansAreBackslashFree) {
+    const char* docs[] = {
+        R"({"a": "plain", "b": "with space", "c": ""})",
+        "{\"esc\": \"a\\nb\\t\\u0001\", \"q\": \"\\\"\", \"bs\": \"a\\\\b\"}",
+        "{\"long\": \"0123456789abcdefghij\", \"u\": \"\\u00e9\", \"k\\n\": \"v\"}",
+        "[\"\\u0000\", \"\\/\\b\\f\\r\", \"\\u0041\\u0062\", \"x\"]",
+        ("{\"d\": \"del\x7f"
+         "byte\", \"tail\": \"ends with backslash \\\\\"}"),
+    };
+    for (const char* src : docs) {
+        SCOPED_TRACE(src);
+        Lazy d(src);
+        d.expect_lazy();
+        const yeptris_json_tape* t = d.tape();
+        const char* s = (const char*)t->_src;
+        for (size_t i = 1; i < t->count; i++) {
+            uint64_t r = t->recs[i];
+            if ((r & 0xFFu) != YEP_T_STR) {
+                continue;
+            }
+            uint32_t off = (uint32_t)(r >> 32);
+            uint32_t len = (uint32_t)((r >> 8) & 0xFFFFFFu);
+            const char* p = s + off;
+            EXPECT_EQ(yep_scan_json_clean(p, len), memchr(p, '\\', len) == NULL)
+                << "record " << i << " span [" << std::string(p, len) << "]";
+        }
+        const std::string routed = json(d.h);
+        Lazy b(src);
+        ASSERT_NE(yeptris_document_root(b.h, 0), nullptr);
+        EXPECT_EQ(routed, json(b.h));
+        EXPECT_EQ(json(d.h, 1), json(b.h, 1));
     }
 }

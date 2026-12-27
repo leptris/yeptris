@@ -6332,3 +6332,170 @@ halved. The park is the ledger's newest dead end. What remains on this
 lane is unchanged from 2026-12-14's ceiling statement: the record walk's
 per-token cost (no dispatch-level restructure moves it on arm64) and the
 ground-up NEON stage 1.
+
+## 2026-12-27 — the JSON tape write's loop and the CBOR DOM's pre-size (#1935 remainder): the fast/slow spelling split, the cursor walk, the branchless byte-presence probe, the node reserve and the ASCII UTF-8 gate (WIN: JSON generation medium 1.13-1.21x / large 1.12-1.25x / small 1.07x, CBOR parse medium 1.46x / large 1.49x)
+
+The 0.6.120 handoff's two open cells: JSON generation still ~2.5x behind
+yyjson (50% of the generation lane is the tape write's own loop), and CBOR
+medium/large per-item DOM-build costs. Base = main a4213053. Everything
+below is process-CPU time (`CLOCK_PROCESS_CPUTIME_ID`), interleaved
+alternating pairs, the median of per-pair ratios with the min/max band;
+the same-binary floor this round read jserhot medium 0.988 [0.954-1.041]
+(9 pairs) and cparse medium 1.061 [0.886-1.185] (7 pairs). The box ran at
+load 60-100 throughout (shared), which is why the bands are wide; the
+tightened runs (11 pairs, longer iterations) are the ones quoted.
+
+Fixtures: serialbench `{small,medium,large}.json` (185,757 / 2,304,753 B;
+24,006 / 300,018 tape records; 15,001 / 200,008 strings, 13% / 5% over 16
+B) and `{small,medium,large}.cbor` (103 B / 145,838 B / 1.8 MB). yyjson
+0.13.0 was built in the artifact dir only as the referee (never a repo
+dependency): medium generation 159 us (of which the write is 61 us),
+large 2,758 us (write 1,075 us) — i.e. our write was 3.6x yyjson's on
+medium at the start of this round and the generation lane 2.44x.
+
+### The profiles (base, before this round)
+
+- **jserhot medium** (the tape write, 8,350 samples): `yep_emit_json_tape`
+  self 44.0%, `tq_resolve` 25.0%, `tq_write_tok` 14.9%, `wr_copy` 4.4%,
+  `tq_room` 4.0%, `_platform_memmove` 3.3%, `yep_scan_json_clean` 3.1%.
+  24,006 records in 220 us = 9.2 ns/record (~29 cycles) against yyjson's
+  61 us = 2.5 ns/record: four out-of-line calls per map member (two
+  `tq_resolve`, `tq_write_tok`, `tq_room`) and a 64-byte zeroed token
+  struct per member.
+- **jgen medium** (7,613 samples): `yep_tape_walk_lenient_fused` 37.0%,
+  the tape walk 28.1%, `tq_resolve` 14.0%, `tq_write_tok` 7.7%, madvise
+  3.6%. The parse leg is 139 us against yyjson's 97 us (this round did
+  not move it).
+- **cparse medium** (7,668 samples): `_platform_memmove` 20.1% — the
+  node-array GROWTH memcpy in `dom_grow_nodes` (the `*n = k_dnode_init`
+  template is three vector moves, not this), `cbor_item` 19.2%,
+  `dom_open_node` 17.3%, `yep_utf8_validate` 9.9%, madvise 8.6%
+  (`yep_dom_destroy` at free), `dom_place` 7.2%, `dom_sink_span` 5.8%.
+  `yeptris_cbor_decode` never pre-sized the DOM (`yep_dom_create` leaves
+  ncap 0 -> 64 -> 128 -> ...): 24,006 nodes meant ten doublings.
+- **cparse large**: `cbor_item` 23.9%, `dom_open_node` 16.3%,
+  `yep_utf8_validate` 13.4%, memmove 10.3%, `dom_place` 8.3%,
+  `dom_sink_span` 8.1%, madvise 7.5%.
+
+### The cuts
+
+**JSON — the tape walk (`emit/tape_json.c`).** The fast/slow spelling
+split: a scalar's spelling has a small inline fast arm (`tq_spell`: the
+four literal kinds the record kind IS, an INT span, a clean STR) and ONE
+out-of-line slow arm (`tq_spell_slow`: FLOAT through `json_typed_token`,
+the escape loop, the decode arm); the token struct is 16 bytes (its
+float `numbuf[48]` moved into the walk's frame); the write goes through
+the cursor (`tq_put`) instead of a second out-of-line call; the level
+flags live in a register (the stack array is written on a push alone —
+the per-pair `lvl[depth]` load/store was a store-forwarding chain); the
+writer's length/cap/last/reserve live in a cursor (`qp/q/q_end/last`),
+one pointer compare per token, with `tq_refit` (grow door) and
+`tq_esc_write` (the escape loop's sync) the only doors back to the
+writer. The clean probe is the byte-presence fact the producer's grammar
+earns: parse_json's lazy route is the clean_only fused walk, whose STR
+spans cannot carry a quote (the scan closed on the first unescaped one),
+a C0 control (raw controls reject) or a high byte (clean_only rejects
+them) — so the `yep_scan_json_clean` fact is exactly "no backslash", and
+the branchless `yep_span_has_short(p, len, '\\', end)` (two masked SWAR
+words up to 16 B) answers it. The dirty path still rides the SSOT.
+
+**CBOR (`cbor/decode.c`, `encoding/encoding.h`).** `yeptris_cbor_decode`
+reserves `len/4 + 64` nodes exactly (`dom_reserve_total`) and the arena
+from `len/16 + 256` when the input is >= 512 B; a text-string gate
+(`yep_utf8_span_ok`, two masked SWAR ASCII words in the input window)
+answers ASCII strings without the validator's frame (any high byte
+defers to `yep_utf8_validate`, which still owns every rejection).
+
+### Measured (process-CPU, A = base, B = cut)
+
+| lane | base | cut | ratio [band] | pairs |
+|---|---:|---:|---|---:|
+| jserhot medium (the tape write) | 208.7 us | 173.1 us | **1.215x** [1.056-1.270] | 11 |
+| jserhot large | 2,783 us | 2,213 us | **1.249x** [1.055-1.348] | 11 |
+| jserhot small | 0.221 us | 0.196 us | 1.125x [0.952-1.171] | 7 |
+| jgen medium (parse+write+free) | 353.1 us | 316.5 us | **1.145x** [1.026-1.213] | 9 |
+| jgen large | 4,216 us | 3,718 us | **1.123x** [1.058-1.182] | 7 |
+| jgen small | 0.397 us | 0.373 us | 1.066x [0.930-2.509] | 7 |
+| cparse medium | 576.3 us | 398.9 us | **1.453x** [1.148-1.674] | 9 |
+| cparse large | 6,635 us | 4,384 us | **1.515x** [1.248-1.780] | 7 |
+| cparse small | 0.537 us | 0.535 us | 1.002x [0.731-1.148] | 9 |
+| jparse medium (control) | 142.9 us | 133.7 us | 1.010x [0.949-1.120] | 5 |
+
+Tightened re-runs (11 pairs, longer iteration counts): jserhot large
+1.249x [1.055-1.348], cparse medium 1.463x [1.243-1.673], cparse large
+1.490x [1.245-1.547], jgen medium 1.129x [1.064-1.236]. Against the
+issue's serialbench-c table (ubuntu-24.04-gcc, a different box — a
+PROJECTION, not a measurement): json generation small/medium/large
+0.29/0.39/0.33 -> ~0.33/0.50/0.40 of yyjson; cbor parse medium 0.48 ->
+~0.70, large 0.58 -> ~0.87.
+
+### Measured and reverted (the forked lanes)
+
+- **the no-probe experiment** (the clean probe `if (1)`): jserhot medium
+  1.49x — the ceiling of the probe cut, not shippable (it writes dirty
+  spans raw). It named the target: the probe's cost was its branches,
+  not its SWAR math.
+- **a branchy backslash probe** (the first shape of `yep_span_has_short`,
+  branching on `len < 8`, `len <= 8`, `len < 16`): 1.12x — the same as
+  the three-test probe. Replaced by the branchless masked-word form
+  (1.20x) and the always_inline attribute (it was an out-of-line call:
+  1.21x with the probe inlined).
+- **a plain `memcpy` for the span copy** (replacing `wr_copy`): 1.04x vs
+  1.21x — the CPU's `memcpy` call per token is far worse than wr_copy's
+  overlapping short moves; `wr_copy` stays.
+- **`yep_dom_prepare_len` for CBOR** (len/2 + 64 nodes, the same hint
+  parse.c uses): 1.30x medium / 1.31x large, but cparse SMALL 0.93x —
+  the hint rounds through `dom_cap_next` to a 128-node block (6 KiB) on
+  a 103-byte document, past what the pool's first 8 KiB page had left,
+  so the small decode paid a second pool page. Replaced by the exact
+  `dom_reserve_total(len/4 + 64)` (1.43x medium / 1.51x large) guarded to
+  inputs >= 512 B (small back to 1.00x).
+
+### Parity and the gates
+
+- **Face parity, base against cut:** FNV-1a64 over the parse verdict and
+  thirteen serialize faces per file (YAML parse + JSON serialize /
+  serialize_json / compact / pretty / YAML serialize / CBOR encode, then
+  the same again after materialization; JSON parse the same; CBOR decode
+  lenient AND strict the same) — byte-identical on **1,656 files**
+  (yaml-test-suite src, json-test-suite test_parsing, psych-pure, the
+  serialbench fixtures: small/medium/large .json/.yaml/.cbor).
+- **ctest (Release+LTO): 922/922** (the conformance corpora fetched).
+- **fuzz_diff (the libyaml DIFFER), ledger-aware: 405 inputs, 0
+  divergences**; the six serialbench fixtures also probe clean (6, 0).
+  (A walk over arbitrary json-test-suite inputs as YAML splits on the
+  i_ implementation-defined files — pre-existing, verified identical on
+  base and cut.)
+- **leaks --atExit: 0 leaks** on jgen small x3, jgen medium, jgen large,
+  jserhot medium, cparse small, cparse medium.
+- New unit pins: `TapeJsonRoute.CleanSpansAreBackslashFree` (the
+  producer's invariant: every STR record's span is json-clean iff
+  backslash-free, over every escape shape, and the routed bytes equal
+  the materialized tree walk's) and `LineShape.SpanHasShortMatchesTheExtern`
+  (the inline byte-presence probe against the extern, 200 random buffers
+  x 41 lengths x 16 alignments x 9 window ends x 6 sought bytes).
+- clang-format 22 clean; `-Wall -Wextra` clean (the one link line is the
+  pre-existing duplicate-library warning).
+
+### Verdict
+
+KEPT. JSON generation moves from 2.44x behind yyjson to ~1.9x on medium
+(the write 3.6x -> 2.8x), large 1.54x -> ~1.4x; CBOR parse medium
+0.48x -> ~0.70x of tinycbor, large 0.58x -> ~0.87x. Small is unchanged.
+
+### What remains
+
+- **the JSON parse leg** is now the larger half of generation (139 us of
+  medium's 317; yyjson reads it in 97 us) — `yep_tape_walk_lenient_fused`.
+- **the write is at ~1.5x the stripped walk's floor** (the experiment:
+  no declines, no probe, no writer bookkeeping, fixed buffer: 115 us
+  medium vs 173 us shipped). The rest is the per-token `wr_copy` branch
+  tree (a branchless 16-byte masked copy would need an over-reserve and
+  a source-window flag in the token) and the record dispatch itself.
+- **CBOR: the per-item DOM build is the rest** — `cbor_item` 25%,
+  `dom_open_node` 25%, `dom_place` 10%, `dom_sink_span` 8%, the entry 7%
+  of the medium decode after the reserve and the UTF-8 gate: a fused
+  CBOR scalar/pair builder (the `dom_tape_pair` shape) is the next cut.
+- the bounded clean probe `yep_scan_json_clean_bounded` (added 0.6.120)
+  is no longer on this walk's path; it keeps its differential pin for any
+  caller that does not own the producer invariant.
