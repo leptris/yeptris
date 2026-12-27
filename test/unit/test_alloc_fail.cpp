@@ -61,7 +61,7 @@ const size_t kPoolGap = 4096;
 static void* pool_alloc(void* ctx, size_t size) {
     (void)ctx;
     size_t need = (size + 15u) & ~(size_t)15u;
-    if (need > sizeof g_pool - g_pool_next - kPoolGap) {
+    if (g_pool_next + need + kPoolGap > sizeof g_pool) {
         return NULL;
     }
     void* p = g_pool + g_pool_next;
