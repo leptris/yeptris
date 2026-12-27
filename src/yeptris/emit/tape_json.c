@@ -697,8 +697,12 @@ decline:
 oom:
     w->len = (size_t)(q - qp);
     w->last = last;
-    w->reserve = (size_t)(q_end - q);
 oom_only:
+    /* the writer's one door (wr_oom's law, writer.c): oom means "count
+     * on, touch nothing", and the primitives consult w->reserve BEFORE
+     * w->oom — so a reservation left standing behind a refused write is a
+     * write past the buffer. The cursor's room is spent here. */
+    w->reserve = 0;
     tq_scratch_release(&c);
     w->oom = 1;
     return 0;
