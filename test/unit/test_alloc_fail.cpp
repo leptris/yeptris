@@ -49,6 +49,32 @@ static void fail_free(void* ctx, void* ptr) {
     free(ptr);
 }
 
+/* A fixed pool carved UPWARD with a GUARD GAP after every block: the bytes
+ * one past any block belong to nobody — never carved, so they are this
+ * test's to fill and to compare against. That is what makes "the neighbour
+ * the allocator sat next door" buildable on purpose instead of a heap-luck
+ * per-platform artifact. */
+alignas(16) unsigned char g_pool[512 * 1024];
+size_t g_pool_next;
+const size_t kPoolGap = 4096;
+
+static void* pool_alloc(void* ctx, size_t size) {
+    (void)ctx;
+    size_t need = (size + 15u) & ~(size_t)15u;
+    if (need > sizeof g_pool - g_pool_next - kPoolGap) {
+        return NULL;
+    }
+    void* p = g_pool + g_pool_next;
+    g_pool_next += need + kPoolGap;
+    return p;
+}
+
+static void pool_free(void* ctx, void* ptr) {
+    (void)ctx; /* a no-op ON PURPOSE: a block stays readable, so a span that
+                * points into a replaced one can still be compared */
+    (void)ptr;
+}
+
 const char* kDoc = "root:\n"
                    "  - &a one\n"
                    "  - *a\n"
@@ -357,4 +383,54 @@ TEST(AllocFail, EmitScratchInjectable) {
         yep_dom_destroy(dom);
         yep_engine_destroy(eng);
     }
+}
+
+/* The arena's self-reference guard at the boundary that broke windows-11-arm
+ * (#1958's lane). yep_dom_str_put snapshots the offset of a source pointer
+ * that lies INSIDE the arena (str_grow reallocates and frees the old block
+ * — #1468's use-after-free), and its upper bound admitted the address ONE
+ * PAST the committed bytes, which belongs to whoever the allocator sat next
+ * door. A caller buffer starting exactly there is a FOREIGN span; the guard
+ * read it as a self-reference whose staged bytes ran past str_len, refused
+ * the put, set oom and handed back an EMPTY view — so a document built with
+ * two same-size names lost the second one while the builder answered OK
+ * (the emitted alias read "- *", which re-parses as nothing).
+ *
+ * The shape is the failing test's: a 1-byte scalar, then a 255-byte name
+ * fills the arena's first block EXACTLY (str_len == str_cap == 256), so the
+ * neighbour is one past the allocation. */
+TEST(AllocFail, ASpanOnePastTheArenaEndIsNotASelfReference) {
+    memset(g_pool, 0, sizeof g_pool);
+    g_pool_next = 0;
+    yep_allocator a = {pool_alloc, pool_free, NULL};
+    yep_dom* d = yep_dom_create(&a);
+    ASSERT_NE(d, nullptr);
+
+    const char one[1] = {'v'};
+    ASSERT_EQ(yep_dom_str_put(d, one, 1).len, 1u);
+    char name[255];
+    memset(name, 'n', sizeof name);
+    ASSERT_EQ(yep_dom_str_put(d, name, sizeof name).len, sizeof name);
+    ASSERT_EQ(d->str_len, d->str_cap)
+        << "the exact fit is this test's premise: with slack the neighbour would be a "
+           "self-copy onto itself instead of a grow";
+
+    /* the neighbour: a foreign span starting exactly one past the committed
+     * bytes — the caller's own buffer, as that runner's heap placed it. The
+     * gap is never carved, so the bytes are this test's to fill. */
+    char* neighbour = d->str + d->str_len;
+    memset(neighbour, 'k', sizeof name);
+
+    const yep_sview second = yep_dom_str_put(d, neighbour, sizeof name);
+    EXPECT_EQ(second.len, sizeof name) << "one past the arena is nobody's self-reference";
+    EXPECT_EQ(d->oom, 0) << "the put refused a foreign span";
+    if (second.len == sizeof name) {
+        /* the bytes came from the neighbour: the grow replaced the arena,
+         * so a copy off the OLD block would read the arena's own tail */
+        const char* copied = d->str + (second.off & YEP_SV_OFF);
+        EXPECT_TRUE(memcmp(copied, neighbour, sizeof name) == 0) << "the copied bytes";
+        EXPECT_EQ(copied[0], 'k') << "the first byte";
+        EXPECT_EQ(copied[sizeof name - 1], 'k') << "the last byte";
+    }
+    yep_dom_destroy(d);
 }
