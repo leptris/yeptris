@@ -16,6 +16,7 @@ set(YEPTRIS_SOURCES
     yeptris/memory/allocator.c
     yeptris/memory/pool.c
     yeptris/memory/arena.c
+    yeptris/memory/carve.c
     yeptris/encoding/bom.c
     yeptris/encoding/transcode.c
     yeptris/encoding/utf8_validate.c

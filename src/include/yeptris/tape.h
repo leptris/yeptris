@@ -9,6 +9,14 @@
  * (yeptris_tape_convert; the C-API materializer converts inline).
  * Strings stay zero-copy spans into the caller's buffer.
  *
+ * The record-primary routes (the lenient walk, and the DOM route's
+ * lazy tape behind yeptris_parse_json) carve the 8-byte interleaved
+ * records ALONE — 8 bytes per input byte — and the three columns are a
+ * lazy auxiliary carved by yeptris_tape_columns on first touch (a
+ * consumer that never reads the columns never pays for them; the DOM
+ * build reads the records directly). The strict route keeps the three
+ * columns (9 bytes per input byte) and no record region.
+ *
  * The tape is a document-level result (never per value across FFI);
  * the buffer the spans borrow must outlive it.
  */
@@ -125,16 +133,18 @@ YEPTRIS_API void yeptris_tape_free(yeptris_json_tape* tape);
  * records (no-op when the tape was built column-primary or the
  * columns are already materialized). Consumers reading the column
  * pointers directly (the FFI binding) must call this once first.
- * Returns 0 on success, nonzero on failure. Today the columns are
- * carved inside the same block as the records (tape_carve), so the
- * materialization only copies fields and the call never allocates —
- * it returns 0 for every tape the library builds (NULL included, which
- * is a no-op). The int return is the ABI's forward contract: callers
- * that read the columns off it (dom_from_tape, yeptris_tape_plan_walk,
- * yeptris_tape_convert) branch on a nonzero as MEMORY, so a future
- * separately-allocated column block fails there and never walks a
- * NULL column. Tape.ColumnsNeverFailOnAnyRoute pins the 0 verdict on
- * every route. */
+ *
+ * The columns are the tape's LAZY auxiliary: on the record-primary
+ * routes (the lenient walk, the lazy tape behind yeptris_parse_json)
+ * the parse reserves the records alone and this call carves the
+ * 9-bytes-per-input-byte column region on first touch as the tape's
+ * auxiliary block — a consumer that never reads the columns never pays
+ * for it. Returns 0 on success; nonzero means the column carve failed
+ * (an allocation failure — the column pointers stay NULL and a later
+ * call retries). Callers that read the columns off it (dom_from_tape,
+ * yeptris_tape_plan_walk, yeptris_tape_convert) branch on a nonzero as
+ * MEMORY and never walk a NULL column. The column-primary strict route
+ * and NULL are no-ops that answer 0. */
 YEPTRIS_API int yeptris_tape_columns(yeptris_json_tape* t);
 
 YEPTRIS_API size_t yeptris_tape_convert(yeptris_json_tape* t, size_t from, size_t to,
