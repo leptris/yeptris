@@ -16,6 +16,8 @@
 #include <yeptris.h>
 #include <yeptris/parse.h>
 
+#include "parse/numbers.h"
+
 namespace {
 
 double get(const char* yaml) {
@@ -156,4 +158,55 @@ TEST(NumberKernel, IntFastPaths) {
     EXPECT_EQ(geti("0x1A"), 26);
     EXPECT_EQ(geti("0o17"), 15);
     EXPECT_EQ(geti("017"), 15); /* compat leading-zero octal */
+}
+
+TEST(NumberKernel, LongTextNoTruncation) {
+    /* #1962: the 80-byte NUM_BUF declined or truncated long text —
+     * yep_num_f64 must match strtod on the raw and cleaned bytes */
+    std::string s77 = "-0." + std::string(76, '0') + "1";
+    double out = 123.0;
+    ASSERT_EQ(yep_num_f64(s77.c_str(), (uint32_t)s77.size(), &out), 0);
+    double want = strtod(s77.c_str(), NULL);
+    ASSERT_EQ(std::memcmp(&out, &want, sizeof(double)), 0);
+    EXPECT_DOUBLE_EQ(out, -1.0e-77);
+
+    std::string huge = "1e" + std::string(100, '9');
+    ASSERT_EQ(yep_num_f64(huge.c_str(), (uint32_t)huge.size(), &out), 0);
+    EXPECT_EQ(out, INFINITY);
+    std::string nhuge = "-1e" + std::string(100, '9');
+    ASSERT_EQ(yep_num_f64(nhuge.c_str(), (uint32_t)nhuge.size(), &out), 0);
+    EXPECT_EQ(out, -INFINITY);
+
+    /* separator-carrying YAML text past NUM_BUF: the cleaned copy must
+     * not truncate ('_' every other char on a 120-char mantissa) */
+    std::string clean = "1" + std::string(60, '0');
+    std::string raw = "1";
+    for (int i = 0; i < 60; i++) {
+        raw += "_0";
+    }
+    ASSERT_GT(raw.size(), 80u);
+    ASSERT_EQ(yep_num_f64(raw.c_str(), (uint32_t)raw.size(), &out), 0);
+    want = strtod(clean.c_str(), NULL);
+    ASSERT_EQ(std::memcmp(&out, &want, sizeof(double)), 0);
+
+    /* long fraction with underscores: 78 significant fraction digits */
+    std::string fclean = "-0." + std::string(77, '0') + "1";
+    std::string fraw = "-0.";
+    for (int i = 0; i < 77; i++) {
+        fraw += "0_";
+    }
+    fraw += "1";
+    ASSERT_GT(fraw.size(), 80u);
+    ASSERT_EQ(yep_num_f64(fraw.c_str(), (uint32_t)fraw.size(), &out), 0);
+    want = strtod(fclean.c_str(), NULL);
+    ASSERT_EQ(std::memcmp(&out, &want, sizeof(double)), 0);
+    EXPECT_DOUBLE_EQ(out, -1.0e-78);
+
+    /* comma separators ride the same cleaned path */
+    std::string cclean = "1" + std::string(100, '0');
+    std::string craw = "1" + std::string(100, ',') + std::string(100, '0');
+    ASSERT_GT(craw.size(), 80u);
+    ASSERT_EQ(yep_num_f64(craw.c_str(), (uint32_t)craw.size(), &out), 0);
+    want = strtod(cclean.c_str(), NULL);
+    ASSERT_EQ(std::memcmp(&out, &want, sizeof(double)), 0);
 }
