@@ -4,7 +4,14 @@
  * values must be exact (INT64_MIN included, overflow promoted). */
 
 #include <gtest/gtest.h>
+#include <math.h>
 #include <string.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <string>
 
 #include "scan/json.h"
 #include <yeptris/dom.h>
@@ -173,4 +180,122 @@ TEST(JsonNumberScan, IndexAtEndRejectsWithoutTouchingPastTheBuffer) {
     buf[2] = '-';
     EXPECT_EQ(yep_json_number_scan(buf, 3, &i, NULL, NULL, NULL), 0);
     EXPECT_EQ(yep_json_number_shape(buf, 3, &i, NULL), 0);
+}
+
+/* issue #1962: the 80-byte NUM_BUF declined longer tokens and the scan
+ * ignored the conversion verdict, leaving 0.0. A grammar-valid JSON
+ * float must always convert like strtod — long fractions and huge
+ * exponents included. */
+TEST(JsonNumberScan, LongFractionAndExponentIssue1962) {
+    /* the issue repro: 77 fraction digits -> -1.0e-77 (76 stays exact) */
+    struct {
+        const char* tag;
+        std::string text;
+        double want;
+    } cases[] = {
+        {"76-digit fraction", "-0." + std::string(75, '0') + "1", -1e-76},
+        {"77-digit fraction", "-0." + std::string(76, '0') + "1", -1e-77},
+        {"100-digit exponent", "1e" + std::string(100, '9'), INFINITY},
+        {"negative 100-digit exponent", "-1e" + std::string(100, '9'), -INFINITY},
+        /* JSONTestSuite i_number_huge_exp.json: 0.4e00669...999006 */
+        {"json-suite huge_exp", "0.4e0066" + std::string(100, '9') + "6999000000", INFINITY},
+        /* JSONTestSuite y_number_double_close_to_zero.json (-1.0e-78) */
+        {"json-suite double_close_to_zero", "-0." + std::string(77, '0') + "1", -1e-78},
+    };
+    for (const auto& c : cases) {
+        std::string doc = "[" + c.text + "]";
+        size_t i = 1;
+        int shape = -1;
+        int64_t iv = 0;
+        double dv = 0.0;
+        ASSERT_EQ(yep_json_number_scan(doc.data(), doc.size(), &i, &shape, &iv, &dv), 1) << c.tag;
+        EXPECT_EQ(shape, 1) << c.tag;
+        EXPECT_EQ(i, doc.size() - 1) << c.tag;
+        double want = strtod(c.text.c_str(), NULL);
+        EXPECT_EQ(std::memcmp(&dv, &want, sizeof(double)), 0)
+            << c.tag << " got " << dv << " want " << want;
+        if (std::isinf(c.want)) {
+            EXPECT_EQ(dv, c.want) << c.tag;
+            EXPECT_EQ(std::signbit(dv), std::signbit(c.want)) << c.tag;
+        } else {
+            EXPECT_DOUBLE_EQ(dv, c.want) << c.tag;
+        }
+    }
+    /* the DOM route (`Yeptris::JSON.load` rides parse_json): the 77-digit
+     * fraction yields the tiny double, not 0.0 */
+    {
+        std::string doc = "[-0." + std::string(76, '0') + "1]";
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse_json(doc.data(), doc.size(), &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(d, nullptr);
+        YeptrisNode root = yeptris_document_root(d, 0);
+        ASSERT_EQ(yeptris_node_kind(root), YEPTRIS_NODE_SEQUENCE);
+        YeptrisNode elem = yeptris_node_seq_at(root, 0);
+        double out = 0.0;
+        ASSERT_EQ(yeptris_node_float(elem, &out), YEPTRIS_OK);
+        EXPECT_EQ(out, -1.0e-77);
+        yeptris_document_free(d);
+    }
+}
+
+/* issue #1962: every length past the old NUM_BUF boundary converts to
+ * the same double strtod does. */
+TEST(JsonNumberScan, LongTokenMatchesStrtod) {
+    auto check = [](const std::string& text) {
+        size_t i = 0;
+        int shape = -1;
+        int64_t iv = 0;
+        double dv = 0.0;
+        ASSERT_EQ(yep_json_number_scan(text.c_str(), text.size(), &i, &shape, &iv, &dv), 1) << text;
+        EXPECT_EQ(i, text.size()) << text;
+        EXPECT_EQ(shape, 1) << text;
+        double want = strtod(text.c_str(), NULL);
+        if (std::isnan(want)) {
+            EXPECT_TRUE(std::isnan(dv)) << text;
+        } else {
+            EXPECT_EQ(std::memcmp(&dv, &want, sizeof(double)), 0)
+                << text << " got " << dv << " want " << want;
+        }
+    };
+    /* fraction lengths around the old 80-byte boundary and beyond */
+    for (int n : {70, 75, 76, 77, 78, 79, 80, 81, 100, 200, 600}) {
+        check("-0." + std::string((size_t)n - 1, '0') + "1");
+        check("0." + std::string((size_t)n - 1, '0') + "1");
+    }
+    /* 100-digit integer part with a fraction */
+    check(std::string(100, '9') + ".5");
+    check("-" + std::string(100, '9') + ".5");
+    /* exponent digit counts 1..400 */
+    for (int n = 1; n <= 400; n++) {
+        std::string e((size_t)n, '9');
+        check("1e" + e);
+        check("1e-" + e);
+        check("-1e+" + e);
+    }
+    /* randomized long mantissas/exponents */
+    std::mt19937_64 rng(1962);
+    for (int t = 0; t < 500; t++) {
+        int intlen = 1 + (int)(rng() % 50);
+        int fraclen = (int)(rng() % 200);
+        std::string s = (rng() & 1) ? "-" : "";
+        s += (char)('1' + (rng() % 9));
+        for (int d = 1; d < intlen; d++) {
+            s += (char)('0' + (rng() % 10));
+        }
+        if (fraclen > 0) {
+            s += '.';
+            for (int d = 0; d < fraclen; d++) {
+                s += (char)('0' + (rng() % 10));
+            }
+        }
+        int elen = (rng() % 5) == 0 ? 1 + (int)(rng() % 40) : 1 + (int)(rng() % 3);
+        s += (rng() & 1) ? "e" : "E";
+        s += (rng() & 1) ? "-" : "+";
+        s += (char)('0' + (rng() % 10));
+        for (int d = 1; d < elen; d++) {
+            s += (char)('0' + (rng() % 10));
+        }
+        check(s);
+    }
 }
