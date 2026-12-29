@@ -11,6 +11,7 @@ YTS_PIN=da267a5c4782e7361e82889e76c0dc7df0e1e870 # yaml-test-suite
 JTS_PIN=1ef36fa01286573e846ac449e8683f8833c5b26a # JSONTestSuite (nst)
 JPT_PIN=2a928f9044aad35c74e2788d498bcf2c6b91adea # json-patch-tests (RFC 6902 vectors, #1946)
 JMT_PIN=53abcc37901891cf4308fcd910eab287416c4609 # jmespath.test (JMESPath compliance suite, #1945)
+TT_PIN=96fd088448ec0f4d9f061c730ed7854399c46faf # toml-test (TOML 1.0.0 vectors, #1950)
 
 mkdir -p "$DATA"
 
@@ -45,3 +46,11 @@ if [ ! -d "$DATA/jmespath-test" ]; then
 else
     echo "corpora: $DATA/jmespath-test already present"
 fi
+if [ ! -d "$DATA/toml-test" ]; then
+    git -c core.autocrlf=false clone -q https://github.com/BurntSushi/toml-test.git "$DATA/toml-test"
+    git -C "$DATA/toml-test" checkout -q "$TT_PIN"
+    echo "corpora: fetched toml-test at $TT_PIN"
+else
+    echo "corpora: $DATA/toml-test already present"
+fi
+
