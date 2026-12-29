@@ -1,5 +1,5 @@
 {
-  "lines": 0.0,
-  "functions": 0.0,
-  "note": "Baseline percentages over src/yeptris/ measured by scripts/coverage.sh on the coverage workflow (ubuntu-latest). The gate fails when a measured dimension drops below its floor; raise the floor after a PR improves coverage, never lower it without an explicit decision in that PR."
+  "lines": 85.3,
+  "functions": 46.0,
+  "note": "Baseline percentages over src/yeptris/ measured by scripts/coverage.sh on the coverage workflow (ubuntu-latest): lines 85.32% (31946/37444), functions 46.04% (1366/2967) on 2026-12-29, recorded rounded down so a single-line rounding wobble does not flake the gate. The gate fails when a measured dimension drops below its floor; raise the floor after a PR improves coverage, never lower it without an explicit decision in that PR."
 }
