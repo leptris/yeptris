@@ -1,0 +1,70 @@
+# Adjudicated consensus-matrix rows (#1954).
+#
+# Format: <key-or-glob>\t<ruling reference>
+# A row listed here is a documented split whose yeptris reading is ruled
+# in docs/CONFORMANCE-ADJUDICATION.md (or carried by the libyaml
+# divergence ledger, test/port/libyaml/ledger.txt). Every other split row
+# where yeptris is off the consensus side stays OPEN and fails the
+# matrix gate. Keys are as in the manifest: suite__<yaml-test-suite id>
+# or fuzz__<seed name>. Globs match with shell wildcards.
+
+# The suite rows where the field splits 1.1-vs-1.2 are the yaml-test-suite
+# ground truth cases: yeptris follows the suite (test_conformance green);
+# each cites its test/port/libyaml/ledger.txt entry.
+suite__2JQS	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Block Mapping with Missing Keys); docs/CONFORMANCE-ADJUDICATION.md
+suite__4MUZ	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Flow mapping colon on line after key); docs/CONFORMANCE-ADJUDICATION.md
+suite__4MUZ#2	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Flow mapping colon on line after key); docs/CONFORMANCE-ADJUDICATION.md
+suite__4MUZ#3	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Flow mapping colon on line after key); docs/CONFORMANCE-ADJUDICATION.md
+suite__5MUD	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Colon and adjacent value on next line); docs/CONFORMANCE-ADJUDICATION.md
+suite__652Z	suite ground truth vs libyaml 1.1 (libyaml drops the leading '?' from a flow plain key ("?foo"); the suite keeps it); docs/CONFORMANCE-ADJUDICATION.md
+suite__6BCT	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 6.3. Separation Spaces); docs/CONFORMANCE-ADJUDICATION.md
+suite__6CA3	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Tab indented top flow); docs/CONFORMANCE-ADJUDICATION.md
+suite__6M2F	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Aliases in Explicit Block Mapping); docs/CONFORMANCE-ADJUDICATION.md
+suite__9C9N	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Wrong indented flow sequence); docs/CONFORMANCE-ADJUDICATION.md
+suite__9HCY	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Need document footer before directives); docs/CONFORMANCE-ADJUDICATION.md
+suite__9JBA	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Invalid comment after end of flow sequence); docs/CONFORMANCE-ADJUDICATION.md
+suite__9SA2	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Multiline double quoted flow mapping key); docs/CONFORMANCE-ADJUDICATION.md
+suite__A2M4	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 6.2. Indentation Indicators); docs/CONFORMANCE-ADJUDICATION.md
+suite__BEC7	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 6.14. “YAML” directive); docs/CONFORMANCE-ADJUDICATION.md
+suite__CFD4	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Empty implicit key in single pair flow sequences); docs/CONFORMANCE-ADJUDICATION.md
+suite__CVW2	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Invalid comment after comma); docs/CONFORMANCE-ADJUDICATION.md
+suite__DK3J	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Zero indented block scalar with line that looks like a comment); docs/CONFORMANCE-ADJUDICATION.md
+suite__DK95	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Tabs that look like indentation); docs/CONFORMANCE-ADJUDICATION.md
+suite__DK95#2	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Tabs that look like indentation); docs/CONFORMANCE-ADJUDICATION.md
+suite__DK95#4	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Tabs that look like indentation); docs/CONFORMANCE-ADJUDICATION.md
+suite__DK95#5	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Tabs that look like indentation); docs/CONFORMANCE-ADJUDICATION.md
+suite__EB22	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Missing document-end marker before directive); docs/CONFORMANCE-ADJUDICATION.md
+suite__FP8R	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Zero indented block scalar); docs/CONFORMANCE-ADJUDICATION.md
+suite__FRK4	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 7.3. Completely Empty Flow Nodes); docs/CONFORMANCE-ADJUDICATION.md
+suite__G5U8	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Plain dashes in flow sequence); docs/CONFORMANCE-ADJUDICATION.md
+suite__HM87#2	suite ground truth vs libyaml 1.1 (libyaml treats "[?x]" as an explicit key; the suite reads the plain "?x"); docs/CONFORMANCE-ADJUDICATION.md
+suite__HWV9	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Document-end marker); docs/CONFORMANCE-ADJUDICATION.md
+suite__K3WX	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Colon and adjacent value after comment on next line); docs/CONFORMANCE-ADJUDICATION.md
+suite__L24T#2	suite ground truth vs libyaml 1.1 (libyaml loses the final more-indented blank under keep chomping); docs/CONFORMANCE-ADJUDICATION.md
+suite__M2N8	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Question mark edge cases); docs/CONFORMANCE-ADJUDICATION.md
+suite__M7A3	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 9.3. Bare Documents); docs/CONFORMANCE-ADJUDICATION.md
+suite__MUS6#2	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Directive variants); docs/CONFORMANCE-ADJUDICATION.md
+suite__NHX8	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Empty Lines at End of Document); docs/CONFORMANCE-ADJUDICATION.md
+suite__NJ66	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Multiline plain flow mapping key); docs/CONFORMANCE-ADJUDICATION.md
+suite__NKF9	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Empty keys in block and flow mapping); docs/CONFORMANCE-ADJUDICATION.md
+suite__Q5MG	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Tab at beginning of line followed by a flow mapping); docs/CONFORMANCE-ADJUDICATION.md
+suite__QB6E	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Wrong indented multiline quoted scalar); docs/CONFORMANCE-ADJUDICATION.md
+suite__QT73	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Comment and document-end marker); docs/CONFORMANCE-ADJUDICATION.md
+suite__R4YG	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 8.2. Block Indentation Indicator); docs/CONFORMANCE-ADJUDICATION.md
+suite__RHX7	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: YAML directive without document end marker); docs/CONFORMANCE-ADJUDICATION.md
+suite__S3PD	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 8.18. Implicit Block Mapping Entries); docs/CONFORMANCE-ADJUDICATION.md
+suite__S98Z	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Block scalar with more spaces than first content line); docs/CONFORMANCE-ADJUDICATION.md
+suite__SU5Z	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Comment without whitespace after doublequoted scalar); docs/CONFORMANCE-ADJUDICATION.md
+suite__UKK6	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Syntax character edge cases); docs/CONFORMANCE-ADJUDICATION.md
+suite__UT92	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 9.4. Explicit Documents); docs/CONFORMANCE-ADJUDICATION.md
+suite__VJP3#2	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Flow collections over many lines); docs/CONFORMANCE-ADJUDICATION.md
+suite__W4TN	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Spec Example 9.5. Directives Documents); docs/CONFORMANCE-ADJUDICATION.md
+suite__Y79Y#11	suite ground truth vs libyaml 1.1 (suite-VALID, libyaml rejects: Tabs in various contexts); docs/CONFORMANCE-ADJUDICATION.md
+suite__Y79Y#4	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Tabs in various contexts); docs/CONFORMANCE-ADJUDICATION.md
+suite__YJV2	suite ground truth vs libyaml 1.1 (suite-INVALID, libyaml accepts: Dash in flow sequence); docs/CONFORMANCE-ADJUDICATION.md
+
+# The fuzz corpus is the differential-fuzzing carry corpus: every seed is a
+# mutation/artifact around the carried families (fuzz_diff's DIFFER
+# invariant + comparator carries + family_classify); see the adjudication
+# document's fuzz-corpus section.
+fuzz__*	differential-fuzz carry corpus: fuzz_diff DIFFER invariant + comparator families; docs/CONFORMANCE-ADJUDICATION.md
