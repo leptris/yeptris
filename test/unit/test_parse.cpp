@@ -4861,6 +4861,47 @@ TEST(Parse, TruncatedExplicitPairNullsAtEveryLevel) {
     }
 }
 
+TEST(Parse, ExplicitKeyCompactMapValueBindsOuterPair) {
+    /* issue #1980 (the grammar-derived generator's explicit-key cell):
+     * an explicit key whose compact mapping uses explicit-key entries
+     * ("?\n  ? a\n  : b\n: v"). The inner ':' line completed the inner
+     * pair and cleared the single q_key_pending flag while the outer
+     * slot was still pending, so the outer value line read as a bare
+     * ':' entry — yeptris emitted { {a: b} => null }, { null => v },
+     * { null => null } where libyaml reads one pair: { {a: b} => v }
+     * (the same shape with an all-empty inner pair). The pending stack
+     * is the law: a ':' line at a pending slot's own map depth
+     * completes that slot. */
+    struct {
+        const char* y;
+        const char* inner_key;
+        const char* inner_val;
+        const char* outer_val;
+    } cases[] = {
+        {"?\n  ? a\n  : b\n: v\n", "a", "b", "v"},
+        {"?\n  ?\n  :\n:\n", "", "", ""},
+    };
+    for (const auto& c : cases) {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument doc = yeptris_parse(c.y, strlen(c.y), &st);
+        ASSERT_NE(doc, nullptr) << c.y << ": " << yeptris_last_error(NULL, NULL);
+        YeptrisNode root = yeptris_document_root(doc, 0);
+        ASSERT_NE(root, nullptr) << c.y;
+        ASSERT_EQ(yeptris_node_kind(root), YEPTRIS_NODE_MAPPING) << c.y;
+        ASSERT_EQ(yeptris_node_map_count(root), (size_t)1) << c.y;
+        YeptrisNode k = nullptr, v = nullptr;
+        ASSERT_EQ(yeptris_node_map_at(root, 0, &k, &v), YEPTRIS_OK) << c.y;
+        ASSERT_EQ(yeptris_node_kind(k), YEPTRIS_NODE_MAPPING) << c.y;
+        ASSERT_EQ(yeptris_node_map_count(k), (size_t)1) << c.y;
+        YeptrisNode ik = nullptr, iv = nullptr;
+        ASSERT_EQ(yeptris_node_map_at(k, 0, &ik, &iv), YEPTRIS_OK) << c.y;
+        EXPECT_EQ(val(ik), c.inner_key) << c.y;
+        EXPECT_EQ(val(iv), c.inner_val) << c.y;
+        EXPECT_EQ(val(v), c.outer_val) << c.y;
+        yeptris_document_free(doc);
+    }
+}
+
 TEST(Emit, NestedExplicitPairRoundTripsWithAnchors) {
     /* catch 88's full minimum, minus the second anchor of the original
      * "? ? &? &a : a" line: adjacent anchors are the suite's 4JVG
