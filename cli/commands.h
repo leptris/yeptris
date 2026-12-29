@@ -16,7 +16,11 @@ typedef struct yeptris_command {
     const char* usage; /* argument summary shown in the command listing */
     const char* help;  /* one-line description */
     /* Runs the command. argv[0] is the command name; returns the process
-     * exit code (0 success, 1 error/usage — the CLI-wide contract). */
+     * exit code. Contract: version and query answer 0 success, 1
+     * error/usage; the format commands (convert, validate, fmt) answer
+     * 0 success, 1 error (parse/emit failure; validate: the document is
+     * invalid), 2 usage error — bad flags, unknown or unavailable
+     * format, unreadable input, or (validate) a schema-compile error. */
     int (*run)(int argc, char** argv);
 } yeptris_command;
 
@@ -27,5 +31,8 @@ extern const size_t yeptris_command_count;
 /* Command entry points (one per file in commands/). */
 int yeptris_cmd_version(int argc, char** argv);
 int yeptris_cmd_query(int argc, char** argv);
+int yeptris_cmd_convert(int argc, char** argv);
+int yeptris_cmd_validate(int argc, char** argv);
+int yeptris_cmd_fmt(int argc, char** argv);
 
 #endif /* YEPTRIS_CLI_COMMANDS_H */

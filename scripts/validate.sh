@@ -17,17 +17,29 @@ scripts/cli-smoke.sh "$BUILD_DIR/cli/yeptris"
 
 # Leak gate: macOS leaks(1) when available; valgrind on Linux when available.
 OS="$(uname -s)"
-SMOKE_IN="$(mktemp)"
-trap 'rm -f "$SMOKE_IN"' EXIT
+SMOKE_DIR="$(mktemp -d)"
+SMOKE_IN="$SMOKE_DIR/in.json"
+SMOKE_SCHEMA="$SMOKE_DIR/schema.json"
+trap 'rm -rf "$SMOKE_DIR"' EXIT
 printf '{"foo":{"bar":[1,2,3]}}\n' > "$SMOKE_IN"
+printf '{"type":"object","required":["foo"]}\n' > "$SMOKE_SCHEMA"
 if [ "$OS" = "Darwin" ] && command -v leaks >/dev/null 2>&1; then
     leaks --atExit -- "$BUILD_DIR/cli/yeptris" version >/dev/null
     leaks --atExit -- "$BUILD_DIR/cli/yeptris" query 'foo.bar[1]' "$SMOKE_IN" >/dev/null
+    leaks --atExit -- "$BUILD_DIR/cli/yeptris" convert --to json "$SMOKE_IN" >/dev/null
+    leaks --atExit -- "$BUILD_DIR/cli/yeptris" validate --schema "$SMOKE_SCHEMA" "$SMOKE_IN" >/dev/null
+    leaks --atExit -- "$BUILD_DIR/cli/yeptris" fmt "$SMOKE_IN" >/dev/null
 elif command -v valgrind >/dev/null 2>&1; then
     valgrind --leak-check=full --error-exitcode=1 \
         "$BUILD_DIR/cli/yeptris" version >/dev/null
     valgrind --leak-check=full --error-exitcode=1 \
         "$BUILD_DIR/cli/yeptris" query 'foo.bar[1]' "$SMOKE_IN" >/dev/null
+    valgrind --leak-check=full --error-exitcode=1 \
+        "$BUILD_DIR/cli/yeptris" convert --to json "$SMOKE_IN" >/dev/null
+    valgrind --leak-check=full --error-exitcode=1 \
+        "$BUILD_DIR/cli/yeptris" validate --schema "$SMOKE_SCHEMA" "$SMOKE_IN" >/dev/null
+    valgrind --leak-check=full --error-exitcode=1 \
+        "$BUILD_DIR/cli/yeptris" fmt "$SMOKE_IN" >/dev/null
 fi
 
 echo "validate: OK"
