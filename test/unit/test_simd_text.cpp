@@ -530,18 +530,33 @@ TEST(SimdText, LineFacts) {
         out->indent = (uint32_t)j;
         out->stop_set = 0;
         out->stop = out->end;
+        out->stop2 = out->end;
+        out->flags = 0;
         for (size_t x = j; x < i; x++) {
             char c = p[x];
             if (c == '\n' || c == '\r' || c == '#' || c == ':') {
                 out->stop = (uint32_t)x;
                 out->stop_set = 1;
+                for (size_t y = x + 1; y < i; y++) {
+                    if (p[y] == '#' || p[y] == ':') {
+                        out->stop2 = (uint32_t)y;
+                        out->flags |= YEP_FACTS_STOP2;
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        for (size_t x = pos; x < i; x++) {
+            if ((unsigned char)p[x] & 0x80) {
+                out->flags |= YEP_FACTS_HIGH;
                 break;
             }
         }
     };
     auto eq = [](const yep_line_facts& a, const yep_line_facts& b) {
         return a.end == b.end && a.indent == b.indent && a.stop == b.stop &&
-               a.stop_set == b.stop_set;
+               a.stop_set == b.stop_set && a.stop2 == b.stop2 && a.flags == b.flags;
     };
     const std::string probes[] = {
         "",
@@ -551,6 +566,7 @@ TEST(SimdText, LineFacts) {
         "spaces   then   :  v",
         ":x: v",
         "interior:colon: v",
+        "a: b: c",
         "a # comment",
         "#lead",
         "value to eol",
@@ -565,6 +581,16 @@ TEST(SimdText, LineFacts) {
         "long key with spaces and more words: v",
         std::string(40, ' ') + "deep: 1",
         std::string("padpad") + std::string(20, ' ') + "x: y",
+        /* consecutive stops in one 8-byte SWAR chunk (the stop2 mask) */
+        "a: b: c#d",
+        /* a stop in a vector chunk with the second and third stops in the
+         * tail: the tail's FIRST stop is the line's second */
+        std::string("x:") + std::string(130, 'a') + ":" + std::string(6, 'a') + "#\n",
+        /* a stop-less ASCII line > 128 bytes followed by a non-ASCII line:
+         * the next line's high byte must not reach this line's HIGH flag */
+        std::string(140, 'a') + "\n" + std::string(10, 'b') + "\xc3\xa9" + "c\n",
+        /* a non-ASCII line itself (HIGH set, byte inside [pos, end)) */
+        "k\xc3\xa9y: v\n",
     };
     for (const std::string& pr : probes) {
         for (size_t L = 0; L <= pr.size(); L++) {
@@ -574,6 +600,7 @@ TEST(SimdText, LineFacts) {
             yep_text_line_facts_scalar(pr.data(), L, 0, &c);
             EXPECT_TRUE(eq(a, b)) << "kernel vs naive len=" << L;
             EXPECT_TRUE(eq(a, c)) << "kernel vs scalar len=" << L;
+            EXPECT_TRUE(eq(c, b)) << "scalar vs naive len=" << L;
         }
     }
     /* from a nonzero pos (mid-line entries) */
@@ -589,7 +616,7 @@ TEST(SimdText, LineFacts) {
     for (int t = 0; t < 100; t++) {
         std::string b(rng() % 400 + 1, ' ');
         for (auto& ch : b) {
-            unsigned r = (unsigned)(rng() % 9);
+            unsigned r = (unsigned)(rng() % 11);
             ch = r == 0   ? '\n'
                  : r == 1 ? ' '
                  : r == 2 ? ':'
@@ -597,14 +624,17 @@ TEST(SimdText, LineFacts) {
                  : r == 4 ? '\t'
                  : r == 5 ? 'a'
                  : r == 6 ? '\r'
-                 : r == 7 ? '!' /* 0x21 ^ ' ' = 0x01: the SWAR borrow-chain case */
+                 : r == 7 ? '!'        /* 0x21 ^ ' ' = 0x01: the SWAR borrow-chain case */
+                 : r == 8 ? (char)0xc3 /* a multibyte lead: the HIGH flag */
                           : 'z';
         }
         for (size_t pos = 0; pos < b.size(); pos += 7) {
-            yep_line_facts x, y;
+            yep_line_facts x, y, z;
             k->line_facts(b.data(), b.size(), pos, &x);
             naive(b.data(), b.size(), pos, &y);
+            yep_text_line_facts_scalar(b.data(), b.size(), pos, &z);
             EXPECT_TRUE(eq(x, y)) << "random t=" << t << " pos=" << pos;
+            EXPECT_TRUE(eq(z, y)) << "random scalar t=" << t << " pos=" << pos;
         }
     }
 }
