@@ -20,4 +20,17 @@ if "$BIN" query 'foo.' "$tmp" >/dev/null 2>&1; then
     echo "cli-smoke: a syntax error must exit non-zero" >&2
     exit 1
 fi
+
+# jsonpath query smoke rows (#1978): stdin JSON, a filter with a
+# function, a YAML file, and an invalid-query row
+out="$(printf '{"foo":{"bar":[1,2,3]}}' | "$BIN" jsonpath '$.foo.bar[-1]')"
+[ "$out" = '[3]' ] || { echo "cli-smoke: jsonpath index -> '$out'" >&2; exit 1; }
+out="$(printf '{"items":[{"a":1,"b":"xx"},{"a":3,"b":"y"}]}' | "$BIN" jsonpath '$.items[?length(@.b) > 1].a')"
+[ "$out" = '[1]' ] || { echo "cli-smoke: jsonpath filter -> '$out'" >&2; exit 1; }
+out="$("$BIN" jsonpath '$.root.name' "$tmp")"
+[ "$out" = '["demo"]' ] || { echo "cli-smoke: jsonpath yaml -> '$out'" >&2; exit 1; }
+if "$BIN" jsonpath '$[?@.a==.1]' "$tmp" >/dev/null 2>&1; then
+    echo "cli-smoke: an invalid jsonpath query must exit non-zero" >&2
+    exit 1
+fi
 echo "cli-smoke: OK"

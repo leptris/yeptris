@@ -5,6 +5,7 @@ add_executable(yeptris_cli
     main.c
     commands/version.c
     commands/query.c
+    commands/jsonpath.c
     commands/registry.c
 )
 

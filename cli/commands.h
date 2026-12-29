@@ -27,5 +27,6 @@ extern const size_t yeptris_command_count;
 /* Command entry points (one per file in commands/). */
 int yeptris_cmd_version(int argc, char** argv);
 int yeptris_cmd_query(int argc, char** argv);
+int yeptris_cmd_jsonpath(int argc, char** argv);
 
 #endif /* YEPTRIS_CLI_COMMANDS_H */

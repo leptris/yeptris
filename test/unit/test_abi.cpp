@@ -15,6 +15,7 @@
 #include <yeptris.h>
 #include <yeptris/jmespath.h>
 #include <yeptris/json.h>
+#include <yeptris/jsonpath.h>
 #include <yeptris/query.h>
 
 /* ---- Handle sizes: opaque, pointer-sized — by construction and by test. */
@@ -45,6 +46,11 @@ static_assert(YEPTRIS_ERROR_JMESPATH_UNKNOWN_FUNCTION == 13, "pinned ABI value (
 static_assert(YEPTRIS_ERROR_JMESPATH_ARITY == 14, "pinned ABI value (#1945)");
 static_assert(YEPTRIS_ERROR_JMESPATH_TYPE == 15, "pinned ABI value (#1945)");
 static_assert(YEPTRIS_ERROR_JMESPATH_VALUE == 16, "pinned ABI value (#1945)");
+static_assert(YEPTRIS_ERROR_JSONPATH_SYNTAX == 17, "pinned ABI value (#1978)");
+static_assert(YEPTRIS_ERROR_JSONPATH_UNKNOWN_FUNCTION == 18, "pinned ABI value (#1978)");
+static_assert(YEPTRIS_ERROR_JSONPATH_ARITY == 19, "pinned ABI value (#1978)");
+static_assert(YEPTRIS_ERROR_JSONPATH_TYPE == 20, "pinned ABI value (#1978)");
+static_assert(YEPTRIS_ERROR_JSONPATH_VALUE == 21, "pinned ABI value (#1978)");
 
 /* ---- JMESPath value kinds + view layout pinned (#1945). */
 static_assert(YEPTRIS_JMES_NULL == 0, "pinned ABI value");
@@ -56,6 +62,18 @@ static_assert(YEPTRIS_JMES_OBJECT == 5, "pinned ABI value");
 static_assert(offsetof(YeptrisJmesValue, i64) == 8, "jmes value layout pinned");
 static_assert(offsetof(YeptrisJmesValue, f64) == 16, "jmes value layout pinned");
 static_assert(offsetof(YeptrisJmesValue, str) == 24, "jmes value layout pinned");
+
+/* ---- JSONPath value kinds + view layout pinned (#1978). */
+static_assert(YEPTRIS_JSONPATH_NULL == 0, "pinned ABI value");
+static_assert(YEPTRIS_JSONPATH_BOOL == 1, "pinned ABI value");
+static_assert(YEPTRIS_JSONPATH_NUMBER == 2, "pinned ABI value");
+static_assert(YEPTRIS_JSONPATH_STRING == 3, "pinned ABI value");
+static_assert(YEPTRIS_JSONPATH_ARRAY == 4, "pinned ABI value");
+static_assert(YEPTRIS_JSONPATH_OBJECT == 5, "pinned ABI value");
+static_assert(offsetof(YeptrisJsonPathValue, i64) == 8, "jsonpath value layout pinned");
+static_assert(offsetof(YeptrisJsonPathValue, f64) == 16, "jsonpath value layout pinned");
+static_assert(offsetof(YeptrisJsonPathValue, str) == 24, "jsonpath value layout pinned");
+static_assert(sizeof(YeptrisJsonPathValue) == 48, "jsonpath value layout pinned");
 
 /* ---- JSON Pointer (RFC 6901) view: kinds + layout pinned (#1944). */
 static_assert(YEPTRIS_POINTER_NULL == 0, "pinned ABI value");
