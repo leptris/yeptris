@@ -148,6 +148,8 @@ static JmesRun run_doc(const std::string& doc, const std::string& expr, bool mat
 // ---- semantic JSON comparison (object order irrelevant, numbers
 // numeric) via the library's own DOM (the test_json_patch pattern) --------
 
+#ifndef _WIN32
+// dump_node/clone_node serve the corpus sweeps only (POSIX, like dirent).
 static YeptrisNode clone_node(YeptrisDocument dst, YeptrisNode src) {
     if (src == nullptr) {
         return nullptr;
@@ -207,6 +209,7 @@ static std::string dump_node(YeptrisNode n) {
     yeptris_document_free(d);
     return out;
 }
+#endif
 
 static bool scalar_eq(YeptrisNode a, YeptrisNode b) {
     YeptrisTagId ta = yeptris_node_tag_id(a);
@@ -301,6 +304,8 @@ static bool json_text_equal(const std::string& a, const std::string& b) {
     return eq;
 }
 
+#ifndef _WIN32
+// the corpus sweeps read fixtures through these three POSIX-only helpers.
 static std::string read_file(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in.good()) {
@@ -328,6 +333,7 @@ static std::string node_text(YeptrisNode node) {
     const char* v = yeptris_node_value(node, &len);
     return std::string(v != nullptr ? v : "", len);
 }
+#endif
 
 // ---- one eval on both routes: the common test helper --------------------
 
@@ -644,6 +650,7 @@ TEST(JmesPath, ObjectMemberRoundTrip) {
 
 // ---- route parity over the compliance corpus -----------------------------
 
+#ifndef _WIN32
 static const char* const kParityExprs[] = {
     "@",
     "foo",
@@ -721,6 +728,7 @@ static void parity_sweep(const std::vector<std::string>& docs, int* checked) {
         }
     }
 }
+#endif
 
 /* The corpus sweeps ride dirent: POSIX only, exactly like YTape's
  * PsychPureCorpusMatches and the fuzz parse sweep (the MSVC shim
