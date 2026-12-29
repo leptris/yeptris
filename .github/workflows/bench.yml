@@ -95,6 +95,11 @@ jobs:
           mkdir -p benchmarks/results
           ./build/benchmarks/bench_matrix benchmarks/results --quick
 
+      - name: Kernel A/B (AVX-512 vs AVX2 when available)
+        run: |
+          mkdir -p benchmarks/results
+          ./build/benchmarks/bench_kernels benchmarks/results/kernel-ab.md | tee benchmarks/results/kernel-ab.log
+
       - name: Write summary
         run: |
           {

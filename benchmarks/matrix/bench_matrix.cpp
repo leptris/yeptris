@@ -1505,7 +1505,7 @@ int main(int argc, char** argv) {
         const char* impl = "scalar";
 #if defined(__x86_64__) || defined(_M_X64)
         yep_cpu_features cpu = yep_cpu_detect();
-        impl = cpu.avx2 ? "avx2" : (cpu.avx ? "avx(only)" : "scalar(sse2)");
+        impl = cpu.avx512 ? "avx512" : cpu.avx2 ? "avx2" : cpu.avx ? "avx(only)" : "scalar(sse2)";
 #elif defined(__aarch64__)
         impl = "neon";
 #endif

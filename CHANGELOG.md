@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **SIMD: the AVX-512BW/VL text kernel slot (#1981)** — `common/simd_text_avx512.c` is a new per-ISA TU (compiled with `-mavx512f -mavx512bw -mavx512vl`; MSVC exposes the intrinsics with no `/arch` switch) exporting `yep_text_kernels_avx512`, the same sixteen kernel members as the AVX2 table at 64-byte width: VPCMP/VPMOVB2M/VPTESTMB `__mmask64` class masks (no movemask round-trip) for `scan_stats`, `gate_scan`, `qbc_find`, `line_facts`, and the JSON stage-1 indexer + masks (one 64-byte load per block, then the shared mask resolver), `vpshufb` nibble classes for `stopset_find`, and the AVX-512VL 256-bit mask compares for the 32-byte `json_chunk`. `yep_cpu_features.avx512` is detected in `common/cpu.c` from CPUID leaf 7 subleaf 0 (AVX512F EBX bit 16, AVX512BW bit 30, AVX512VL bit 31) plus the OS XCR0 opmask/ZMM state (`xgetbv(0) & 0xE6 == 0xE6`) and the AVX gate; `simd_text.c` picks it ahead of AVX2 and never on a partial feature set. `bench_matrix`'s `kernels:` line names `avx512` when that table is active; the differential suite gains `SimdText.EveryRunnableSlotMatchesScalar` (every compiled slot the host can execute, scalar included, compared across all sixteen kernels) and `SimdText.DispatchPicksATable` pins the pick order. `benchmarks/kernels/bench_kernels` is the same-binary AVX2-vs-AVX-512 referee (interleaved alternating pairs, median of per-pair ratios + band, wired into `bench.yml`); the measured verdict is recorded in `benchmarks/PERF-LEDGER.md`.
+
 ## [0.6.123] - 2026-12-30
 
 ### Added

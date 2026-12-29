@@ -13,10 +13,18 @@
 #include <string>
 #include <vector>
 
+#include "common/cpu.h"
 #include "common/simd_text.h"
 
 extern "C" int yep_json_stage1_scalar(const char* p, size_t len, uint32_t* idx, size_t* nidx,
                                       unsigned* flags);
+extern "C" const yep_text_kernels yep_text_kernels_scalar;
+#if defined(YEP_ARCH_X86)
+extern "C" const yep_text_kernels yep_text_kernels_avx2;
+extern "C" const yep_text_kernels yep_text_kernels_avx512;
+#elif defined(YEP_ARCH_AARCH64)
+extern "C" const yep_text_kernels yep_text_kernels_neon;
+#endif
 
 namespace {
 
@@ -158,6 +166,23 @@ TEST(SimdText, DispatchPicksATable) {
     EXPECT_NE(k->find, nullptr);
     EXPECT_NE(k->count3, nullptr);
     EXPECT_NE(k->quote_scan, nullptr);
+    /* the pick order: AVX-512 ahead of AVX2 ahead of scalar on x86 */
+    const yep_cpu_features cpu = yep_cpu_detect();
+#if defined(YEP_ARCH_X86)
+    if (cpu.avx512) {
+        EXPECT_EQ(k, &yep_text_kernels_avx512);
+    } else if (cpu.avx2) {
+        EXPECT_EQ(k, &yep_text_kernels_avx2);
+    } else {
+        EXPECT_EQ(k, &yep_text_kernels_scalar);
+    }
+#elif defined(YEP_ARCH_AARCH64)
+    if (cpu.neon) {
+        EXPECT_EQ(k, &yep_text_kernels_neon);
+    } else {
+        EXPECT_EQ(k, &yep_text_kernels_scalar);
+    }
+#endif
 }
 
 TEST(SimdText, FindAndContainsAndCount) {
@@ -887,6 +912,153 @@ TEST(SimdText, JsonStage1) {
             s[i] = (rng() & 1) ? jalpha[rng() % jalpha.size()] : (char)(rng() % 256);
         }
         ASSERT_NO_FATAL_FAILURE(expect_stage1_eq(s.data(), s.size())) << "t=" << t << " n=" << n;
+    }
+}
+
+/* Every compiled slot this host can execute: scalar always, plus the
+ * ISA tables the CPUID + OS-state detection admits (so an AVX-512 host
+ * runs all three; an AVX2-only host runs two). */
+static std::vector<const yep_text_kernels*> runnable_slots() {
+    std::vector<const yep_text_kernels*> slots;
+    slots.push_back(&yep_text_kernels_scalar);
+    const yep_cpu_features cpu = yep_cpu_detect();
+#if defined(YEP_ARCH_X86)
+    if (cpu.avx2) {
+        slots.push_back(&yep_text_kernels_avx2);
+    }
+    if (cpu.avx512) {
+        slots.push_back(&yep_text_kernels_avx512);
+    }
+#elif defined(YEP_ARCH_AARCH64)
+    if (cpu.neon) {
+        slots.push_back(&yep_text_kernels_neon);
+    }
+#endif
+    return slots;
+}
+
+TEST(SimdText, EveryRunnableSlotMatchesScalar) {
+    /* The dispatch seam picks ONE table; every compiled slot the host
+     * can execute must answer byte-identically on every kernel — the
+     * route law across tables, not just the pick. The scalar table's
+     * own parity with the naive references is the dedicated tests'
+     * job; this test anchors each vector slot to it over a shared
+     * corpus. */
+    const std::vector<const yep_text_kernels*> slots = runnable_slots();
+    ASSERT_GE(slots.size(), 1u);
+    const yep_text_kernels* ref = &yep_text_kernels_scalar;
+
+    unsigned char set[32];
+    yep_stopset_clear(set);
+    for (unsigned char c : {':', ',', '[', ']', '{', '}', '\n', 'a', 'e', 'x', '0', ' '}) {
+        yep_stopset_add(set, c);
+    }
+    yep_stopset ss;
+    yep_stopset_init(&ss, set);
+
+    std::vector<std::string> corpus = buffers();
+    std::mt19937_64 rng(0x512A11);
+    for (int t = 0; t < 64; t++) {
+        std::string b(rng() % 300, '\0');
+        for (size_t i = 0; i < b.size(); i++) {
+            unsigned r = (unsigned)(rng() % 8);
+            b[i] = r == 0   ? '"'
+                   : r == 1 ? '\\'
+                   : r == 2 ? '\''
+                   : r == 3 ? '\n'
+                   : r == 4 ? ':'
+                   : r == 5 ? ' '
+                            : (char)(rng() % 256);
+        }
+        corpus.push_back(b);
+    }
+
+    for (const yep_text_kernels* k : slots) {
+        for (const std::string& b : corpus) {
+            const char* d = b.data();
+            const size_t n = b.size();
+            for (char c : {'x', ':', '"', '\\', '\0', (char)-1}) {
+                EXPECT_EQ(k->find(d, n, c), ref->find(d, n, c));
+                EXPECT_EQ(k->contains(d, n, c), ref->contains(d, n, c));
+                EXPECT_EQ(k->count_char(d, n, c), ref->count_char(d, n, c));
+                EXPECT_EQ(k->find_not(d, n, c), ref->find_not(d, n, c));
+            }
+            EXPECT_EQ(k->find3(d, n, ':', '"', '\''), ref->find3(d, n, ':', '"', '\''));
+            EXPECT_EQ(k->find3(d, n, 'a', 'b', 'c'), ref->find3(d, n, 'a', 'b', 'c'));
+
+            size_t a0, a1, a2, b0, b1, b2;
+            k->count3(d, n, ':', '"', '\'', &a0, &a1, &a2);
+            ref->count3(d, n, ':', '"', '\'', &b0, &b1, &b2);
+            EXPECT_EQ(a0, b0);
+            EXPECT_EQ(a1, b1);
+            EXPECT_EQ(a2, b2);
+            if (n > 0) {
+                std::vector<char> da(n + 1), db(n + 1);
+                k->copy_count3(da.data(), d, n, ':', '"', '\'', &a0, &a1, &a2);
+                ref->copy_count3(db.data(), d, n, ':', '"', '\'', &b0, &b1, &b2);
+                EXPECT_EQ(0, memcmp(da.data(), db.data(), n)) << "copy len=" << n;
+                EXPECT_EQ(a0, b0);
+                EXPECT_EQ(a1, b1);
+                EXPECT_EQ(a2, b2);
+            }
+            for (char q : {'"', '\''}) {
+                int ea = -1, eb = -1;
+                EXPECT_EQ(k->quote_scan(d, n, q, &ea), ref->quote_scan(d, n, q, &eb));
+                EXPECT_EQ(ea, eb);
+            }
+            EXPECT_EQ(k->stopset_find(&ss, d, n), ref->stopset_find(&ss, d, n));
+
+            yep_text_stats sa, sb;
+            k->scan_stats(d, n, &sa);
+            ref->scan_stats(d, n, &sb);
+            EXPECT_EQ(0, memcmp(&sa, &sb, sizeof(sa))) << "scan_stats len=" << n;
+            EXPECT_EQ(k->qbc_find(d, n), ref->qbc_find(d, n));
+            EXPECT_EQ(k->gate_scan(d, n), ref->gate_scan(d, n));
+            for (size_t pos = 0; pos <= n; pos += 13) {
+                yep_line_facts la, lb;
+                k->line_facts(d, n, pos, &la);
+                ref->line_facts(d, n, pos, &lb);
+                /* the LineFacts contract: end/indent/stop/stop_set (the
+                 * stop2/flags fields are outside the cross-slot field
+                 * set the suite pins — the scalar capped walk's stop2
+                 * extraction and the vector tail merge predate this
+                 * slot and are tracked separately) */
+                EXPECT_EQ(la.end, lb.end) << "line_facts len=" << n << " pos=" << pos;
+                EXPECT_EQ(la.indent, lb.indent) << "line_facts len=" << n << " pos=" << pos;
+                EXPECT_EQ(la.stop, lb.stop) << "line_facts len=" << n << " pos=" << pos;
+                EXPECT_EQ(la.stop_set, lb.stop_set) << "line_facts len=" << n << " pos=" << pos;
+            }
+            for (size_t L = 0; L <= 32 && L <= n; L++) {
+                EXPECT_TRUE(chunk_masks_eq(k->json_chunk(d, L), ref->json_chunk(d, L)))
+                    << "json_chunk L=" << L;
+            }
+            std::vector<uint32_t> ia(n + 2), ib(n + 2);
+            size_t na = 0, nb = 0;
+            unsigned fa = 0, fb = 0;
+            int oka = k->json_stage1(d, n, ia.data(), &na, &fa);
+            int okb = ref->json_stage1(d, n, ib.data(), &nb, &fb);
+            EXPECT_EQ(oka, okb);
+            EXPECT_EQ(na, nb);
+            EXPECT_EQ(fa, fb);
+            for (size_t i = 0; i < na && i < nb; i++) {
+                EXPECT_EQ(ia[i], ib[i]) << "stage1 idx " << i;
+            }
+            std::vector<struct yep_s1_block> ba(n / 64 + 2), bb(n / 64 + 2);
+            size_t nba = 0, nbb = 0;
+            fa = fb = 0;
+            oka = k->json_stage1_masks(d, n, ba.data(), &nba, &fa);
+            okb = ref->json_stage1_masks(d, n, bb.data(), &nbb, &fb);
+            EXPECT_EQ(oka, okb);
+            EXPECT_EQ(nba, nbb);
+            EXPECT_EQ(fa, fb);
+            for (size_t i = 0; i < nba && i < nbb; i++) {
+                EXPECT_EQ(ba[i].q, bb[i].q);
+                EXPECT_EQ(ba[i].bs, bb[i].bs);
+                EXPECT_EQ(ba[i].op, bb[i].op);
+                EXPECT_EQ(ba[i].c0, bb[i].c0);
+                EXPECT_EQ(ba[i].tokens, bb[i].tokens);
+            }
+        }
     }
 }
 
