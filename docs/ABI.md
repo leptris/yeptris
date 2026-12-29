@@ -84,9 +84,13 @@ other than by `nm` diffs at review time:
   symbol list (`nm -D`: every base symbol must still exist), then runs
   `abidiff --no-added-syms --suppressions scripts/abi-suppressions.txt`.
 - `--no-added-syms` makes added exports legal; the suppression file
-  allows the size-versioned options-law shape only — a data member
-  inserted at `end` with `has_size_change = yes`. A removed symbol, a
-  changed signature, retyped/reordered/removed fields, and any other
+  allows two shapes only: the size-versioned options-law shape (a data
+  member inserted at `end` with `has_size_change = yes`), and layout
+  changes of the opaque handle types (forward-declared in the public
+  headers and defined only in the library — callers hold pointers, so
+  the pointee layout is not ABI; a changed signature that mentions a
+  handle still fails). A removed symbol, a changed signature,
+  retyped/reordered/removed fields of a visible struct, and any other
   incompatible change fail the job.
 - `scripts/abi-gate.sh --selftest` builds tiny libraries and proves a
   seeded ABI break (changed signature) and a removed symbol fail, while
