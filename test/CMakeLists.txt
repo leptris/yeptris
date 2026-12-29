@@ -74,6 +74,7 @@ add_executable(test_unit
     unit/test_json_patch.cpp
     unit/test_cbor.cpp
     unit/test_cbor_marshal.cpp
+    unit/test_msgpack.cpp
 )
 target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"
@@ -160,6 +161,12 @@ target_include_directories(fuzz_cbor PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
 target_compile_definitions(fuzz_cbor PRIVATE YEP_FUZZ_STANDALONE)
 yeptris_set_warnings(fuzz_cbor)
 
+add_executable(fuzz_msgpack fuzz/fuzz_msgpack.c)
+target_link_libraries(fuzz_msgpack PRIVATE yeptris_static)
+target_include_directories(fuzz_msgpack PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+target_compile_definitions(fuzz_msgpack PRIVATE YEP_FUZZ_STANDALONE)
+yeptris_set_warnings(fuzz_msgpack)
+
 add_executable(fuzz_transcode fuzz/fuzz_transcode.c)
 target_link_libraries(fuzz_transcode PRIVATE yeptris_static)
 target_include_directories(fuzz_transcode PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
@@ -188,6 +195,10 @@ add_test(
 add_test(
     NAME fuzz-cbor-corpus
     COMMAND fuzz_cbor ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cbor
+)
+add_test(
+    NAME fuzz-msgpack-corpus
+    COMMAND fuzz_msgpack ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/msgpack
 )
 add_test(
     NAME fuzz-marshal-corpus
@@ -432,6 +443,12 @@ if(YEPTRIS_ENABLE_FUZZING)
     target_include_directories(fuzz_cbor_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
     yeptris_set_warnings(fuzz_cbor_lf)
     target_link_options(fuzz_cbor_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
+
+    add_executable(fuzz_msgpack_lf fuzz/fuzz_msgpack.c)
+    target_link_libraries(fuzz_msgpack_lf PRIVATE yeptris_static)
+    target_include_directories(fuzz_msgpack_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+    yeptris_set_warnings(fuzz_msgpack_lf)
+    target_link_options(fuzz_msgpack_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
 
     add_executable(fuzz_marshal_lf fuzz/fuzz_marshal.c)
     target_link_libraries(fuzz_marshal_lf PRIVATE yeptris_static)
