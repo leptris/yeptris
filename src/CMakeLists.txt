@@ -11,6 +11,7 @@ set(YEPTRIS_SOURCES
     yeptris/common/string_view.c
     yeptris/common/error.c
     yeptris/common/nametab.c
+    yeptris/common/regexp.c
     yeptris/common/simd_text.c
     yeptris/common/simd_text_scalar.c
     yeptris/memory/allocator.c
@@ -50,7 +51,6 @@ set(YEPTRIS_SOURCES
     yeptris/parse/numbers.c
     yeptris/events/values.c
     yeptris/schema.c
-    yeptris/validate/regexp.c
     yeptris/validate/validate.c
     yeptris/validate/compile.c
     yeptris/validate/resources.c
@@ -79,6 +79,10 @@ set(YEPTRIS_SOURCES
     yeptris/query/jmes_value.c
     yeptris/query/jmes_eval.c
     yeptris/query/jmes_result.c
+    yeptris/query/jsonpath_compile.c
+    yeptris/query/jsonpath_eval.c
+    yeptris/query/jsonpath_regex.c
+    yeptris/query/jsonpath_result.c
 )
 
 if(YEPTRIS_WITH_CBOR)
@@ -150,6 +154,7 @@ set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/types.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/query.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/jmespath.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/jsonpath.h
 )
 
 set(YEPTRIS_INCLUDE_DIRS
