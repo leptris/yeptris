@@ -59,7 +59,7 @@ static inline unsigned yep_ctz32(uint32_t v) {
  * 32-bit x86 has no __popcnt64 — split words like yep_ctz64. */
 static inline unsigned yep_popcount64(uint64_t v) {
 #if defined(_MSC_VER) && !defined(__clang__)
-#if defined(_M_X64) || defined(_M_ARM64)
+#if defined(_M_X64)
     return (unsigned)__popcnt64(v);
 #else
     return (unsigned)(__popcnt((unsigned long)(uint32_t)v) +
