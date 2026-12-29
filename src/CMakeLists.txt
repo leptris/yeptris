@@ -73,6 +73,10 @@ set(YEPTRIS_SOURCES
     yeptris/emit/float/fpconv.c
     yeptris/query/ptr.c
     yeptris/query/patch.c
+    yeptris/query/jmes_compile.c
+    yeptris/query/jmes_value.c
+    yeptris/query/jmes_eval.c
+    yeptris/query/jmes_result.c
 )
 
 if(YEPTRIS_WITH_CBOR)
@@ -139,6 +143,7 @@ set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/json.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/types.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/query.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/jmespath.h
 )
 
 set(YEPTRIS_INCLUDE_DIRS

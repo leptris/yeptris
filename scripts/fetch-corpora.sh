@@ -10,6 +10,7 @@ DATA=test/conformance/data
 YTS_PIN=da267a5c4782e7361e82889e76c0dc7df0e1e870 # yaml-test-suite
 JTS_PIN=1ef36fa01286573e846ac449e8683f8833c5b26a # JSONTestSuite (nst)
 JPT_PIN=2a928f9044aad35c74e2788d498bcf2c6b91adea # json-patch-tests (RFC 6902 vectors, #1946)
+JMT_PIN=53abcc37901891cf4308fcd910eab287416c4609 # jmespath.test (JMESPath compliance suite, #1945)
 
 mkdir -p "$DATA"
 
@@ -37,3 +38,10 @@ else
     echo "corpora: $DATA/json-patch-tests already present"
 fi
 
+if [ ! -d "$DATA/jmespath-test" ]; then
+    git -c core.autocrlf=false clone -q https://github.com/jmespath/jmespath.test.git "$DATA/jmespath-test"
+    git -C "$DATA/jmespath-test" checkout -q "$JMT_PIN"
+    echo "corpora: fetched jmespath-test at $JMT_PIN"
+else
+    echo "corpora: $DATA/jmespath-test already present"
+fi

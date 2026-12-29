@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <yeptris.h>
+#include <yeptris/jmespath.h>
 #include <yeptris/json.h>
 #include <yeptris/query.h>
 
@@ -39,6 +40,22 @@ static_assert(YEPTRIS_ERROR_INTERNAL == 8, "pinned ABI value");
 static_assert(YEPTRIS_ERROR_SCHEMA == 9, "pinned ABI value");
 static_assert(YEPTRIS_ERROR_NOT_FOUND == 10, "pinned ABI value (#1944)");
 static_assert(YEPTRIS_ERROR_PATCH == 11, "pinned ABI value (#1946)");
+static_assert(YEPTRIS_ERROR_JMESPATH_SYNTAX == 12, "pinned ABI value (#1945)");
+static_assert(YEPTRIS_ERROR_JMESPATH_UNKNOWN_FUNCTION == 13, "pinned ABI value (#1945)");
+static_assert(YEPTRIS_ERROR_JMESPATH_ARITY == 14, "pinned ABI value (#1945)");
+static_assert(YEPTRIS_ERROR_JMESPATH_TYPE == 15, "pinned ABI value (#1945)");
+static_assert(YEPTRIS_ERROR_JMESPATH_VALUE == 16, "pinned ABI value (#1945)");
+
+/* ---- JMESPath value kinds + view layout pinned (#1945). */
+static_assert(YEPTRIS_JMES_NULL == 0, "pinned ABI value");
+static_assert(YEPTRIS_JMES_BOOL == 1, "pinned ABI value");
+static_assert(YEPTRIS_JMES_NUMBER == 2, "pinned ABI value");
+static_assert(YEPTRIS_JMES_STRING == 3, "pinned ABI value");
+static_assert(YEPTRIS_JMES_ARRAY == 4, "pinned ABI value");
+static_assert(YEPTRIS_JMES_OBJECT == 5, "pinned ABI value");
+static_assert(offsetof(YeptrisJmesValue, i64) == 8, "jmes value layout pinned");
+static_assert(offsetof(YeptrisJmesValue, f64) == 16, "jmes value layout pinned");
+static_assert(offsetof(YeptrisJmesValue, str) == 24, "jmes value layout pinned");
 
 /* ---- JSON Pointer (RFC 6901) view: kinds + layout pinned (#1944). */
 static_assert(YEPTRIS_POINTER_NULL == 0, "pinned ABI value");
