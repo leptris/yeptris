@@ -88,6 +88,10 @@ if(YEPTRIS_WITH_MSGPACK)
     list(APPEND YEPTRIS_SOURCES yeptris/msgpack/decode.c yeptris/msgpack/encode.c)
 endif()
 
+if(YEPTRIS_WITH_TOML)
+    list(APPEND YEPTRIS_SOURCES yeptris/toml/parse.c)
+endif()
+
 # batch.c carries the GLIBC .symver compat pins (the 2.34
 # libpthread-into-libc fold — see the TU header). Under LTO the pins are
 # top-level asm that lto1 emits into whichever partition it likes; when
@@ -195,6 +199,9 @@ add_library(yeptris_static STATIC ${YEPTRIS_SOURCES})
     if(YEPTRIS_WITH_MSGPACK)
         target_compile_definitions(yeptris_static PUBLIC YEPTRIS_WITH_MSGPACK)
     endif()
+    if(YEPTRIS_WITH_TOML)
+        target_compile_definitions(yeptris_static PUBLIC YEPTRIS_WITH_TOML)
+    endif()
     target_link_libraries(yeptris_static PRIVATE Threads::Threads)
     # jmes_eval.c calls floor/ceil/fabs - the only libm calls in the
     # library. Link libm explicitly: at -O0 (ASan/UBSan builds) the
@@ -222,6 +229,9 @@ if(YEPTRIS_BUILD_SHARED)
     endif()
     if(YEPTRIS_WITH_MSGPACK)
         target_compile_definitions(yeptris_shared PUBLIC YEPTRIS_WITH_MSGPACK)
+    endif()
+    if(YEPTRIS_WITH_TOML)
+        target_compile_definitions(yeptris_shared PUBLIC YEPTRIS_WITH_TOML)
     endif()
     target_link_libraries(yeptris_shared PRIVATE Threads::Threads)
     if(NOT MSVC)
