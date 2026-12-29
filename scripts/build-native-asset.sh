@@ -33,7 +33,12 @@ echo "::group::Build the extension"
 git clone --quiet "$RUBY_REPO" "$WORK/yeptris-ruby"
 cd "$WORK/yeptris-ruby"
 LOCKSTEP="$(git tag | grep -E "^v${V//./\.}\.[0-9]+$" | sort -V | tail -1 || true)"
-if [ -n "$LOCKSTEP" ]; then
+if [ -n "${YEPTRIS_RUBY_REF:-}" ]; then
+  # reproducibility pin (scripts/repro-native-bundle.sh): an exact
+  # commit/tag resolved once so both builds compile the same tree
+  git checkout --quiet "$YEPTRIS_RUBY_REF"
+  echo "extension from pinned $YEPTRIS_RUBY_REF"
+elif [ -n "$LOCKSTEP" ]; then
   git checkout --quiet "$LOCKSTEP"
   echo "extension from $LOCKSTEP"
 else
@@ -64,7 +69,15 @@ if [ -z "$ARTIFACT" ]; then
   exit 1
 fi
 echo "packing $ARTIFACT"
-# cwd is ext/yeptris_native here
-tar -czf "$OUT" "$ARTIFACT"
+# cwd is ext/yeptris_native here. A SOURCE_DATE_EPOCH set (the release
+# train and the reproducibility proof) makes the tarball deterministic:
+# sorted entries, epoch mtime, numeric 0:0 owner, gzip -n (no
+# timestamp/name). GNU tar only (the release runner is Ubuntu).
+if [ -n "${SOURCE_DATE_EPOCH:-}" ] && tar --version 2>/dev/null | grep -q 'GNU tar'; then
+  tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+    -cf - "$ARTIFACT" | gzip -n > "$OUT"
+else
+  tar -czf "$OUT" "$ARTIFACT"
+fi
 echo "artifact=$OUT"
 echo "::endgroup::"

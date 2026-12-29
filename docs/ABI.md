@@ -72,3 +72,30 @@
 - `project(VERSION)` in the root `CMakeLists.txt`;
   the release workflow syncs `vcpkg.json`, the port manifest, and
   `CHANGELOG.md` from it.
+
+## Mechanical gate (`scripts/abi-gate.sh`, issue #1956)
+
+The append-only law is enforced in CI (`.github/workflows/trust.yml`)
+other than by `nm` diffs at review time:
+
+- `scripts/abi-gate.sh` extracts the base ref (default: the latest
+  reachable release tag) and `HEAD`, builds `libyeptris.so` at both
+  with debug info (RelWithDebInfo, LTO off), checks the exported
+  symbol list (`nm -D`: every base symbol must still exist), then runs
+  `abidiff --no-added-syms --suppressions scripts/abi-suppressions.txt`.
+- `--no-added-syms` makes added exports legal; the suppression file
+  allows the size-versioned options-law shape only — a data member
+  inserted at `end` with `has_size_change = yes`. A removed symbol, a
+  changed signature, retyped/reordered/removed fields, and any other
+  incompatible change fail the job.
+- `scripts/abi-gate.sh --selftest` builds tiny libraries and proves a
+  seeded ABI break (changed signature) and a removed symbol fail, while
+  an added function and an end-appended field pass. The selftest runs
+  in the workflow before the real gate.
+
+The same workflow's `repro-bundle` job proves the native bundle is
+reproducible (`scripts/repro-native-bundle.sh`: two clean builds at a
+fixed workdir path, pinned yeptris-ruby ref, `SOURCE_DATE_EPOCH`
+tar/gzip, sha256 compare); the release workflow attests the native
+asset (SLSA build provenance, `actions/attest-build-provenance@v4`)
+and publishes an SPDX SBOM plus its attestation.
