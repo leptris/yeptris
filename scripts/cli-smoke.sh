@@ -12,7 +12,8 @@ out="$(printf '{"foo":{"bar":[1,2,3]}}' | "$BIN" query 'foo.bar[1]')"
 out="$(printf '{"items":[{"a":1,"b":"x"},{"a":3,"b":"y"}]}' | "$BIN" query 'items[?a > `1`].b')"
 [ "$out" = '["y"]' ] || { echo "cli-smoke: query filter -> '$out'" >&2; exit 1; }
 tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
+dir="$(mktemp -d)"
+trap 'rm -f "$tmp"; rm -rf "$dir"' EXIT
 printf 'root:\n  name: demo\n  n: 3\n' > "$tmp"
 out="$("$BIN" query 'root.{name: name, doubled: n}' "$tmp")"
 [ "$out" = '{"name":"demo","doubled":3}' ] || { echo "cli-smoke: query yaml -> '$out'" >&2; exit 1; }
@@ -20,4 +21,45 @@ if "$BIN" query 'foo.' "$tmp" >/dev/null 2>&1; then
     echo "cli-smoke: a syntax error must exit non-zero" >&2
     exit 1
 fi
+
+# convert / validate / fmt smoke rows (#1979): one happy path and one
+# error path per command, each with its documented exit code.
+printf 'a: 1\nb: [1, 2]\n' > "$dir/in.yaml"
+printf '{"a":1,"b":[1,2]}\n' > "$dir/in.json"
+out="$("$BIN" convert --to json "$dir/in.yaml")"
+expected='{
+  "a": 1,
+  "b": [
+    1,
+    2
+  ]
+}'
+[ "$out" = "$expected" ] || { echo "cli-smoke: convert yaml->json -> '$out'" >&2; exit 1; }
+rc=0
+"$BIN" convert --from nope "$dir/in.yaml" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || { echo "cli-smoke: convert bad --from rc=$rc (want 2)" >&2; exit 1; }
+
+printf '{"type":"object","required":["a"],"properties":{"a":{"type":"integer","minimum":3}}}\n' > "$dir/schema.json"
+printf 'a: 5\n' > "$dir/ok.yaml"
+printf 'a: 2\n' > "$dir/low.yaml"
+"$BIN" validate --schema "$dir/schema.json" "$dir/ok.yaml" || { echo "cli-smoke: validate valid doc failed" >&2; exit 1; }
+rc=0
+"$BIN" validate --schema "$dir/schema.json" "$dir/low.yaml" 2>"$dir/err" || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: validate invalid rc=$rc (want 1)" >&2; exit 1; }
+grep -q 'minimum' "$dir/err" || { echo "cli-smoke: validate violation not reported" >&2; exit 1; }
+rc=0
+"$BIN" validate "$dir/ok.yaml" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || { echo "cli-smoke: validate missing --schema rc=$rc (want 2)" >&2; exit 1; }
+
+out="$("$BIN" fmt "$dir/in.json")"
+[ "$out" = "$expected" ] || { echo "cli-smoke: fmt json -> '$out'" >&2; exit 1; }
+printf 'a:   1\nb: [1, 2]\n' > "$dir/messy.yaml"
+out="$("$BIN" fmt "$dir/messy.yaml")"
+[ "$out" = "$(printf 'a: 1\nb: [1, 2]')" ] || { echo "cli-smoke: fmt yaml -> '$out'" >&2; exit 1; }
+out="$("$BIN" fmt --canonical "$dir/messy.yaml")"
+[ "$out" = '---
+{"a": 1, "b": [1, 2]}' ] || { echo "cli-smoke: fmt canonical -> '$out'" >&2; exit 1; }
+rc=0
+"$BIN" fmt --width 40 "$dir/in.json" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || { echo "cli-smoke: fmt --width on json rc=$rc (want 2)" >&2; exit 1; }
 echo "cli-smoke: OK"

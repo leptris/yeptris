@@ -4,11 +4,23 @@
 
 int yeptris_cmd_version(int argc, char** argv);
 int yeptris_cmd_query(int argc, char** argv);
+int yeptris_cmd_convert(int argc, char** argv);
+int yeptris_cmd_validate(int argc, char** argv);
+int yeptris_cmd_fmt(int argc, char** argv);
 
 const yeptris_command yeptris_command_table[] = {
     {"version", "yeptris version", "Print the library and CLI version.", yeptris_cmd_version},
     {"query", "yeptris query <expr> [file]",
      "Evaluate a JMESPath expression over a JSON or YAML file (or stdin).", yeptris_cmd_query},
+    {"convert", "yeptris convert [--from FMT] [--to FMT] [file]",
+     "Convert between yaml/json/cbor/msgpack/toml input (exit 0 ok, 1 error, 2 usage).",
+     yeptris_cmd_convert},
+    {"validate", "yeptris validate --schema <schema.json> [--format FMT] [file]",
+     "Validate a document against a JSON Schema (exit 0 valid, 1 invalid, 2 usage).",
+     yeptris_cmd_validate},
+    {"fmt", "yeptris fmt [--width N] [--canonical] [file]",
+     "Re-emit a YAML or JSON document in its own format (exit 0 ok, 1 error, 2 usage).",
+     yeptris_cmd_fmt},
 };
 
 const size_t yeptris_command_count =
