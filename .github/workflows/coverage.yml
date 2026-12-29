@@ -1,0 +1,53 @@
+name: Coverage
+
+# The source-based coverage report + floor gate (yeptris issue #1982):
+# an instrumented clang build runs the unit suite and the libFuzzer
+# corpus walkers once over every corpus, exports LCOV per binary, merges
+# the line/function truth in scripts/coverage-report.py, publishes
+# coverage-summary.json + coverage-table.txt as artifacts, and fails
+# when the src/yeptris totals drop below scripts/coverage-floor.json.
+# Reproduce locally with one command: scripts/coverage.sh.
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Coverage (src/yeptris) + floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang llvm
+
+      - name: Report selftest — the merge + floor checks fail a seeded drop
+        run: python3 scripts/coverage-report.py --selftest
+
+      - name: Fetch conformance corpora
+        run: scripts/fetch-corpora.sh
+
+      - name: Coverage report + floor gate
+        run: scripts/coverage.sh
+
+      - name: Upload coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            build-coverage/coverage/coverage-summary.json
+            build-coverage/coverage/coverage-table.txt
+          if-no-files-found: error

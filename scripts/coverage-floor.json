@@ -1,0 +1,5 @@
+{
+  "lines": 0.0,
+  "functions": 0.0,
+  "note": "Baseline percentages over src/yeptris/ measured by scripts/coverage.sh on the coverage workflow (ubuntu-latest). The gate fails when a measured dimension drops below its floor; raise the floor after a PR improves coverage, never lower it without an explicit decision in that PR."
+}

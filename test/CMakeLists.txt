@@ -436,8 +436,9 @@ if(YEPTRIS_ENABLE_FUZZING)
         target_link_libraries(fuzz_diff_lf PRIVATE diff_core)
         target_include_directories(fuzz_diff_lf PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fuzz)
         yeptris_set_warnings(fuzz_diff_lf)
-    target_link_options(fuzz_diff_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
-    
+        target_link_options(fuzz_diff_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
+    endif()
+
     add_executable(fuzz_cbor_lf fuzz/fuzz_cbor.c)
     target_link_libraries(fuzz_cbor_lf PRIVATE yeptris_static)
     target_include_directories(fuzz_cbor_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
@@ -485,7 +486,6 @@ if(YEPTRIS_ENABLE_FUZZING)
     target_include_directories(fuzz_json_events_lf PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
     yeptris_set_warnings(fuzz_json_events_lf)
     target_link_options(fuzz_json_events_lf PRIVATE ${YEP_FUZZ_HARNESS_LINK_OPTIONS})
-endif()
 endif()
 
 # ---- JSONTestSuite under YAML semantics (TODO.impl/08C) ---------------
