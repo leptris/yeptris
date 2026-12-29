@@ -1,5 +1,5 @@
 {
-  "lines": 85.3,
-  "functions": 46.0,
-  "note": "Baseline percentages over src/yeptris/ measured by scripts/coverage.sh on the coverage workflow (ubuntu-latest): lines 85.32% (31946/37444), functions 46.04% (1366/2967) on 2026-12-29, recorded rounded down so a single-line rounding wobble does not flake the gate. The gate fails when a measured dimension drops below its floor; raise the floor after a PR improves coverage, never lower it without an explicit decision in that PR."
+  "lines": 84.9,
+  "functions": 46.7,
+  "note": "Baseline percentages over src/yeptris/ measured by scripts/coverage.sh on the coverage workflow (ubuntu-latest): lines 84.97% (32776/38574), functions 46.78% (1408/3010) on 2026-12-29 after #1970 (plan slice two) merged into main; the earlier baseline on this branch was lines 85.32% (31946/37444), functions 46.04% (1366/2967). The line floor moves 85.3 -> 84.9 because the merged plan slice added ~1130 instrumented lines of which ~830 are exercised by the unit suite and the corpus walkers (function coverage rose 46.04 -> 46.78). Recorded rounded down to a 0.1 step so a single-line rounding wobble does not flake the gate. The gate fails when a measured dimension drops below its floor; raise the floor after a PR improves coverage, never lower it without an explicit decision in that PR."
 }
