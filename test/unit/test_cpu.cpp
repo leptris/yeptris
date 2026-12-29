@@ -11,6 +11,7 @@ TEST(Cpu, DetectsAndIsStable) {
     yep_cpu_features b = yep_cpu_detect();
     EXPECT_EQ(a.sse2, b.sse2);
     EXPECT_EQ(a.avx2, b.avx2);
+    EXPECT_EQ(a.avx512, b.avx512);
     EXPECT_EQ(a.neon, b.neon);
     EXPECT_EQ(a.detected, b.detected);
 }
@@ -32,4 +33,16 @@ TEST(Cpu, Avx2ImpliesAvx) {
     if (f.avx2) {
         EXPECT_TRUE(f.avx);
     }
+}
+
+TEST(Cpu, Avx512ImpliesAvx) {
+    /* AVX-512BW/VL is gated on AVX + the OS XCR0 AVX state; a host
+     * without the full F/BW/VL set never reports it */
+    yep_cpu_features f = yep_cpu_detect();
+    if (f.avx512) {
+        EXPECT_TRUE(f.avx);
+    }
+#if !defined(__x86_64__) && !defined(__i386__)
+    EXPECT_FALSE(f.avx512) << "AVX-512 reported on a non-x86 host";
+#endif
 }

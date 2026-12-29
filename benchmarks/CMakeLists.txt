@@ -29,6 +29,15 @@ target_link_libraries(bench_tape_charset PRIVATE yeptris_static)
 target_compile_features(bench_tape_charset PRIVATE cxx_std_11)
 yeptris_set_warnings(bench_tape_charset)
 
+# the AVX-512 vs AVX2 text-kernel referee (#1981): same-binary interleaved
+# alternating pairs over the hot kernels, median of per-pair ratios + band;
+# prints a skip line on a host without AVX-512BW/VL
+add_executable(bench_kernels kernels/bench_kernels.cpp)
+target_link_libraries(bench_kernels PRIVATE yeptris_static)
+target_include_directories(bench_kernels PRIVATE ${CMAKE_SOURCE_DIR}/src/yeptris)
+target_compile_features(bench_kernels PRIVATE cxx_std_11)
+yeptris_set_warnings(bench_kernels)
+
 target_link_libraries(bench_matrix PRIVATE yeptris_static)
 target_include_directories(bench_matrix PRIVATE ${CMAKE_SOURCE_DIR}/src/yeptris)
 target_compile_definitions(bench_matrix PRIVATE
