@@ -36,11 +36,30 @@ their own repos — see "The ecosystem" below.
 
 
 
-**Latest release: v0.6.120 — live across all five runtimes** (C +
-ruby `0.6.120.0` + py `0.6.120.0` + rs `0.6.120`/ts `0.6.120`, registry-checked
-2026-12-27; the rs crate number met the engine line at 0.6.120 — release-plz
+**Latest release: v0.6.121 — live across all five runtimes** (C +
+ruby `0.6.121.0` + py `0.6.121.0` + rs `0.6.121`/ts `0.6.121`, registry-checked
+2026-12-29; the rs crate number met the engine line at 0.6.121 — release-plz
 bumps from the crate's own version — and its vendored snapshot IS the
-v0.6.120 engine, per ENGINE_REF). **v0.6.120** — the small-document
+v0.6.121 engine, per ENGINE_REF). **v0.6.121** — the tape carve and the
+query/events faces: the JSON tape's carve reserves only what the route
+touches (the column region is a lazy auxiliary carved on first touch —
+8 B/input byte on the record-primary routes), the JSON tape write's loop
+spells its scalar from the record in registers behind a cursor, and the
+CBOR DOM pre-sizes its node array — JSON document parse lenient
+**1.13x** / DOM **1.17x**, the tape write 1.21x/1.25x medium/large, the
+generation lane 1.12-1.15x medium/large, CBOR parse 1.46x/1.49x
+medium/large; plus JSON Pointer (RFC 6901), JSON Patch (RFC 6902) and
+JSON Merge Patch (RFC 7396), a strict-JSON pull/event streaming face
+(`yeptris_json_pull_*`, #1960), and the UTF-16LE/BE emit encoding option
+(#1951); the long-number conversion fix (#1962) and the GCC 4.8
+toolchain support. The same wave landed binding-side: the Ruby
+direct-ABI `Yeptris::NativeNode` face (#522) and the gem-namespaced
+per-minor bundle, the Python async iterator faces and chunk feeder
+(#253), the TypeScript Web Streams + async iterator faces (#101) and the
+strict-JSON DOM door (`parseJson`/`serializeJson`, #103), and the Rust
+compiled JSON Schema validation face (#231) with borrowed
+deserialization and the events/recorder face. The cut before it:
+v0.6.120 — the small-document
 faces (#1935; #1936): the parser engine is created only for the route
 that runs it (its 205 KiB create memset was half of a small YAML
 parse), the fused block runner owns the leading `---` marker and the
