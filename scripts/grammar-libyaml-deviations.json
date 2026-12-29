@@ -1,0 +1,11 @@
+{
+  "note": "Known libyaml 1.1 deviations for the grammar-derived differential corpus (issue #1980). An entry waives ONE verdict class for the named production only: libyaml REJECTS what YAML 1.2.2 admits (a documented comparator deviation, the generated-input mirror of test/port/libyaml/ledger.txt's suite-VALID / libyaml-rejects rows). A DIFFER (both accept, streams split) or a LIBYAML-ONLY-ACCEPT (yeptris rejects spec-valid grammar) is never waived.",
+  "deviations": [
+    {
+      "production": "flow-empty-key",
+      "verdict": "YEPTRIS-ONLY-ACCEPT",
+      "cite": "YAML 1.2.2 7.4.2 [146] c-ns-flow-map-empty-key-entry + Example 7.17 (\": omitted key\"); 7.4.1 [150] ns-flow-pair (the suite-CFD4 / 2JQS class: suite-VALID, libyaml rejects)",
+      "reason": "libyaml's flow mapping requires a node before the ':' separator, so an empty implicit key or an empty flow pair entry is a parse error for it"
+    }
+  ]
+}
