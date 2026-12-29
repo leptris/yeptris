@@ -18,9 +18,22 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 SUPPR="$ROOT/scripts/abi-suppressions.txt"
 
+# The scratch dir is cleaned by ONE EXIT trap over a global. A RETURN
+# trap set inside a function stays armed after it returns and fires
+# again when the caller returns — at which point the function's local
+# is out of scope and `set -u` aborts the script ("tmp: unbound
+# variable", the ubuntu-26.04 run that caught this).
+ABI_TMP=""
+cleanup_tmp() {
+    if [ -n "${ABI_TMP:-}" ]; then
+        rm -rf "$ABI_TMP"
+    fi
+}
+trap cleanup_tmp EXIT
+
 need_abidiff() {
     if ! command -v abidiff >/dev/null 2>&1; then
-        echo "abi-gate: abidiff not found (Ubuntu: sudo apt-get install -y libabigail-tools)" >&2
+        echo "abi-gate: abidiff not found (Ubuntu: sudo apt-get install -y abigail-tools; libabigail-tools before the rename)" >&2
         exit 2
     fi
     if ! command -v nm >/dev/null 2>&1; then
@@ -61,7 +74,7 @@ selftest() {
     need_abidiff
     local tmp cc="${CC:-cc}"
     tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' RETURN
+    ABI_TMP="$tmp"
     cat >"$tmp/v1.c" <<'EOF'
 struct S { int a; };
 int use(struct S *s) { return s->a; }
@@ -144,7 +157,7 @@ main() {
 
     local tmp
     tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' RETURN
+    ABI_TMP="$tmp"
     mkdir -p "$tmp/base" "$tmp/head"
     git archive "$base_ref" | tar -x -C "$tmp/base"
     git archive HEAD | tar -x -C "$tmp/head"
