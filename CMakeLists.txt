@@ -57,6 +57,7 @@ option(YEPTRIS_WITH_CBOR "Build the CBOR (RFC 8949) codec surface" ON)
 option(YEPTRIS_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(YEPTRIS_ENABLE_TSAN "Enable ThreadSanitizer (requires all-TSAN build)" OFF)
 option(YEPTRIS_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+option(YEPTRIS_ENABLE_MSAN "Enable MemorySanitizer (Linux x86_64, clang)" OFF)
 option(YEPTRIS_ENABLE_FUZZING "Build libFuzzer harnesses (TODO.impl/19; requires clang)" OFF)
 option(YEPTRIS_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
@@ -76,6 +77,9 @@ option(YEPTRIS_ENABLE_LTO "Enable link-time optimization (default ON for Release
 # ------------------------------------------------------------- sanitizers --
 if(YEPTRIS_ENABLE_ASAN AND YEPTRIS_ENABLE_TSAN)
     message(FATAL_ERROR "ASAN and TSAN are mutually exclusive")
+endif()
+if(YEPTRIS_ENABLE_MSAN AND (YEPTRIS_ENABLE_ASAN OR YEPTRIS_ENABLE_TSAN))
+    message(FATAL_ERROR "MSAN is mutually exclusive with ASAN and TSAN")
 endif()
 
 if(YEPTRIS_ENABLE_ASAN)
@@ -98,6 +102,17 @@ if(YEPTRIS_ENABLE_UBSAN)
     message(STATUS "UndefinedBehaviorSanitizer: ENABLED (fatal)")
 endif()
 
+# MemorySanitizer (issue #1955): the uninitialized-read leg of the
+# sanitizer matrix. Linux x86_64 + clang only (the MSan runtime's libc
+# interceptors are platform-specific); the nightly drives the
+# parse/emit/events harnesses through scripts/run-msan-nightly.sh.
+if(YEPTRIS_ENABLE_MSAN)
+    add_compile_options(-fsanitize=memory -fsanitize-memory-track-origins=2
+        -fno-omit-frame-pointer -g -fPIE)
+    add_link_options(-fsanitize=memory -fPIE -pie)
+    message(STATUS "MemorySanitizer: ENABLED (track-origins=2)")
+endif()
+
 # libFuzzer implies ASAN+UBSan (the teptris fuzz.yml pattern: the
 # memory-safety contracts ride the SAME binary as the fuzzer, so every
 # nightly round reports UB at the crash site instead of libFuzzer's
@@ -107,7 +122,14 @@ if(YEPTRIS_ENABLE_FUZZING)
     # harnesses: a global -fsanitize=fuzzer link option demands
     # LLVMFuzzerTestOneInput from every executable (the CLI and the
     # test binaries died on it once CXX also pinned to clang++)
-    if(APPLE)
+    if(YEPTRIS_ENABLE_MSAN)
+        # the MSan leg: libFuzzer alone (MemorySanitizer is mutually
+        # exclusive with the ASan/UBSan pair the default branch links;
+        # the `memory` instrumentation itself comes from the MSAN
+        # block above and unions with this compile option)
+        add_compile_options(-fsanitize=fuzzer-no-link -fno-omit-frame-pointer -g)
+        message(STATUS "libFuzzer: ENABLED (MSan leg — no ASan/UBSan)")
+    elseif(APPLE)
         # Apple ld64 cannot link UBSan'd static archives
         # ("invalid r_symbolnum"): ASan-only locally
         add_compile_options(-fsanitize=fuzzer-no-link,address -fno-omit-frame-pointer -g)

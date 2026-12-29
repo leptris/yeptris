@@ -1,0 +1,15 @@
+# gc-law-gate baseline — existing heap GC-handle sites pending explicit
+# `scanned-holder` annotations in the binding repo (issue #1955).
+#
+# The ratchet: `scripts/gc-law-gate.py` fails on any NEW unannotated
+# site; a baseline entry is a known, reviewed holder whose safety is
+# documented in the binding source (TypedData mark function, or the
+# GC-paused dump window). Remove an entry when the site gains its
+# annotation; stale entries warn only.
+#
+# Format: <repo>|<relative path>|<normalized allocation line>
+yeptris-ruby|ext/yeptris_native/cbor_dump.c|cdkey* nr = (cdkey*)realloc(b->recs, cap * sizeof(*nr));
+yeptris-ruby|ext/yeptris_native/cbor_dump.c|VALUE* nt = (VALUE*)calloc(ncap, sizeof(VALUE));
+yeptris-ruby|ext/yeptris_native/cbor_dump.c|cdkey* nt = (cdkey*)realloc(b->sort_tmp, n * sizeof(*nt));
+yeptris-ruby|ext/yeptris_native/json_ruby.c|VALUE* ptr = ALLOC_N(VALUE, ncapa);
+yeptris-ruby|ext/yeptris_native/json_ruby.c|VALUE* ptr = ALLOC_N(VALUE, ncapa);

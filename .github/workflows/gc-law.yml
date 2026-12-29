@@ -1,0 +1,56 @@
+name: GC Law Gate
+
+# The binding GC-law CI gate (yeptris issue #1955, the #279 law): a
+# GC-managed handle must never live in unscanned malloc'd memory
+# without an explicit scanned-holder annotation. The gate script is
+# versioned here; this workflow checks out the three bindings and runs
+# it, with the selftest first proving a seeded violation fails.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gc-law:
+    name: Binding GC-law gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the gate script
+        uses: actions/checkout@v4
+        with:
+          path: gate
+
+      - name: Checkout yeptris-ruby (the gate's subject)
+        uses: actions/checkout@v4
+        with:
+          repository: leptris/yeptris-ruby
+          path: gate/bindings/yeptris-ruby
+
+      - name: Checkout yeptris-py (the gate's subject)
+        uses: actions/checkout@v4
+        with:
+          repository: leptris/yeptris-py
+          path: gate/bindings/yeptris-py
+
+      - name: Checkout yeptris-ts (the gate's subject)
+        uses: actions/checkout@v4
+        with:
+          repository: leptris/yeptris-ts
+          path: gate/bindings/yeptris-ts
+
+      - name: Selftest — the gate fails a seeded violation
+        run: python3 gate/scripts/gc-law-gate.py --selftest
+
+      - name: Gate the binding checkouts
+        run: python3 gate/scripts/gc-law-gate.py --baseline gate/scripts/gc-law-baseline.txt gate/bindings/yeptris-ruby gate/bindings/yeptris-py gate/bindings/yeptris-ts

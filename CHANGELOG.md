@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **safety infra: the MSan nightly leg, the binding GC-law gate, and the alias-expansion cap pins (#1955)** — `YEPTRIS_ENABLE_MSAN` builds with `-fsanitize=memory -fsanitize-memory-track-origins=2` and, with `YEPTRIS_ENABLE_FUZZING`, links the libFuzzer harnesses without the default ASan/UBSan pair; the fuzz-nightly `msan` job runs `scripts/run-msan-nightly.sh` over `fuzz_parse_lf`, `fuzz_roundtrip_lf`, and `fuzz_feed_lf` for a bounded budget. `scripts/gc-law-gate.py` is the grep-level binding GC-law gate (the #279 law: a `VALUE`/`PyObject*`/JS handle in unscanned heap memory needs a `scanned-holder` annotation), with `--selftest` proving a seeded violation fails, `scripts/gc-law-baseline.txt` as the ratchet for the five reviewed existing yeptris-ruby sites, and `.github/workflows/gc-law.yml` gating the three binding checkouts. `Limits.AliasBillionLaughsStaysLinear`, `Limits.MergeKeyAliasBombStaysLinear`, `Limits.MergeChainAnchorsStayLinear`, and `Limits.AliasCycleDoesNotExpandOrLoop` pin the O(input) alias/merge reference law and the bounded emit projections.
+
 ## [0.6.121] - 2026-12-29
 
 ### Performance
