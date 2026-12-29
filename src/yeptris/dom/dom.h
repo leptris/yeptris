@@ -200,6 +200,13 @@ typedef struct yep_dom {
      * same reason: the hot fields above keep their layout. Zeroed by
      * yep_dom_create (a zero entry matches nothing). */
     yep_fact_ent fact_memo[YEP_DOM_FACT_MEMO];
+    /* #1952: the attachment/depth side tables mirror the tree once the
+     * first mutation runs (parsed trees link through dom_link, which
+     * never touched them). 0 = not synced; yep_dom_mut_sync walks the
+     * roots and sets every reachable node's attached bit + depth, then
+     * the mutation primitives maintain them incrementally as before.
+     * LAST FIELD on purpose: the hot fields above keep their layout. */
+    int mut_synced;
 } yep_dom;
 
 /* Decodes to the pointer view callers use (defined after yep_dom).
@@ -366,6 +373,31 @@ int yep_mut_add_root(yep_dom* d, uint32_t node);
  * slot. 0 ok, -1 invalid/attached, -3 depth. */
 int yep_mut_doc_set_root(yep_dom* d, uint32_t index, uint32_t node);
 void yep_mut_set_depths(yep_dom* d, uint32_t id, uint16_t depth);
+
+/* #1952 — in-place editing on a parsed or built tree.
+ * yep_dom_mut_sync: on the first mutation of a dom whose tree was
+ * built through the event/tape builders (attachment side tables never
+ * written), walk every document root and set the attached flag and
+ * depth for every reachable node; after that the mutation primitives
+ * maintain them incrementally. Cheap branch once synced. */
+void yep_dom_mut_sync(yep_dom* d);
+/* Replace a scalar node's content and style in place (same node id and
+ * position; anchors and alias targets stay on the node; the plain-style
+ * copy is typed through the document's resolver, quoted/block styles
+ * force string — the same typing SSOT as yep_mut_scalar). The emit
+ * fact bits clear (the bytes changed: derived again on demand).
+ * 0 ok, MUT_ERR (-1) for a NULL/invalid id, a non-scalar node, or an
+ * arena write that failed (d->oom restored). */
+int yep_mut_set_scalar(yep_dom* d, uint32_t node, const char* value, size_t len, uint8_t style);
+/* Detach `node` from its parent: a sequence entry unlinks alone; a
+ * mapping KEY or VALUE detaches its whole pair (the pair is the unit —
+ * a mapping's children always alternate key/value, so one side can
+ * never leave alone) and invalidates the map's lookup index. A
+ * document root has no parent and is refused. The detached subtree's
+ * internal links and depths are unchanged (only the subtree root's
+ * attached bit clears), so it can be re-attached by add/set/insert.
+ * 0 ok, MUT_ERR (-1) when the node is a root or not attached. */
+int yep_mut_detach(yep_dom* d, uint32_t node);
 
 /* The sink's flow fast path (TODO.restructure/50): builds the
  * strictly-validated span [open, close] directly through the DOM's own
