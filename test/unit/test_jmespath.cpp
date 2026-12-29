@@ -6,7 +6,9 @@
 // scripts/fetch-corpora.sh; the test skips cleanly when absent).
 #include <gtest/gtest.h>
 
+#ifndef _WIN32
 #include <dirent.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -720,6 +722,11 @@ static void parity_sweep(const std::vector<std::string>& docs, int* checked) {
     }
 }
 
+/* The corpus sweeps ride dirent: POSIX only, exactly like YTape's
+ * PsychPureCorpusMatches and the fuzz parse sweep (the MSVC shim
+ * serves the C walkers; no C++ TU compiles it). The unit and
+ * route-parity pins below still run on Windows. */
+#ifndef _WIN32
 TEST(JmesPath, TapeDomParityComplianceCorpus) {
     const std::string dir = TEST_JMESPATH_CORPUS_DIR;
     if (dir.empty()) {
@@ -926,6 +933,7 @@ TEST(JmesPath, ComplianceSuite) {
     EXPECT_GT(stats.passed, 850);
     EXPECT_GT(stats.compile_errors + stats.eval_errors, 100);
 }
+#endif
 
 // ---- single-pass linear behavior ----------------------------------------
 
