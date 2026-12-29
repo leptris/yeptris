@@ -85,3 +85,9 @@ target_link_libraries(bench_energy PRIVATE yeptris_static)
 target_include_directories(bench_energy PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
 target_compile_features(bench_energy PRIVATE cxx_std_11)
 yeptris_set_warnings(bench_energy)
+# the plan projection referee (#1947): select 2 of 12 fields over the tape
+# vs full materialization (eager DOM + 12-column walk); interleaved pairs
+add_executable(bench_plan plan/bench_plan.cpp)
+target_link_libraries(bench_plan PRIVATE yeptris_static)
+target_compile_features(bench_plan PRIVATE cxx_std_11)
+yeptris_set_warnings(bench_plan)
