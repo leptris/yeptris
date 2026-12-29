@@ -189,6 +189,13 @@ add_library(yeptris_static STATIC ${YEPTRIS_SOURCES})
         target_compile_definitions(yeptris_static PUBLIC YEPTRIS_WITH_CBOR)
     endif()
     target_link_libraries(yeptris_static PRIVATE Threads::Threads)
+    # jmes_eval.c calls floor/ceil/fabs - the only libm calls in the
+    # library. Link libm explicitly: at -O0 (ASan/UBSan builds) the
+    # compiler leaves them as libm symbols, so a target linking only
+    # libyeptris.a would fail to link (MSVC has them in the CRT).
+    if(NOT MSVC)
+        target_link_libraries(yeptris_static PUBLIC m)
+    endif()
     yeptris_set_warnings(yeptris_static)
 endif()
 
@@ -207,5 +214,8 @@ if(YEPTRIS_BUILD_SHARED)
         target_compile_definitions(yeptris_shared PUBLIC YEPTRIS_WITH_CBOR)
     endif()
     target_link_libraries(yeptris_shared PRIVATE Threads::Threads)
+    if(NOT MSVC)
+        target_link_libraries(yeptris_shared PRIVATE m)
+    endif()
     yeptris_set_warnings(yeptris_shared)
 endif()
