@@ -1091,6 +1091,9 @@ yep_dom* yep_dom_create(const yep_allocator* sys) {
     d->input_ascii = 0;
     d->memo_state = 0;
     memset(d->fact_memo, 0, sizeof(d->fact_memo));
+    /* #1952: the appended mutation-sync flag rides the field-scoped zero's
+     * stop (after `stack`): zero it with the other un-zeroed tail facts */
+    d->mut_synced = 0;
     d->sys = sys;
     d->pool = pool;
     /* #157: the handle pool is lazy — two allocations and a mutex per
