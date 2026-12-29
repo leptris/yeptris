@@ -121,6 +121,40 @@ typedef struct yep_fact_ent {
 #define YEP_FACT_DOWN 0x80000000u
 #define YEP_FACT_COLD 64u
 
+/* One recorded comment span (#1948, the CST-lite comment record). */
+typedef struct yep_comment {
+    uint32_t off;    /* byte offset of '#' into the dom's input region */
+    uint32_t len;    /* bytes from '#' through the line's last non-blank */
+    uint32_t node;   /* attached node id; UINT32_MAX = document level */
+    uint32_t line;   /* 1-based source line of the '#' */
+    uint32_t col;    /* 1-based byte column of the '#' */
+    uint32_t indent; /* leading blank count of the comment's source line */
+    uint8_t place;   /* yep_comment_place */
+    uint8_t pad[3];
+} yep_comment;
+
+typedef enum {
+    YEP_CMT_LEADING = 0,  /* own-line comment before the attached node */
+    YEP_CMT_TRAILING = 1, /* same-line comment after the attached node */
+    YEP_CMT_FOOTER = 2,   /* document-level comment after the tree */
+} yep_comment_place;
+
+/* #1948: record the input's comment spans on the dom, attached to their
+ * neighbouring nodes. Runs once per parsed document (eager parse, or the
+ * first materialization of the lazy YAML tape): an input with no '#'
+ * byte answers immediately (memchr), a '#'-carrying input is scanned by
+ * yep_scan_comments (scan/) and attached by source line:
+ *   - an own-line comment attaches LEADING to the first node whose
+ *     source line is after the comment (else document FOOTER);
+ *   - a trailing comment attaches TRAILING to the last node whose source
+ *     line is the comment's line (else LEADING next / FOOTER);
+ *   - a node inside a flow collection hoists its target to that
+ *     collection (the flow body is emitted as one block line).
+ * A node's source line comes from its borrowed value span (input-region
+ * scalars/aliases); arena-copied scalars and collections have none and
+ * are bridged by document order. Returns 0 (also when there is nothing to
+ * record), or -1 on allocation failure (the document works, comments
+ * simply are not recorded). */
 typedef struct yep_dom {
     const yep_allocator* sys;
     /* Memory guard (the bounded-parse law): when input_len > 0 (set by
@@ -207,7 +241,18 @@ typedef struct yep_dom {
      * the mutation primitives maintain them incrementally as before.
      * LAST FIELD on purpose: the hot fields above keep their layout. */
     int mut_synced;
+    /* #1948 CST-lite: the comment side table — recorded at parse (or at
+     * first materialization of a lazy parse), NULL when the input carried
+     * no comments (zero allocation, zero cost for comment-free documents).
+     * The default emit never reads it; emit with preserve_comments
+     * re-emits each span at its recorded place. LAST FIELDS on purpose:
+     * the hot fields above keep their layout. */
+    struct yep_comment* comments;
+    uint32_t ncomments;
+    uint32_t ccap;
 } yep_dom;
+
+int yep_dom_capture_comments(yep_dom* d);
 
 /* Decodes to the pointer view callers use (defined after yep_dom).
  * Absent views (len 0) decode to a valid base pointer with length

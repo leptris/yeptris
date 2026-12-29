@@ -22,6 +22,7 @@ set(YEPTRIS_SOURCES
     yeptris/encoding/utf8_validate.c
     yeptris/scan/json.c
     yeptris/scan/scan.c
+    yeptris/scan/comment.c
     yeptris/parse/scalars.c
     yeptris/parse/engine.c
     yeptris/dom/dom.c
@@ -29,6 +30,7 @@ set(YEPTRIS_SOURCES
     yeptris/dom/hpool.c
     yeptris/dom/mapindex.c
     yeptris/dom/mutate.c
+    yeptris/dom/comments.c
     yeptris/parse.c
     yeptris/batch.c
     yeptris/parse/stream_iter.c
