@@ -1,0 +1,14 @@
+# abi-gate suppressions — the append-only ABI law (docs/ABI.md).
+#
+# Exported symbols: added functions/variables are hidden by
+# `abidiff --no-added-syms`; removed or changed ones stay errors.
+#
+# Structs: a new field APPENDED at end (with the size growing) is the
+# legal "size-versioned options law" shape — every caller compiled
+# against the older struct keeps its offsets. Any other struct change
+# (member removed, reordered, retyped, inserted before the end) does
+# not match this clause and stays an error.
+[suppress_type]
+  type_kind = struct
+  has_data_member_inserted_at = end
+  has_size_change = yes
