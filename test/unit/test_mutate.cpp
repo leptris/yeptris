@@ -1701,3 +1701,417 @@ TEST(Build, TheNameGateIsTheScannerAndTheValidator) {
     EXPECT_EQ(anchor_mismatch, 0u) << "first mismatch: " << first;
     EXPECT_EQ(alias_mismatch, 0u) << "first mismatch: " << first;
 }
+
+/* ---- #1952: in-place editing (set/insert/remove/detach + re-emit) ---- */
+
+namespace {
+
+std::string node_text(YeptrisNode n) {
+    size_t len = 0;
+    const char* p = yeptris_node_value(n, &len);
+    return std::string(p ? p : "", len);
+}
+
+} // namespace
+
+TEST(Edit, SetScalarInPlaceRetainsIdentityAndRetypes) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+    YeptrisNode v = yeptris_node_new_scalar(doc, "old", 3, YEPTRIS_STYLE_PLAIN);
+    ASSERT_NE(v, nullptr);
+    ASSERT_EQ(yeptris_node_map_add(root, "k", 1, v), YEPTRIS_OK);
+    uint32_t id = yeptris_node_id(v);
+
+    /* plain "42" types through the resolver (the typing SSOT) */
+    ASSERT_EQ(yeptris_node_set_scalar(v, "42", 2, YEPTRIS_STYLE_PLAIN), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_id(v), id);
+    EXPECT_EQ(node_text(v), "42");
+    EXPECT_EQ(yeptris_node_style(v), YEPTRIS_STYLE_PLAIN);
+    int64_t iv = 0;
+    EXPECT_EQ(yeptris_node_int(v, &iv), YEPTRIS_OK);
+    EXPECT_EQ(iv, 42);
+
+    /* quoted "42" forces string */
+    ASSERT_EQ(yeptris_node_set_scalar(v, "42", 2, YEPTRIS_STYLE_DOUBLE_QUOTED), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_id(v), id);
+    EXPECT_EQ(yeptris_node_style(v), YEPTRIS_STYLE_DOUBLE_QUOTED);
+    EXPECT_NE(yeptris_node_int(v, &iv), YEPTRIS_OK);
+    EXPECT_EQ(node_text(v), "42");
+
+    /* the position in the mapping is unchanged */
+    YeptrisNode got = yeptris_node_map_get(root, "k", 1);
+    ASSERT_NE(got, nullptr);
+    EXPECT_EQ(yeptris_node_id(got), id);
+    EXPECT_EQ(node_text(got), "42");
+
+    /* re-emit keeps the recorded (new) style and round-trips */
+    std::string y = ser(doc);
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse(y.data(), y.size(), &st);
+    ASSERT_NE(back, nullptr);
+    EXPECT_EQ(st, YEPTRIS_OK);
+    YeptrisNode r2 = yeptris_document_root(back, 0);
+    YeptrisNode v2 = yeptris_node_map_get(r2, "k", 1);
+    ASSERT_NE(v2, nullptr);
+    EXPECT_EQ(node_text(v2), "42");
+    EXPECT_EQ(yeptris_node_style(v2), YEPTRIS_STYLE_DOUBLE_QUOTED);
+    yeptris_document_free(back);
+    yeptris_document_free(doc);
+}
+
+TEST(Edit, SetScalarRejectsNonScalarsBadStyleAndIllFormedBytes) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+    YeptrisNode seq = yeptris_node_new_sequence(doc);
+    ASSERT_EQ(yeptris_node_map_add(root, "s", 1, seq), YEPTRIS_OK);
+    YeptrisNode v = yeptris_node_new_scalar(doc, "ok", 2, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_add(seq, v), YEPTRIS_OK);
+    YeptrisNode anchor_target = yeptris_node_new_scalar(doc, "t", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_map_add(root, "t", 1, anchor_target), YEPTRIS_OK);
+    YeptrisNode al = yeptris_node_new_alias(doc, anchor_target, "t", 1);
+    ASSERT_NE(al, nullptr);
+
+    /* collections and aliases are not scalars */
+    EXPECT_EQ(yeptris_node_set_scalar(root, "x", 1, YEPTRIS_STYLE_PLAIN), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_node_set_scalar(seq, "x", 1, YEPTRIS_STYLE_PLAIN), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_node_set_scalar(al, "x", 1, YEPTRIS_STYLE_PLAIN), YEPTRIS_ERROR_ARG);
+    /* style out of range (ANY is not a settable style) */
+    EXPECT_EQ(yeptris_node_set_scalar(v, "x", 1, YEPTRIS_STYLE_ANY), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_node_set_scalar(v, "x", 1, (YeptrisScalarStyle)99), YEPTRIS_ERROR_ARG);
+
+    /* the #1882 encoding gate: ill-formed UTF-8 refused in every style,
+     * node untouched */
+    for (size_t c = 0; c < sizeof kIllFormed / sizeof kIllFormed[0]; c++) {
+        for (size_t k = 0; k < sizeof kBuildStyles / sizeof kBuildStyles[0]; k++) {
+            EXPECT_EQ(yeptris_node_set_scalar(v, kIllFormed[c].v.data(), kIllFormed[c].v.size(),
+                                              kBuildStyles[k].style),
+                      YEPTRIS_ERROR_ARG)
+                << kIllFormed[c].name << " / " << kBuildStyles[k].name;
+        }
+    }
+    EXPECT_EQ(node_text(v), "ok");
+    EXPECT_EQ(yeptris_node_style(v), YEPTRIS_STYLE_PLAIN);
+
+    /* a NULL handle is an argument error */
+    EXPECT_EQ(yeptris_node_set_scalar(nullptr, "x", 1, YEPTRIS_STYLE_PLAIN), YEPTRIS_ERROR_ARG);
+    yeptris_document_free(doc);
+}
+
+TEST(Edit, SeqInsertAndRemoveKeepOrder) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_sequence(doc);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+    YeptrisNode a = yeptris_node_new_scalar(doc, "a", 1, YEPTRIS_STYLE_PLAIN);
+    YeptrisNode c = yeptris_node_new_scalar(doc, "c", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_add(root, a), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_seq_add(root, c), YEPTRIS_OK);
+
+    /* insert before 1 → a b c */
+    YeptrisNode b = yeptris_node_new_scalar(doc, "b", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_insert(root, 1, b), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_seq_count(root), 3u);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 0)), "a");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 1)), "b");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 2)), "c");
+
+    /* insert at the head */
+    YeptrisNode z = yeptris_node_new_scalar(doc, "z", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_insert(root, 0, z), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_seq_count(root), 4u);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 0)), "z");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 3)), "c");
+
+    /* index == count appends */
+    YeptrisNode e = yeptris_node_new_scalar(doc, "e", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_insert(root, 4, e), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_seq_count(root), 5u);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 4)), "e");
+
+    /* out-of-range index refused; an attached node refused as a second link */
+    YeptrisNode x = yeptris_node_new_scalar(doc, "x", 1, YEPTRIS_STYLE_PLAIN);
+    EXPECT_EQ(yeptris_node_seq_insert(root, 6, x), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_node_seq_insert(root, 1, b), YEPTRIS_ERROR_PARSE);
+    EXPECT_EQ(yeptris_node_seq_count(root), 5u);
+    /* cross-document value refused */
+    YeptrisDocument other = yeptris_document_new();
+    YeptrisNode foreign = yeptris_node_new_scalar(other, "f", 1, YEPTRIS_STYLE_PLAIN);
+    EXPECT_EQ(yeptris_node_seq_insert(root, 1, foreign), YEPTRIS_ERROR_ARG);
+    /* a mapping is not a sequence */
+    YeptrisNode map = yeptris_node_new_mapping(doc);
+    EXPECT_EQ(yeptris_node_seq_insert(map, 0, x), YEPTRIS_ERROR_ARG);
+
+    /* remove middle (b) → z a c e */
+    ASSERT_EQ(yeptris_node_seq_remove(root, 2), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_seq_count(root), 4u);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 0)), "z");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 1)), "a");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 2)), "c");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 3)), "e");
+    EXPECT_EQ(yeptris_node_seq_remove(root, 4), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_node_seq_remove(map, 0), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_node_seq_remove(nullptr, 0), YEPTRIS_ERROR_ARG);
+
+    /* the removed node is detached: it can be inserted again */
+    ASSERT_EQ(yeptris_node_seq_insert(root, 0, b), YEPTRIS_OK);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(root, 0)), "b");
+
+    /* round-trip */
+    std::string y = ser(doc);
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse(y.data(), y.size(), &st);
+    ASSERT_NE(back, nullptr);
+    YeptrisNode r2 = yeptris_document_root(back, 0);
+    ASSERT_NE(r2, nullptr);
+    EXPECT_EQ(yeptris_node_seq_count(r2), 5u);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(r2, 0)), "b");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(r2, 4)), "e");
+    yeptris_document_free(back);
+    yeptris_document_free(other);
+    yeptris_document_free(doc);
+}
+
+TEST(Edit, DetachSequenceEntryAndMappingPair) {
+    YeptrisDocument doc = yeptris_document_new();
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_node_new_mapping(doc);
+    ASSERT_EQ(yeptris_document_set_root(doc, root), YEPTRIS_OK);
+    YeptrisNode seq = yeptris_node_new_sequence(doc);
+    ASSERT_EQ(yeptris_node_map_add(root, "items", 5, seq), YEPTRIS_OK);
+    YeptrisNode e0 = yeptris_node_new_scalar(doc, "e0", 2, YEPTRIS_STYLE_PLAIN);
+    YeptrisNode e1 = yeptris_node_new_scalar(doc, "e1", 2, YEPTRIS_STYLE_PLAIN);
+    YeptrisNode e2 = yeptris_node_new_scalar(doc, "e2", 2, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_add(seq, e0), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_seq_add(seq, e1), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_seq_add(seq, e2), YEPTRIS_OK);
+    YeptrisNode sk = nullptr, sv = nullptr;
+    ASSERT_EQ(yeptris_node_map_at(root, 0, &sk, &sv), 0);
+
+    /* detach a sequence entry: the siblings stay, the node is free */
+    ASSERT_EQ(yeptris_node_detach(e1), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_seq_count(seq), 2u);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(seq, 0)), "e0");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(seq, 1)), "e2");
+    EXPECT_EQ(yeptris_node_detach(e1), YEPTRIS_ERROR_ARG); /* already detached */
+    ASSERT_EQ(yeptris_node_seq_insert(seq, 1, e1), YEPTRIS_OK);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(seq, 1)), "e1");
+
+    /* detach a mapping member: the PAIR leaves (both nodes unattached) */
+    ASSERT_EQ(yeptris_node_detach(sv), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_map_count(root), 0u);
+    EXPECT_EQ(yeptris_node_map_get(root, "items", 5), nullptr);
+    EXPECT_EQ(yeptris_node_detach(sk), YEPTRIS_ERROR_ARG); /* detached with the pair */
+    /* the detached pair re-attaches elsewhere under a pre-built key */
+    YeptrisNode key2 = yeptris_node_new_scalar(doc, "again", 5, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_map_add_node(root, key2, sv), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_map_count(root), 1u);
+    EXPECT_NE(yeptris_node_map_get(root, "again", 5), nullptr);
+
+    /* detach by KEY also removes the pair */
+    YeptrisNode k3 = nullptr, v3 = nullptr;
+    ASSERT_EQ(yeptris_node_map_at(root, 0, &k3, &v3), 0);
+    ASSERT_EQ(yeptris_node_detach(k3), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_node_map_count(root), 0u);
+    EXPECT_EQ(yeptris_node_map_get(root, "again", 5), nullptr);
+
+    /* a document root has no parent; a never-attached node neither */
+    EXPECT_EQ(yeptris_node_detach(root), YEPTRIS_ERROR_ARG);
+    YeptrisNode loose = yeptris_node_new_scalar(doc, "loose", 5, YEPTRIS_STYLE_PLAIN);
+    EXPECT_EQ(yeptris_node_detach(loose), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_node_detach(nullptr), YEPTRIS_ERROR_ARG);
+
+    yeptris_document_free(doc);
+}
+
+TEST(Edit, ParsedLazyYamlEditsAndRoundTrips) {
+    const std::string y = "name: alpha\n"
+                          "items:\n"
+                          "  - one\n"
+                          "  - two\n"
+                          "n: 1\n";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(y.data(), y.size(), &st);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(st, YEPTRIS_OK);
+
+    /* materialize-on-edit: a builder call on the still-lazy parsed
+     * document materializes its tree first */
+    YeptrisNode extra = yeptris_node_new_scalar(doc, "9", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_NE(extra, nullptr);
+
+    YeptrisNode root = yeptris_document_root(doc, 0);
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(yeptris_node_kind(root), YEPTRIS_NODE_MAPPING);
+
+    /* map_set: replace an existing key (same position), then append one */
+    YeptrisNode beta = yeptris_node_new_scalar(doc, "beta", 4, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_map_set(root, "name", 4, beta), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_map_add(root, "extra", 5, extra), YEPTRIS_OK);
+
+    /* set_scalar on a parsed scalar retypes it via the resolver */
+    YeptrisNode nv = yeptris_node_map_get(root, "n", 1);
+    ASSERT_NE(nv, nullptr);
+    ASSERT_EQ(yeptris_node_set_scalar(nv, "7", 1, YEPTRIS_STYLE_PLAIN), YEPTRIS_OK);
+    int64_t iv = 0;
+    EXPECT_EQ(yeptris_node_int(nv, &iv), YEPTRIS_OK);
+    EXPECT_EQ(iv, 7);
+
+    /* seq_insert / seq_remove / detach on the parsed sequence */
+    YeptrisNode items = yeptris_node_map_get(root, "items", 5);
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(yeptris_node_seq_count(items), 2u);
+    YeptrisNode zero = yeptris_node_new_scalar(doc, "zero", 4, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_insert(items, 0, zero), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_seq_remove(items, 2), YEPTRIS_OK); /* drop "two" */
+    YeptrisNode one = yeptris_node_seq_at(items, 1);
+    ASSERT_NE(one, nullptr);
+    ASSERT_EQ(yeptris_node_detach(one), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_seq_add(items, one), YEPTRIS_OK); /* move to the tail */
+
+    /* the parsed node already in the tree is refused as a second link */
+    YeptrisNode e0 = yeptris_node_seq_at(items, 0);
+    ASSERT_NE(e0, nullptr);
+    EXPECT_EQ(yeptris_node_seq_add(items, e0), YEPTRIS_ERROR_PARSE);
+
+    /* re-emit keeps recorded styles and re-parses to the edited tree */
+    std::string out = ser(doc);
+    YeptrisStatus rst = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse(out.data(), out.size(), &rst);
+    ASSERT_NE(back, nullptr);
+    EXPECT_EQ(rst, YEPTRIS_OK);
+    YeptrisNode r2 = yeptris_document_root(back, 0);
+    ASSERT_NE(r2, nullptr);
+    EXPECT_EQ(node_text(yeptris_node_map_get(r2, "name", 4)), "beta");
+    EXPECT_EQ(node_text(yeptris_node_map_get(r2, "extra", 5)), "9");
+    EXPECT_EQ(yeptris_node_int(yeptris_node_map_get(r2, "n", 1), &iv), YEPTRIS_OK);
+    EXPECT_EQ(iv, 7);
+    YeptrisNode it2 = yeptris_node_map_get(r2, "items", 5);
+    ASSERT_NE(it2, nullptr);
+    ASSERT_EQ(yeptris_node_seq_count(it2), 2u);
+    EXPECT_EQ(node_text(yeptris_node_seq_at(it2, 0)), "zero");
+    EXPECT_EQ(node_text(yeptris_node_seq_at(it2, 1)), "one");
+    yeptris_document_free(back);
+    yeptris_document_free(doc);
+}
+
+TEST(Edit, ParsedLazyJsonDocEditsAndReserializes) {
+    const std::string j = "{\"a\":1,\"b\":[1,2],\"c\":\"x\"}";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse_json(j.data(), j.size(), &st);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(st, YEPTRIS_OK);
+
+    /* editing the lazy JSON-tape document materializes on first touch */
+    YeptrisNode root = yeptris_document_root(doc, 0);
+    ASSERT_NE(root, nullptr);
+    YeptrisNode a = yeptris_node_map_get(root, "a", 1);
+    ASSERT_NE(a, nullptr);
+    ASSERT_EQ(yeptris_node_set_scalar(a, "42", 2, YEPTRIS_STYLE_PLAIN), YEPTRIS_OK);
+    YeptrisNode c = yeptris_node_map_get(root, "c", 1);
+    ASSERT_NE(c, nullptr);
+    ASSERT_EQ(yeptris_node_set_scalar(c, "y", 1, YEPTRIS_STYLE_DOUBLE_QUOTED), YEPTRIS_OK);
+    YeptrisNode b = yeptris_node_map_get(root, "b", 1);
+    ASSERT_NE(b, nullptr);
+    YeptrisNode five = yeptris_node_new_scalar(doc, "5", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_seq_insert(b, 1, five), YEPTRIS_OK);
+    YeptrisNode added = yeptris_node_new_scalar(doc, "true", 4, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_map_add(root, "d", 1, added), YEPTRIS_OK);
+
+    std::string out = ser_json(doc);
+    YeptrisStatus rst = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse_json(out.data(), out.size(), &rst);
+    ASSERT_NE(back, nullptr);
+    EXPECT_EQ(rst, YEPTRIS_OK);
+    YeptrisNode r2 = yeptris_document_root(back, 0);
+    ASSERT_NE(r2, nullptr);
+    int64_t iv = 0;
+    EXPECT_EQ(yeptris_node_int(yeptris_node_map_get(r2, "a", 1), &iv), YEPTRIS_OK);
+    EXPECT_EQ(iv, 42);
+    EXPECT_EQ(node_text(yeptris_node_map_get(r2, "c", 1)), "y");
+    YeptrisNode b2 = yeptris_node_map_get(r2, "b", 1);
+    ASSERT_NE(b2, nullptr);
+    ASSERT_EQ(yeptris_node_seq_count(b2), 3u);
+    EXPECT_EQ(yeptris_node_int(yeptris_node_seq_at(b2, 1), &iv), YEPTRIS_OK);
+    EXPECT_EQ(iv, 5);
+    int bl = 0;
+    EXPECT_EQ(yeptris_node_bool(yeptris_node_map_get(r2, "d", 1), &bl), YEPTRIS_OK);
+    EXPECT_EQ(bl, 1);
+    yeptris_document_free(back);
+    yeptris_document_free(doc);
+}
+
+TEST(Edit, ParsedAnchorsAndAliasesSurviveEdits) {
+    const std::string y = "a: &anchor value\n"
+                          "b: *anchor\n"
+                          "other: keep\n";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(y.data(), y.size(), &st);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(st, YEPTRIS_OK);
+    YeptrisNode root = yeptris_document_root(doc, 0);
+    ASSERT_NE(root, nullptr);
+    YeptrisNode av = yeptris_node_map_get(root, "a", 1);
+    YeptrisNode bv = yeptris_node_map_get(root, "b", 1);
+    ASSERT_NE(av, nullptr);
+    ASSERT_NE(bv, nullptr);
+    ASSERT_EQ(yeptris_node_kind(bv), YEPTRIS_NODE_ALIAS);
+    YeptrisNode target = yeptris_node_alias_target(bv);
+    ASSERT_NE(target, nullptr);
+    EXPECT_EQ(yeptris_node_id(target), yeptris_node_id(av));
+
+    /* editing the anchored scalar keeps the anchor on the same node id
+     * and the alias pointing at it */
+    ASSERT_EQ(yeptris_node_set_scalar(av, "changed", 7, YEPTRIS_STYLE_PLAIN), YEPTRIS_OK);
+    size_t alen = 0;
+    const char* an = yeptris_node_anchor(av, &alen);
+    ASSERT_NE(an, nullptr);
+    EXPECT_EQ(std::string(an, alen), "anchor");
+    YeptrisNode target2 = yeptris_node_alias_target(bv);
+    ASSERT_NE(target2, nullptr);
+    EXPECT_EQ(yeptris_node_id(target2), yeptris_node_id(av));
+    EXPECT_EQ(node_text(target2), "changed");
+
+    /* detach + re-attach the anchored pair under a new key: the anchor
+     * rides the node and the alias stays valid in the emitted YAML
+     * (the anchored pair re-enters before the alias pair — an alias
+     * must follow its anchor in document order) */
+    YeptrisNode key_a = nullptr, val_a = nullptr;
+    ASSERT_EQ(yeptris_node_map_at(root, 0, &key_a, &val_a), 0);
+    EXPECT_EQ(yeptris_node_id(val_a), yeptris_node_id(av));
+    YeptrisNode key_b = nullptr, val_b = nullptr;
+    ASSERT_EQ(yeptris_node_map_at(root, 1, &key_b, &val_b), 0);
+    EXPECT_EQ(yeptris_node_id(val_b), yeptris_node_id(bv));
+    ASSERT_EQ(yeptris_node_detach(val_a), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_detach(val_b), YEPTRIS_OK);
+    YeptrisNode key_c = yeptris_node_new_scalar(doc, "c", 1, YEPTRIS_STYLE_PLAIN);
+    ASSERT_EQ(yeptris_node_map_add_node(root, key_c, val_a), YEPTRIS_OK);
+    ASSERT_EQ(yeptris_node_map_add_node(root, key_b, val_b), YEPTRIS_OK);
+
+    std::string out = ser(doc);
+    YeptrisStatus rst = YEPTRIS_OK;
+    YeptrisDocument back = yeptris_parse(out.data(), out.size(), &rst);
+    ASSERT_NE(back, nullptr) << out;
+    EXPECT_EQ(rst, YEPTRIS_OK);
+    YeptrisNode r2 = yeptris_document_root(back, 0);
+    ASSERT_NE(r2, nullptr);
+    YeptrisNode c2 = yeptris_node_map_get(r2, "c", 1);
+    ASSERT_NE(c2, nullptr);
+    EXPECT_EQ(node_text(c2), "changed");
+    size_t alen2 = 0;
+    const char* an2 = yeptris_node_anchor(c2, &alen2);
+    ASSERT_NE(an2, nullptr);
+    EXPECT_EQ(std::string(an2, alen2), "anchor");
+    YeptrisNode b2 = yeptris_node_map_get(r2, "b", 1);
+    ASSERT_NE(b2, nullptr);
+    EXPECT_EQ(yeptris_node_kind(b2), YEPTRIS_NODE_ALIAS);
+    YeptrisNode target3 = yeptris_node_alias_target(b2);
+    ASSERT_NE(target3, nullptr);
+    EXPECT_EQ(yeptris_node_id(target3), yeptris_node_id(c2));
+    yeptris_document_free(back);
+    yeptris_document_free(doc);
+}
