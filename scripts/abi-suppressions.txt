@@ -12,3 +12,63 @@
   type_kind = struct
   has_data_member_inserted_at = end
   has_size_change = yes
+
+# Opaque handles: forward-declared in the public headers and defined
+# only in the library's .c files. Callers only ever hold a pointer, so
+# a change to the pointee's layout is not an ABI change — libabigail's
+# documented opaque_type case (the type report and the function report
+# induced by it are filtered out; a change to a function's signature
+# that mentions the handle stays an error). The names are every opaque
+# typedef in src/include/yeptris (json_object and the jmespath handles
+# ahead of their merge; an unmatched entry is ignored).
+[suppress_type]
+  type_kind = struct
+  name = yeptris_document
+[suppress_type]
+  type_kind = struct
+  name = yeptris_node
+[suppress_type]
+  type_kind = struct
+  name = yeptris_parser
+[suppress_type]
+  type_kind = struct
+  name = yeptris_pull
+[suppress_type]
+  type_kind = struct
+  name = yeptris_recorder
+[suppress_type]
+  type_kind = struct
+  name = yeptris_iterparse
+[suppress_type]
+  type_kind = struct
+  name = yeptris_emitter
+[suppress_type]
+  type_kind = struct
+  name = yeptris_json_pull
+[suppress_type]
+  type_kind = struct
+  name = yeptris_stream_iter
+[suppress_type]
+  type_kind = struct
+  name = yeptris_plan
+[suppress_type]
+  type_kind = struct
+  name = yeptris_plan_result
+[suppress_type]
+  type_kind = struct
+  name = yeptris_schema
+[suppress_type]
+  type_kind = struct
+  name = yeptris_schema_registry
+[suppress_type]
+  type_kind = struct
+  name = yeptris_validate_report
+[suppress_type]
+  type_kind = struct
+  name = yeptris_jmespath
+[suppress_type]
+  type_kind = struct
+  name = yeptris_jmes_result
+[suppress_type]
+  type_kind = struct
+  name = json_object
