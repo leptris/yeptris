@@ -632,3 +632,367 @@ TEST(PlanDomWalk, TapeLegStrsAccessorIsNull) {
     EXPECT_EQ(yeptris_plan_result_strs(r, 0), nullptr); /* the tape leg rides offs/lens */
     yeptris_plan_result_free(r);
 }
+
+// ---- slice two (#1947): nested paths, list columns, defaults, bytes ----
+
+namespace {
+
+static std::string tape_str_at(const yeptris_json_tape& t, const yeptris_plan_result* r, size_t col,
+                               size_t i) {
+    const uint32_t* o = yeptris_plan_result_str_offs(r, col);
+    const uint32_t* l = yeptris_plan_result_str_lens(r, col);
+    EXPECT_NE(o, nullptr);
+    EXPECT_NE(l, nullptr);
+    return std::string((const char*)t._src + o[i], l[i]);
+}
+
+static std::string dom_str_at(const yeptris_plan_result* r, size_t col, size_t i) {
+    const yeptris_plan_str* s = yeptris_plan_result_strs(r, col);
+    EXPECT_NE(s, nullptr);
+    return std::string(s[i].p ? s[i].p : "", s[i].len);
+}
+
+static std::string bytes_at(const yeptris_plan_result* r, size_t col, size_t i) {
+    const yeptris_plan_str* s = yeptris_plan_result_bytes(r, col);
+    EXPECT_NE(s, nullptr);
+    return std::string(s[i].p ? s[i].p : "", s[i].len);
+}
+
+} // namespace
+
+TEST(PlanNested, NestedLeafPathsTapeAndDom) {
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"id","kind":"int"},
+        {"name":"city","path":"address.city","kind":"str"},
+        {"name":"zip","path":["address","zip"],"kind":"int"},
+        {"name":"first","path":"matrix[0]","kind":"int"},
+        {"name":"last","path":"matrix[-1]","kind":"int"}]})";
+    const char* doc = R"([
+        {"id":1,"address":{"city":"Paris","zip":75001,"extra":{"deep":true}},"matrix":[10,20,30]},
+        {"id":2,"address":42,"matrix":[]},
+        {"id":3}])";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc); // strict JSON through yeptris_parse (the DOM leg)
+
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(yeptris_plan_result_rows(r), 3u);
+        const int64_t* ids = yeptris_plan_result_ints(r, 0);
+        EXPECT_EQ(ids[0], 1);
+        EXPECT_EQ(ids[1], 2);
+        EXPECT_EQ(ids[2], 3);
+        if (leg == 0) {
+            EXPECT_EQ(tape_str_at(tape.t, r, 1, 0), "Paris");
+        } else {
+            EXPECT_EQ(dom_str_at(r, 1, 0), "Paris");
+        }
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 1)[0], 0);
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 1)[1], 1); // scalar at an intermediate
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 1)[2], 1); // missing intermediate
+        EXPECT_EQ(yeptris_plan_result_ints(r, 2)[0], 75001);
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 2)[1], 1);
+        EXPECT_EQ(yeptris_plan_result_ints(r, 3)[0], 10);
+        EXPECT_EQ(yeptris_plan_result_ints(r, 4)[0], 30);
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 4)[1], 1); // empty sequence index
+        yeptris_plan_result_free(r);
+    }
+    EXPECT_EQ(yeptris_plan_column_list(plan.p, 0), 0);
+    EXPECT_EQ(yeptris_plan_column_list(plan.p, 1), 0);
+    EXPECT_EQ(yeptris_plan_column_optional(plan.p, 1), 0);
+}
+
+TEST(PlanNested, ListColumnPathCollectsSequenceTapeAndDom) {
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"id","kind":"int"},
+        {"name":"skus","path":"items[].sku","kind":"str"}]})";
+    const char* doc = R"([
+        {"id":1,"items":[{"sku":"a"},{"sku":"b"},{"other":1},{"sku":"c"}]},
+        {"id":2,"items":[]},
+        {"id":3},
+        {"id":4,"items":{"sku":"x"}}])";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc);
+
+    EXPECT_EQ(yeptris_plan_column_list(plan.p, 0), 0);
+    EXPECT_EQ(yeptris_plan_column_list(plan.p, 1), 1);
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(yeptris_plan_result_rows(r), 4u);
+        const uint32_t* offs = yeptris_plan_result_seq_offs(r, 1);
+        const uint32_t* lens = yeptris_plan_result_seq_lens(r, 1);
+        ASSERT_NE(offs, nullptr);
+        ASSERT_NE(lens, nullptr);
+        EXPECT_EQ(yeptris_plan_result_seq_offs(r, 0), nullptr); // scalar col
+        EXPECT_EQ(offs[0], 0u);
+        EXPECT_EQ(lens[0], 3u);
+        EXPECT_EQ(lens[1], 0u);
+        EXPECT_EQ(lens[2], 0u);
+        EXPECT_EQ(lens[3], 0u);
+        const uint8_t* nulls = yeptris_plan_result_nulls(r, 1);
+        EXPECT_EQ(nulls[0], 0);
+        EXPECT_EQ(nulls[1], 0); // present empty sequence is not null
+        EXPECT_EQ(nulls[2], 1);
+        EXPECT_EQ(nulls[3], 1); // mapping is not a sequence
+        for (uint32_t i = 0; i < 3; i++) {
+            std::string s = leg == 0 ? tape_str_at(tape.t, r, 1, i) : dom_str_at(r, 1, i);
+            EXPECT_EQ(s, i == 0 ? "a" : i == 1 ? "b" : "c");
+        }
+        yeptris_plan_result_free(r);
+    }
+}
+
+TEST(PlanNested, ListColumnScalarAndNestedIteration) {
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"nums","path":"tags[]","kind":"int"},
+        {"name":"ids","path":"groups[].members[].id","kind":"int"}]})";
+    const char* doc = R"([
+        {"tags":[1,2,3],"groups":[{"members":[{"id":10},{"id":11}]},{"members":[{"id":12}]}]},
+        {"tags":["x",4],"groups":[]}])";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc);
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        const uint32_t* o0 = yeptris_plan_result_seq_offs(r, 0);
+        const uint32_t* l0 = yeptris_plan_result_seq_lens(r, 0);
+        EXPECT_EQ(l0[0], 3u);
+        EXPECT_EQ(l0[1], 1u); // the non-int element is skipped
+        const int64_t* n = yeptris_plan_result_ints(r, 0);
+        EXPECT_EQ(n[o0[0] + 0], 1);
+        EXPECT_EQ(n[o0[0] + 2], 3);
+        EXPECT_EQ(n[o0[1] + 0], 4);
+        const uint32_t* l1 = yeptris_plan_result_seq_lens(r, 1);
+        EXPECT_EQ(l1[0], 3u);
+        EXPECT_EQ(l1[1], 0u);
+        const int64_t* ids = yeptris_plan_result_ints(r, 1);
+        const uint32_t* o1 = yeptris_plan_result_seq_offs(r, 1);
+        EXPECT_EQ(ids[o1[0] + 0], 10);
+        EXPECT_EQ(ids[o1[0] + 2], 12);
+        yeptris_plan_result_free(r);
+    }
+}
+
+TEST(PlanNested, OptionalAndDefaultSlots) {
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"n","kind":"int","optional":true,"default":7},
+        {"name":"f","kind":"float","default":1.5},
+        {"name":"b","kind":"bool","default":true},
+        {"name":"raw","kind":"bytes","default":"dflt"},
+        {"name":"s","kind":"str"}]})";
+    const char* doc = R"([
+        {"n":1,"f":2.5,"b":false,"raw":"x","s":"ok"},
+        {"n":null},
+        {},
+        {"n":"bad","b":0}])";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc);
+    EXPECT_EQ(yeptris_plan_column_optional(plan.p, 0), 1);
+    EXPECT_EQ(yeptris_plan_column_optional(plan.p, 1), 0);
+    EXPECT_EQ(yeptris_plan_column_optional(plan.p, 99), -1);
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        const int64_t* n = yeptris_plan_result_ints(r, 0);
+        EXPECT_EQ(n[0], 1);
+        EXPECT_EQ(n[1], 7);                               // explicit null takes the default
+        EXPECT_EQ(n[2], 7);                               // missing takes the default
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 0)[3], 1); // mistyped stays null
+        const double* f = yeptris_plan_result_floats(r, 1);
+        EXPECT_DOUBLE_EQ(f[0], 2.5);
+        EXPECT_DOUBLE_EQ(f[1], 1.5);
+        EXPECT_DOUBLE_EQ(f[2], 1.5);
+        const int64_t* b = yeptris_plan_result_ints(r, 2);
+        EXPECT_EQ(b[0], 0);
+        EXPECT_EQ(b[1], 1);
+        EXPECT_EQ(b[2], 1);
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 2)[3], 1); // int 0 is not a bool
+        EXPECT_EQ(bytes_at(r, 3, 0), "x");
+        EXPECT_EQ(bytes_at(r, 3, 1), "dflt");
+        EXPECT_EQ(bytes_at(r, 3, 2), "dflt");
+        EXPECT_EQ(bytes_at(r, 3, 3), "dflt");
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 4)[2], 1);
+        yeptris_plan_result_free(r);
+    }
+}
+
+TEST(PlanNested, StringDefaultIsRefusedAndListDefaultIsRefused) {
+    const char* a = R"({"kind":"seq","children":[{"name":"s","kind":"str","default":"x"}]})";
+    const char* b =
+        R"({"kind":"seq","children":[{"name":"t","path":"tags[]","kind":"int","default":1}]})";
+    YeptrisStatus st = YEPTRIS_OK;
+    EXPECT_EQ(yeptris_plan_compile(a, strlen(a), &st), nullptr);
+    EXPECT_EQ(st, YEPTRIS_ERROR_ARG);
+    st = YEPTRIS_OK;
+    EXPECT_EQ(yeptris_plan_compile(b, strlen(b), &st), nullptr);
+    EXPECT_EQ(st, YEPTRIS_ERROR_ARG);
+}
+
+TEST(PlanNested, BytesLeafJsonEscapesAndYamlBinary) {
+    /* JSON: tape unescape and DOM content bytes agree */
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"id","kind":"int"},{"name":"raw","kind":"bytes"}]})";
+    PlanGuard plan;
+    plan.compile(spec);
+    const char* doc = R"([{"id":1,"raw":"he\nllo"},{"id":2,"raw":"aGVsbG8="},{"id":3,"raw":42}])";
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc);
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(yeptris_plan_result_kind(r, 1), YEP_PLAN_BYTES);
+        EXPECT_EQ(bytes_at(r, 1, 0), "he\nllo");
+        EXPECT_EQ(bytes_at(r, 1, 1), "aGVsbG8="); // a JSON string is literal bytes
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 1)[2], 1);
+        yeptris_plan_result_free(r);
+    }
+
+    /* YAML: !!binary is base64-decoded into the bytes lane */
+    DocGuard yaml;
+    yaml.parse("- id: 1\n  raw: !!binary \"aGVsbG8=\"\n- id: 2\n  raw: \"\\x41\\x42\"\n");
+    YeptrisStatus st = YEPTRIS_OK;
+    yeptris_plan_result* r = yeptris_document_plan_walk(yaml.d, plan.p, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(r, nullptr);
+    EXPECT_EQ(bytes_at(r, 1, 0), "hello");
+    EXPECT_EQ(bytes_at(r, 1, 1), "AB");
+    EXPECT_EQ(yeptris_plan_result_nulls(r, 1)[0], 0);
+    yeptris_plan_result_free(r);
+}
+
+TEST(PlanNested, DottedRootPathAndBracketSegments) {
+    const char* spec = R"({"kind":"seq","path":"a.b[]","children":[
+        {"name":"c","kind":"int"},{"name":"d","path":"x.y","kind":"str"}]})";
+    const char* doc = R"({"a":{"b":[{"c":1,"x":{"y":"p"}},{"c":2,"x":{"y":"q"}}]}})";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc);
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(yeptris_plan_result_rows(r), 2u);
+        EXPECT_EQ(yeptris_plan_result_ints(r, 0)[0], 1);
+        EXPECT_EQ(yeptris_plan_result_ints(r, 0)[1], 2);
+        if (leg == 0) {
+            EXPECT_EQ(tape_str_at(tape.t, r, 1, 1), "q");
+        } else {
+            EXPECT_EQ(dom_str_at(r, 1, 1), "q");
+        }
+        yeptris_plan_result_free(r);
+    }
+    YeptrisStatus st = YEPTRIS_OK;
+    yeptris_plan* p2 = yeptris_plan_compile(
+        R"({"kind":"seq","path":["a","b[]"],"children":[{"name":"c","kind":"int"}]})",
+        strlen(R"({"kind":"seq","path":["a","b[]"],"children":[{"name":"c","kind":"int"}]})"), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(p2, nullptr);
+    yeptris_plan_result* r2 = yeptris_tape_plan_walk(&tape.t, p2, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(r2, nullptr);
+    EXPECT_EQ(yeptris_plan_result_rows(r2), 2u);
+    yeptris_plan_result_free(r2);
+    yeptris_plan_free(p2);
+}
+
+TEST(PlanNested, MapRootNestedPathAndBracketIndexRoot) {
+    const char* spec = R"({"kind":"map","path":"db.rows","children":[
+        {"name":"host","path":"net.host","kind":"str"}]})";
+    const char* doc = R"({"db":{"rows":{"a":{"net":{"host":"h1"}},"b":{"net":{"host":"h2"}}}}})";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc);
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(yeptris_plan_result_rows(r), 2u);
+        std::string a = leg == 0 ? tape_str_at(tape.t, r, 0, 0) : dom_str_at(r, 0, 0);
+        EXPECT_EQ(a, "h1");
+        yeptris_plan_result_free(r);
+    }
+    const char* spec2 = R"({"kind":"seq","path":"docs[1].rows","children":[
+        {"name":"v","kind":"int"}]})";
+    YeptrisStatus st = YEPTRIS_OK;
+    yeptris_plan* p2 = yeptris_plan_compile(spec2, strlen(spec2), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(p2, nullptr);
+    TapeGuard t2;
+    t2.parse(R"({"docs":[{"rows":[{"v":0}]},{"rows":[{"v":9},{"v":10}]}]})");
+    yeptris_plan_result* r2 = yeptris_tape_plan_walk(&t2.t, p2, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(r2, nullptr);
+    EXPECT_EQ(yeptris_plan_result_rows(r2), 2u);
+    EXPECT_EQ(yeptris_plan_result_ints(r2, 0)[0], 9);
+    yeptris_plan_result_free(r2);
+    yeptris_plan_free(p2);
+}
+
+TEST(PlanNested, ListColumnCrossesSingleRecordMap) {
+    /* the map single-record form with a list leaf */
+    const char* spec = R"({"kind":"map","path":"cfg","children":[
+        {"name":"tags","path":"tags[]","kind":"str"},{"name":"name","kind":"str"}]})";
+    const char* doc = R"({"cfg":{"name":"n","tags":["x","y"]}})";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    DocGuard jdoc;
+    jdoc.parse(doc);
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(yeptris_plan_result_rows(r), 1u);
+        EXPECT_EQ(yeptris_plan_result_seq_lens(r, 0)[0], 2u);
+        std::string a = leg == 0 ? tape_str_at(tape.t, r, 0, 1) : dom_str_at(r, 0, 1);
+        EXPECT_EQ(a, "y");
+        yeptris_plan_result_free(r);
+    }
+}

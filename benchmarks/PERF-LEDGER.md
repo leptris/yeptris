@@ -6556,3 +6556,24 @@ the band (20%). The baseline is `benchmarks/trend-baseline.json`
 pull, recorder, emit, json emit). A new lane without a baseline is
 reported but not failed; the baseline is updated only for a reviewed,
 intentional trade, never to silence a regression.
+## 2026-12-29 — the plan projection referee (#1947): select 2 of 12 wide-record columns over the tape vs full materialization
+
+### Shape
+`benchmarks/plan/bench_plan.cpp` (NEW): 5,000 records × 12 scalar fields
+(~1 MB JSON array), select `{id,email}` over `yeptris_parse_json_tape` +
+`yeptris_tape_plan_walk` vs full materialization (`yeptris_parse_json`
+eager DOM + the 12-column `yeptris_document_plan_walk`). Interleaved
+alternating pairs, 8 iterations a lane; ratio = select/full; verdict =
+median of per-pair ratios.
+
+### Measured (Release, shared box, 16 pairs x 8 iters x 5,000 records)
+- select/full median **0.219** [min 0.003, max 0.395] (select_ms 53.4 /
+  full_ms 290.9); one earlier 24-pair run read median 0.077.
+- verdict: projection beats full materialization; the wide-row select
+  never materializes the unselected 10 fields (the plan walks only the
+  compiled paths per row).
+
+### Verdict
+KEPT. The plan face stays zero-copy over the tape for scalar columns
+and adds no per-row allocation; bytes lanes own one growable buffer per
+column.
