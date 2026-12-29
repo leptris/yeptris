@@ -79,6 +79,10 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.republish_version != '')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -103,6 +107,13 @@ jobs:
           fi
           YEPTRIS_ENGINE_SRC="$GITHUB_WORKSPACE" scripts/build-native-asset.sh "$V" https://github.com/leptris/yeptris-ruby "$RUNNER_TEMP/native-asset"
 
+      # SOTA T5 (#1956): SLSA build-provenance attestation for the
+      # native asset (signed via Sigstore / the OIDC token)
+      - name: Attest the native asset (SLSA build provenance)
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/native-asset/yeptris-native-*.tar.gz
+
       - name: Tag and publish the GitHub Release
         run: |
           V="${{ inputs.republish_version }}"
@@ -125,7 +136,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      - name: Upload the native asset
+      # SOTA T5 (#1956): an SPDX SBOM per release and an SBOM
+      # attestation bound to the same native-asset subject
+      - name: Generate the SBOM (SPDX)
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: ${{ runner.temp }}/yeptris-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          github-token: ${{ github.token }}
+
+      - name: Attest the SBOM
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ runner.temp }}/native-asset/yeptris-native-*.tar.gz
+          sbom-path: ${{ runner.temp }}/yeptris-sbom.spdx.json
+
+      - name: Upload the native asset and SBOM
         run: |
           V="${{ inputs.republish_version }}"
           if [ -z "$V" ]; then
@@ -133,6 +162,7 @@ jobs:
             V="${V#release/v}"
           fi
           gh release upload "v$V" "$RUNNER_TEMP/native-asset"/yeptris-native-*.tar.gz --clobber
+          gh release upload "v$V" "$RUNNER_TEMP/yeptris-sbom.spdx.json" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
 

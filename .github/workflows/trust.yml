@@ -1,0 +1,53 @@
+name: Trust Gates
+
+# SOTA T5 trust infra (issue #1956): the libabigail append-only ABI
+# gate and the reproducible native-bundle proof. The logic lives in
+# versioned scripts; the steps stay one-liners.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  abi-gate:
+    name: abidiff ABI gate (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code (tags + full history for the base ref)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libabigail-tools binutils
+
+      - name: Selftest — the gate fails a seeded ABI break
+        run: scripts/abi-gate.sh --selftest
+
+      - name: Gate the shared library against the latest release tag
+        run: scripts/abi-gate.sh
+
+  repro-bundle:
+    name: Reproducible native bundle proof (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build ruby ruby-dev gzip tar
+
+      - name: Rebuild from source twice and compare byte-for-byte
+        run: scripts/repro-native-bundle.sh
