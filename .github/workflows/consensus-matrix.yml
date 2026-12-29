@@ -1,0 +1,57 @@
+name: Consensus Matrix
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1" # weekly, Monday 04:00 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: consensus-matrix
+  cancel-in-progress: true
+
+jobs:
+  consensus:
+    name: Consensus matrix (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build ruby python3 python3-venv nodejs npm
+
+      - name: Fetch corpora
+        run: scripts/fetch-corpora.sh
+
+      - name: Build yeptris static library
+        run: cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DYEPTRIS_BUILD_CLI=OFF && cmake --build build --target yeptris_static
+
+      - name: Build consensus reference implementations
+        run: scripts/consensus-matrix-deps.sh
+
+      - name: Run consensus matrix
+        env:
+          CONSENSUS_LIBYAML_ROOT: deps/consensus/libyaml
+          CONSENSUS_LIBFYAML_ROOT: deps/consensus/libfyaml
+          CONSENSUS_PYTHON: deps/consensus/venv/bin/python
+          CONSENSUS_JSYAML: deps/consensus/node/node_modules/js-yaml
+        run: scripts/consensus-matrix.sh
+
+      - name: Write summary
+        if: always()
+        run: cat build/consensus-matrix/consensus-matrix.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload consensus matrix artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consensus-matrix
+          path: |
+            build/consensus-matrix/consensus-matrix.md
+            build/consensus-matrix/consensus-matrix.tsv
+          if-no-files-found: warn
