@@ -76,6 +76,7 @@ add_executable(test_unit
     unit/test_cbor.cpp
     unit/test_cbor_marshal.cpp
     unit/test_msgpack.cpp
+    unit/test_toml.cpp
 )
 target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"
@@ -558,6 +559,21 @@ add_test(
     COMMAND json_events_suite
             ${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-test-suite/test_parsing
 )
+
+# the TOML 1.0.0 parse face over BurntSushi's toml-test corpus (#1950):
+# verdict parity on every listed vector, value parity against the
+# sibling tagged-JSON expectation, and 1-based diagnostics on rejects;
+# the corpus is fetched on demand, so an absent one skips (77)
+add_executable(toml_suite flow/toml_suite.c)
+target_link_libraries(toml_suite PRIVATE yeptris_static)
+target_include_directories(toml_suite PRIVATE ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_SOURCE_DIR}/src/yeptris)
+yeptris_set_warnings(toml_suite)
+add_test(
+    NAME toml-suite
+    COMMAND toml_suite ${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/toml-test/tests
+)
+set_tests_properties(toml-suite PROPERTIES SKIP_RETURN_CODE 77)
 
 # ---- emitter differential vs libyaml's own emission (TODO.impl/17B) ---
 add_executable(test_emit_diff port/libyaml/emit_diff.c)
