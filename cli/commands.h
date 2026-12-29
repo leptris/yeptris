@@ -12,9 +12,9 @@
 #include <stddef.h>
 
 typedef struct yeptris_command {
-    const char* name;   /* invoked as: yeptris <name> [args] */
-    const char* usage;  /* argument summary shown in the command listing */
-    const char* help;   /* one-line description */
+    const char* name;  /* invoked as: yeptris <name> [args] */
+    const char* usage; /* argument summary shown in the command listing */
+    const char* help;  /* one-line description */
     /* Runs the command. argv[0] is the command name; returns the process
      * exit code (0 success, 1 error/usage — the CLI-wide contract). */
     int (*run)(int argc, char** argv);
@@ -26,5 +26,6 @@ extern const size_t yeptris_command_count;
 
 /* Command entry points (one per file in commands/). */
 int yeptris_cmd_version(int argc, char** argv);
+int yeptris_cmd_query(int argc, char** argv);
 
 #endif /* YEPTRIS_CLI_COMMANDS_H */

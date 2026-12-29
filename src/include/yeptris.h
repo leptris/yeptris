@@ -15,6 +15,7 @@
 #include <yeptris/cbor.h>
 #endif
 #include <yeptris/events.h>
+#include <yeptris/jmespath.h>
 #include <yeptris/parse.h>
 #include <yeptris/resolve.h>
 #include <yeptris/types.h>

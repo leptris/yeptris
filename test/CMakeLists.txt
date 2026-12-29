@@ -72,6 +72,7 @@ add_executable(test_unit
     unit/test_plan.cpp
     unit/test_json_pointer.cpp
     unit/test_json_patch.cpp
+    unit/test_jmespath.cpp
     unit/test_cbor.cpp
     unit/test_cbor_marshal.cpp
 )
@@ -79,7 +80,8 @@ target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"
     TEST_FUZZ_PARSE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse"
     TEST_JSONSCHEMA_OUTPUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/output"
-    TEST_JSON_PATCH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-patch-tests")
+    TEST_JSON_PATCH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-patch-tests"
+    TEST_JMESPATH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/jmespath-test")
 
 find_package(Threads REQUIRED)
 target_link_libraries(test_unit PRIVATE yeptris_static Threads::Threads

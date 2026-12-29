@@ -77,7 +77,7 @@ jobs:
         run: |
           BIN="./build/cli/yeptris"
           if [ "$RUNNER_OS" = "Windows" ]; then BIN="./build/bin/Release/yeptris"; fi
-          "$BIN" version
+          scripts/cli-smoke.sh "$BIN"
 
   test-library-riscv64:
     # The emulated leg (leptris/leptris-py#346 pattern): riscv64 has no
@@ -113,5 +113,5 @@ jobs:
             cmake --build build
             scripts/fetch-corpora.sh
             ctest --test-dir build --output-on-failure
-            ./build/cli/yeptris version
+            scripts/cli-smoke.sh ./build/cli/yeptris
           '
