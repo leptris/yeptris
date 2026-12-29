@@ -1,6 +1,8 @@
 name: Benchmark
 
 on:
+  schedule:
+    - cron: "0 4 * * *"
   push:
     branches: [main]
     paths-ignore:
@@ -111,3 +113,67 @@ jobs:
           name: benchmark-results-${{ matrix.os }}
           path: benchmarks/results/
           if-no-files-found: warn
+
+  # SOTA D2 (#1957): the energy-per-parse axis (macOS
+  # proc_pid_rusage ri_energy_nj; Linux RAPL powercap where readable).
+  energy:
+    name: Energy per parse (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja
+      - name: Configure
+        run: cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DYEPTRIS_BUILD_BENCHMARKS=ON -DBUILD_TESTING=OFF -DYEPTRIS_BUILD_CLI=OFF
+      - name: Build the energy harness
+        run: cmake --build build --target bench_energy
+      - name: Run the energy harness
+        run: ./build/benchmarks/bench_energy benchmarks/energy-results-${{ matrix.os }}.md
+      - name: Write summary
+        run: cat benchmarks/energy-results-${{ matrix.os }}.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload energy results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: energy-results-${{ matrix.os }}
+          path: benchmarks/energy-results-${{ matrix.os }}.md
+          if-no-files-found: warn
+
+  # SOTA D2 (#1957): the scheduled trend gate — compares the fresh
+  # matrix ratios against the committed baseline and fails outside the
+  # band (scripts/bench-trend.py).
+  trend:
+    name: Benchmark trend gate (ubuntu)
+    needs: benchmark
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Download the ubuntu benchmark results
+        uses: actions/download-artifact@v4
+        with:
+          name: benchmark-results-ubuntu-latest
+          path: results
+      - name: Run the trend gate against the committed baseline
+        run: python3 scripts/bench-trend.py --current results/bench-matrix.json --baseline benchmarks/trend-baseline.json --report trend-report.md
+      - name: Write summary
+        if: always()
+        run: cat trend-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the trend report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-trend-report
+          path: trend-report.md
