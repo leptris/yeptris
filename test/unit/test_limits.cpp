@@ -6,10 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
 #include <yeptris.h>
+#include <yeptris/json.h>
 #include <yeptris/marshal.h>
 #include <yeptris/parse.h>
 
@@ -304,5 +306,202 @@ TEST(MemGuard, NormalDocumentsUnaffected) {
         YeptrisDocument doc = yeptris_parse("", 0, &st);
         EXPECT_EQ(doc, nullptr);
         EXPECT_EQ(st, YEPTRIS_OK);
+    }
+}
+
+/* ---- alias-expansion / billion-laughs caps (#1955) ----
+ *
+ * YAML anchors and aliases are REFERENCED, never expanded: the DOM
+ * stores one node per anchor definition and alias nodes point at the
+ * target, so a billion-laughs document costs O(input) nodes and bytes.
+ * Merge keys (`<<`) are grammar-level tags, not resolved at parse
+ * time, so a merge bomb is equally linear. These pins hold the caps:
+ * the bounded-parse node cap (len + 1024) and the emit projections
+ * (YAML re-emits aliases; JSON writes null, never dereferences). */
+
+TEST(Limits, AliasBillionLaughsStaysLinear) {
+    /* 9^5 * 9 leaves logically; ~240 input bytes */
+    std::string y =
+        "a: &a [\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\"]\n";
+    for (int level = 1; level <= 5; level++) {
+        char name = (char)('a' + level);
+        char prev = (char)('a' + level - 1);
+        y += std::string(1, name) + ": &" + name + " [";
+        for (int i = 0; i < 9; i++) {
+            if (i) {
+                y += ",";
+            }
+            y += "*";
+            y += prev;
+        }
+        y += "]\n";
+    }
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(y.data(), y.size(), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(yeptris_document_count(doc), 1u);
+    YeptrisNode root = yeptris_document_root(doc, 0);
+    ASSERT_EQ(yeptris_node_map_count(root), 6u);
+
+    /* level f is a 9-entry sequence of ALIAS nodes, not expanded trees */
+    YeptrisNode f = yeptris_node_map_get(root, "f", 1);
+    ASSERT_NE(f, nullptr);
+    ASSERT_EQ(yeptris_node_kind(f), YEPTRIS_NODE_SEQUENCE);
+    EXPECT_EQ(yeptris_node_seq_count(f), 9u);
+    YeptrisNode alias = yeptris_node_seq_at(f, 0);
+    ASSERT_NE(alias, nullptr);
+    EXPECT_EQ(yeptris_node_kind(alias), YEPTRIS_NODE_ALIAS);
+    YeptrisNode target = yeptris_node_alias_target(alias);
+    ASSERT_NE(target, nullptr);
+    EXPECT_EQ(yeptris_node_kind(target), YEPTRIS_NODE_SEQUENCE);
+    EXPECT_EQ(yeptris_node_seq_count(target), 9u);
+
+    /* YAML emit keeps the alias spelling (no expansion); the JSON
+     * projection writes null and never dereferences */
+    size_t ylen = 0;
+    char* yout = yeptris_serialize(doc, &ylen);
+    ASSERT_NE(yout, nullptr);
+    EXPECT_LT(ylen, y.size() * 2 + 64);
+    EXPECT_NE(std::string(yout, ylen).find("*e"), std::string::npos);
+    free(yout);
+    size_t jlen = 0;
+    char* jout = yeptris_serialize_json(doc, &jlen);
+    ASSERT_NE(jout, nullptr);
+    EXPECT_LT(jlen, y.size() * 4 + 256);
+    free(jout);
+
+    /* Ruby Marshal keeps alias identity as object links: bounded */
+    char* out = nullptr;
+    size_t olen = 0;
+    YeptrisStatus ms = yeptris_marshal(y.data(), y.size(), YEPTRIS_SCHEMA_12_CORE,
+                                       YEPTRIS_MARSHAL_ALL_DOCS, &out, &olen);
+    EXPECT_TRUE(ms == YEPTRIS_OK || ms == YEPTRIS_ERROR_UNSUPPORTED);
+    if (ms == YEPTRIS_OK) {
+        EXPECT_LT(olen, y.size() * 8 + 1024);
+    }
+    yeptris_marshal_free(out);
+    yeptris_document_free(doc);
+}
+
+TEST(Limits, MergeKeyAliasBombStaysLinear) {
+    std::string y = "base: &b {k: v}\n";
+    const int n = 2000;
+    for (int i = 0; i < n; i++) {
+        y += "m" + std::to_string(i) + ":\n  <<: *b\n  x: 1\n";
+    }
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(y.data(), y.size(), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_document_root(doc, 0);
+    ASSERT_EQ(yeptris_node_map_count(root), (size_t)n + 1);
+
+    /* merges are not applied at parse time: each map keeps its own two
+     * pairs (the `<<` alias and x) — 2000 x base would be 6000+ nodes */
+    YeptrisNode m0 = yeptris_node_map_get(root, "m0", 2);
+    ASSERT_NE(m0, nullptr);
+    EXPECT_EQ(yeptris_node_kind(m0), YEPTRIS_NODE_MAPPING);
+    EXPECT_EQ(yeptris_node_map_count(m0), 2u);
+    YeptrisNode merge = yeptris_node_map_get(m0, "<<", 2);
+    ASSERT_NE(merge, nullptr);
+    EXPECT_EQ(yeptris_node_kind(merge), YEPTRIS_NODE_ALIAS);
+
+    size_t len = 0;
+    char* yout = yeptris_serialize(doc, &len);
+    ASSERT_NE(yout, nullptr);
+    EXPECT_LT(len, y.size() * 2 + 64);
+    free(yout);
+    char* jout = yeptris_serialize_json(doc, &len);
+    ASSERT_NE(jout, nullptr);
+    EXPECT_LT(len, y.size() * 4 + 256);
+    free(jout);
+
+    /* merge keys are not expressible in Ruby Marshal: UNSUPPORTED is
+     * the documented decline, never an expansion */
+    char* out = nullptr;
+    size_t olen = 0;
+    YeptrisStatus ms = yeptris_marshal(y.data(), y.size(), YEPTRIS_SCHEMA_12_CORE,
+                                       YEPTRIS_MARSHAL_ALL_DOCS, &out, &olen);
+    EXPECT_EQ(ms, YEPTRIS_ERROR_UNSUPPORTED);
+    yeptris_marshal_free(out);
+    yeptris_document_free(doc);
+}
+
+TEST(Limits, MergeChainAnchorsStayLinear) {
+    std::string y = "m0: &m0 {k: 0}\n";
+    const int n = 200;
+    for (int i = 1; i <= n; i++) {
+        y += "m" + std::to_string(i) + ": &m" + std::to_string(i) + " {<<: *m" +
+             std::to_string(i - 1) + "}\n";
+    }
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse(y.data(), y.size(), &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    YeptrisNode root = yeptris_document_root(doc, 0);
+    ASSERT_EQ(yeptris_node_map_count(root), (size_t)n + 1);
+    YeptrisNode last = yeptris_node_map_get(root, "m200", 4);
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(yeptris_node_kind(last), YEPTRIS_NODE_MAPPING);
+    EXPECT_EQ(yeptris_node_map_count(last), 1u);
+
+    size_t len = 0;
+    char* yout = yeptris_serialize(doc, &len);
+    ASSERT_NE(yout, nullptr);
+    EXPECT_LT(len, y.size() * 2 + 64);
+    free(yout);
+    char* jout = yeptris_serialize_json(doc, &len);
+    ASSERT_NE(jout, nullptr);
+    EXPECT_LT(len, y.size() * 4 + 256);
+    free(jout);
+    yeptris_document_free(doc);
+}
+
+TEST(Limits, AliasCycleDoesNotExpandOrLoop) {
+    struct Case {
+        const char* yaml;
+        YeptrisNodeKind kind;
+    } cases[] = {
+        {"a: &a [*a]\n", YEPTRIS_NODE_SEQUENCE},
+        {"a: &a {self: *a}\n", YEPTRIS_NODE_MAPPING},
+    };
+    for (const auto& c : cases) {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument doc = yeptris_parse(c.yaml, strlen(c.yaml), &st);
+        ASSERT_EQ(st, YEPTRIS_OK) << c.yaml;
+        ASSERT_NE(doc, nullptr);
+        YeptrisNode root = yeptris_document_root(doc, 0);
+        YeptrisNode a = yeptris_node_map_get(root, "a", 1);
+        ASSERT_NE(a, nullptr);
+        ASSERT_EQ(yeptris_node_kind(a), c.kind);
+        YeptrisNode alias = (c.kind == YEPTRIS_NODE_SEQUENCE) ? yeptris_node_seq_at(a, 0)
+                                                              : yeptris_node_map_get(a, "self", 4);
+        ASSERT_NE(alias, nullptr);
+        ASSERT_EQ(yeptris_node_kind(alias), YEPTRIS_NODE_ALIAS);
+        YeptrisNode target = yeptris_node_alias_target(alias);
+        ASSERT_NE(target, nullptr);
+        EXPECT_EQ(yeptris_node_kind(target), c.kind);
+
+        size_t len = 0;
+        char* yout = yeptris_serialize(doc, &len);
+        ASSERT_NE(yout, nullptr);
+        EXPECT_LT(len, strlen(c.yaml) * 4 + 64);
+        free(yout);
+        char* jout = yeptris_serialize_json(doc, &len);
+        ASSERT_NE(jout, nullptr);
+        EXPECT_LT(len, strlen(c.yaml) * 8 + 128);
+        free(jout);
+
+        char* out = nullptr;
+        size_t olen = 0;
+        YeptrisStatus ms = yeptris_marshal(c.yaml, strlen(c.yaml), YEPTRIS_SCHEMA_12_CORE,
+                                           YEPTRIS_MARSHAL_ALL_DOCS, &out, &olen);
+        EXPECT_TRUE(ms == YEPTRIS_OK || ms == YEPTRIS_ERROR_UNSUPPORTED);
+        if (ms == YEPTRIS_OK) {
+            EXPECT_LT(olen, strlen(c.yaml) * 16 + 256);
+        }
+        yeptris_marshal_free(out);
+        yeptris_document_free(doc);
     }
 }

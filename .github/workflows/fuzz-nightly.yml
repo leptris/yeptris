@@ -1533,6 +1533,33 @@ jobs:
             timeout-*
           if-no-files-found: ignore
 
+  msan:
+    name: MemorySanitizer parse/emit/events (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang
+
+      # the logic lives in the versioned script (workflow law): configure
+      # with -DYEPTRIS_ENABLE_MSAN=ON, build fuzz_parse_lf /
+      # fuzz_roundtrip_lf / fuzz_feed_lf, run each bounded over the seeds
+      - name: MSan harnesses
+        run: scripts/run-msan-nightly.sh build-msan 60
+
+      - name: Retain crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msan-crashers
+          path: |
+            crash-*
+            leak-*
+            timeout-*
+          if-no-files-found: ignore
+
   valgrind:
     name: Valgrind memcheck (ubuntu)
     runs-on: ubuntu-latest
