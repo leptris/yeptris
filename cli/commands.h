@@ -34,5 +34,6 @@ int yeptris_cmd_query(int argc, char** argv);
 int yeptris_cmd_convert(int argc, char** argv);
 int yeptris_cmd_validate(int argc, char** argv);
 int yeptris_cmd_fmt(int argc, char** argv);
+int yeptris_cmd_jsonpath(int argc, char** argv);
 
 #endif /* YEPTRIS_CLI_COMMANDS_H */

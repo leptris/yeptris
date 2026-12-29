@@ -7,6 +7,7 @@ int yeptris_cmd_query(int argc, char** argv);
 int yeptris_cmd_convert(int argc, char** argv);
 int yeptris_cmd_validate(int argc, char** argv);
 int yeptris_cmd_fmt(int argc, char** argv);
+int yeptris_cmd_jsonpath(int argc, char** argv);
 
 const yeptris_command yeptris_command_table[] = {
     {"version", "yeptris version", "Print the library and CLI version.", yeptris_cmd_version},
@@ -21,6 +22,9 @@ const yeptris_command yeptris_command_table[] = {
     {"fmt", "yeptris fmt [--width N] [--canonical] [file]",
      "Re-emit a YAML or JSON document in its own format (exit 0 ok, 1 error, 2 usage).",
      yeptris_cmd_fmt},
+    {"jsonpath", "yeptris jsonpath <query> [file]",
+     "Evaluate an RFC 9535 JSONPath query over a JSON or YAML file (or stdin).",
+     yeptris_cmd_jsonpath},
 };
 
 const size_t yeptris_command_count =
