@@ -47,12 +47,15 @@ echo "::endgroup::"
 
 echo "::group::Pack"
 # The org native-layer contract (yeptris-ruby#409/#416) emits DOT-FREE
-# per-minor bundles: native_<major>_<minor>.<ext> where ext is the
-# platform DLEXT (.so on linux, .bundle on mac). Match those first;
-# the legacy unversioned names stay as the fallback for older
-# lockstep tags.
+# per-minor bundles: <major>_<minor>.<ext> where ext is the platform
+# DLEXT (.so on linux, .bundle on mac). yeptris-ruby's gem-namespaced
+# bundles are yeptris_native_<major>_<minor>.<ext> (the Init_yeptris_
+# native_<minor> symbol cannot collide with leptris's Init_native_<minor>
+# under RTLD_GLOBAL), so match those names first; the older
+# native_<major>_<minor> and legacy unversioned names stay as the
+# fallback for older lockstep tags.
 ARTIFACT=""
-for f in native_*.so native_*.bundle native.so native.bundle; do
+for f in yeptris_native_*.so yeptris_native_*.bundle native_*.so native_*.bundle native.so native.bundle; do
   [ -f "$f" ] && ARTIFACT="$f" && break
 done
 if [ -z "$ARTIFACT" ]; then
