@@ -427,31 +427,36 @@ static void yep_avx512_line_facts(const char* s, size_t len, size_t pos, yep_lin
         }
     }
     uint32_t stop_set = 0;
-    if (!have_end || !have_indent || !have_stop) {
+    if (!have_end) {
+        /* only the line that continues past the vector chunks sweeps the
+         * scalar tail — when the break is already settled the cursor sits
+         * past the line and the scalar call would read the NEXT line */
         yep_line_facts t;
         yep_text_line_facts_scalar(s, len, i, &t);
-        if (!have_end) {
-            end = t.end;
-        }
+        end = t.end;
         if (!have_indent) {
             indent = t.indent;
         }
         if (!have_stop) {
-            if (have_end) {
-                stop = end;
-                stop_set = 0;
-            } else {
-                stop = t.stop;
-                stop_set = t.stop_set;
-            }
-        }
-        if (!have_stop2) {
-            if (!have_end && (t.flags & YEP_FACTS_STOP2)) {
+            stop = t.stop;
+            stop_set = t.stop_set;
+            if (!have_stop2 && (t.flags & YEP_FACTS_STOP2)) {
                 stop2 = t.stop2;
                 have_stop2 = 1;
             }
+        } else if (!have_stop2 && t.stop_set) {
+            /* the vector stop came first: the tail's FIRST stop is stop2
+             * (t.stop2 would skip it) */
+            stop2 = t.stop;
+            have_stop2 = 1;
         }
         has_high |= (t.flags & YEP_FACTS_HIGH) != 0;
+    } else if (!have_stop) {
+        stop = end; /* end settled: no stop existed before it */
+        stop_set = 0;
+        if (!have_indent) {
+            indent = end;
+        }
     }
     if (!have_stop2) {
         stop2 = end; /* no second stop before the break */

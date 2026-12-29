@@ -972,6 +972,24 @@ TEST(SimdText, EveryRunnableSlotMatchesScalar) {
         }
         corpus.push_back(b);
     }
+    /* #1986 parity shapes: a >128-byte line whose second stop sits in the
+     * final <16/32-byte tail (the vector chunks found the first stop, the
+     * tail carries stop2), and a stop-less >128-byte ASCII line followed
+     * by a non-ASCII line (a settled break must not sweep the next line's
+     * bytes into YEP_FACTS_HIGH). */
+    {
+        std::string tail_stop(143, 'x');
+        tail_stop[3] = ':';
+        tail_stop[140] = ':';
+        tail_stop[142] = '\n';
+        corpus.push_back(tail_stop);
+        std::string ascii_then_wide(150, 'a');
+        ascii_then_wide += '\n';
+        for (int i = 0; i < 6; i++) {
+            ascii_then_wide += "caf\xC3\xA9 line\n";
+        }
+        corpus.push_back(ascii_then_wide);
+    }
 
     for (const yep_text_kernels* k : slots) {
         for (const std::string& b : corpus) {
@@ -1018,15 +1036,12 @@ TEST(SimdText, EveryRunnableSlotMatchesScalar) {
                 yep_line_facts la, lb;
                 k->line_facts(d, n, pos, &la);
                 ref->line_facts(d, n, pos, &lb);
-                /* the LineFacts contract: end/indent/stop/stop_set (the
-                 * stop2/flags fields are outside the cross-slot field
-                 * set the suite pins — the scalar capped walk's stop2
-                 * extraction and the vector tail merge predate this
-                 * slot and are tracked separately) */
                 EXPECT_EQ(la.end, lb.end) << "line_facts len=" << n << " pos=" << pos;
                 EXPECT_EQ(la.indent, lb.indent) << "line_facts len=" << n << " pos=" << pos;
                 EXPECT_EQ(la.stop, lb.stop) << "line_facts len=" << n << " pos=" << pos;
                 EXPECT_EQ(la.stop_set, lb.stop_set) << "line_facts len=" << n << " pos=" << pos;
+                EXPECT_EQ(la.stop2, lb.stop2) << "line_facts len=" << n << " pos=" << pos;
+                EXPECT_EQ(la.flags, lb.flags) << "line_facts len=" << n << " pos=" << pos;
             }
             for (size_t L = 0; L <= 32 && L <= n; L++) {
                 EXPECT_TRUE(chunk_masks_eq(k->json_chunk(d, L), ref->json_chunk(d, L)))
