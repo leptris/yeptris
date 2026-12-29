@@ -14071,3 +14071,26 @@ add_test(
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
     yeptris_set_warnings(gen_emitter_golden)
 endif()
+
+# ---- grammar-derived differential generator (issue #1980) ------------
+# grammar-gen-selftest proves the generator is deterministic from a seed,
+# seed-sensitive, and covers every production x context cell; the
+# grammar-diff leg feeds the generated corpus through the fuzz_diff DIFFER
+# invariant (only where a libyaml checkout built fuzz_diff + yepdiff).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME grammar-gen-selftest
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/scripts/gen-grammar-corpus.py --selftest
+    )
+endif()
+if(Python3_Interpreter_FOUND AND YEPTRIS_LIBYAML_ROOT)
+    add_test(
+        NAME grammar-diff
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/scripts/run-grammar-diff.py
+                --build ${CMAKE_BINARY_DIR}
+                --out ${CMAKE_CURRENT_BINARY_DIR}/grammar-out
+    )
+endif()

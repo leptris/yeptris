@@ -1,0 +1,63 @@
+name: Grammar Differential
+
+# The YAML 1.2 grammar-derived differential leg (issue #1980): a
+# deterministic, seedable corpus composed from the grammar's productions
+# across the production x context matrix, fed through the fuzz_diff
+# DIFFER invariant (yeptris vs libyaml agree or both reject, with the
+# comparator arms and divergence ledger carrying the documented
+# deviations). The logic lives in scripts/run-grammar-nightly.sh; the
+# per-cell hit-count ledger and verdict report are published as the
+# grammar-coverage artifact.
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "generator seed (default 1980)"
+        required: false
+        default: "1980"
+      count:
+        description: "inputs to emit (0 = one per matrix cell, full coverage)"
+        required: false
+        default: "0"
+      minutes:
+        description: "wall-clock budget in minutes"
+        required: false
+        default: "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grammar-diff
+  cancel-in-progress: true
+
+jobs:
+  grammar:
+    name: Grammar-derived differential (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - name: Grammar differential
+        run: scripts/run-grammar-nightly.sh "${{ github.event.inputs.seed || '1980' }}" "${{ github.event.inputs.count || '0' }}" "$(( ${{ github.event.inputs.minutes || '15' }} * 60 ))"
+
+      - name: Publish grammar coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: grammar-coverage
+          path: |
+            grammar-out/report.json
+            grammar-out/report.md
+            grammar-out/manifest.json
+            grammar-out/failures
+          if-no-files-found: warn
