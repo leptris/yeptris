@@ -6500,3 +6500,59 @@ KEPT. JSON generation moves from 2.44x behind yyjson to ~1.9x on medium
 - the bounded clean probe `yep_scan_json_clean_bounded` (added 0.6.120)
   is no longer on this walk's path; it keeps its differential pin for any
   caller that does not own the producer invariant.
+
+## Energy-per-parse (issue #1957)
+
+Harness: `benchmarks/energy/bench_energy` (C++11, links `yeptris_static`;
+canonical `bench_matrix --quick` shapes, the same seeded generators).
+Each lane probes the corpus, calibrates a ~150 ms loop, and measures
+wall time plus the platform energy counter across the same loop:
+`us/parse`, `MB/s`, `uJ/parse`, `nJ/byte`.
+
+- **macOS**: `proc_pid_rusage(getpid(), RUSAGE_INFO_V6).ri_energy_nj`
+  — per-process energy in nanojoules, no privileges needed.
+- **Linux**: `/sys/class/powercap/intel-rapl:*/energy_uj` (RAPL package
+  domains, summed; requires a readable powercap node — hosted
+  virtualized runners usually expose none and the harness prints
+  `n/a`). The `energy` job in `bench.yml` runs the harness on
+  `ubuntu-latest` and `macos-latest` and uploads
+  `energy-results-<os>.md` artifacts nightly.
+
+### macOS arm64 (Darwin 23.1.0, Release+LTO, 2026-12-29)
+
+| shape | route | bytes | us/parse | MB/s | uJ/parse | nJ/byte |
+|---|---|---|---|---|---|---|
+| block-heavy | yaml DOM parse | 5013791 | 13689.9 | 366.2 | 41410.56 | 8.259 |
+| flow-json | yaml DOM parse | 2874226 | 10998.1 | 261.3 | 32912.80 | 11.451 |
+| flow-single | yaml DOM parse | 453577 | 1237.3 | 366.6 | 3488.07 | 7.690 |
+| json-doc | yaml DOM parse | 2794144 | 8968.3 | 311.6 | 22041.94 | 7.889 |
+| json-doc | json parse | 2794144 | 3994.3 | 699.5 | 10828.64 | 3.875 |
+| json-users | yaml DOM parse | 6164532 | 13242.5 | 465.5 | 37489.67 | 6.082 |
+| json-users | json parse | 6164532 | 5846.0 | 1054.5 | 18892.74 | 3.065 |
+| scalar-heavy | yaml DOM parse | 4056130 | 4021.4 | 1008.6 | 13098.09 | 3.229 |
+| anchor-heavy | yaml DOM parse | 1824536 | 12819.3 | 142.3 | 44835.76 | 24.574 |
+| deep-nesting | yaml DOM parse | 387140 | 351.0 | 1102.8 | 1234.58 | 3.189 |
+| wide-mapping | yaml DOM parse | 3677082 | 5098.1 | 721.3 | 19441.62 | 5.287 |
+
+### Linux x86_64 (RAPL)
+
+| shape | route | uJ/parse | nJ/byte |
+|---|---|---|---|
+| (published by the nightly `energy` job artifact `energy-results-ubuntu-latest`) | yaml DOM parse / json parse | RAPL `energy_uj` delta / parses | — |
+
+The Linux table is populated from the scheduled `bench.yml` `energy`
+job on a runner that exposes a readable RAPL powercap node; a
+virtualized runner without one emits the time columns with `n/a`
+energy rather than a fabricated number.
+
+## CI trend gate (issue #1957)
+
+`bench.yml` now has a nightly schedule (`04:00 UTC`) and a `trend` job:
+it downloads the fresh ubuntu `bench-matrix.json`, computes each lane's
+ratio against the same-run libyaml row (`scripts/bench-trend.py`), and
+fails the job when a lane falls below its baseline ratio by more than
+the band (20%). The baseline is `benchmarks/trend-baseline.json`
+(ubuntu-latest artifact run 52436968768 at v0.6.121; 42 lanes — DOM,
+pull, recorder, emit, json emit). A new lane without a baseline is
+reported but not failed; the baseline is updated only for a reviewed,
+intentional trade, never to silence a regression.

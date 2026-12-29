@@ -76,3 +76,12 @@ if(YEPTRIS_BENCH_LIBYAML_ROOT)
         message(FATAL_ERROR "YEPTRIS_BENCH_LIBYAML_ROOT has no build/libyaml.a — build it first")
     endif()
 endif()
+
+# the energy-per-parse axis (issue #1957): canonical shapes x platform
+# energy counters (macOS proc_pid_rusage / Linux RAPL), documented in
+# benchmarks/PERF-LEDGER.md
+add_executable(bench_energy energy/bench_energy.cpp)
+target_link_libraries(bench_energy PRIVATE yeptris_static)
+target_include_directories(bench_energy PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+target_compile_features(bench_energy PRIVATE cxx_std_11)
+yeptris_set_warnings(bench_energy)
