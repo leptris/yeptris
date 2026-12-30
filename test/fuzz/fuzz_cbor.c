@@ -9,6 +9,9 @@
  * - decode -> canonical encode -> decode -> canonical encode is
  *   byte-stable: the second encode equals the first (tree equality
  *   through canonical bytes — the 02 stability contract)
+ * - the diagnostic face (#1998): diag(x) renders for every accepted
+ *   item, parse(diag(x)) re-encodes to x's canonical form, and a
+ *   canonical input round-trips through diag/parse byte-for-byte
  * - the sequence walker over the same buffer never crashes
  * Memory safety lives under ASAN/valgrind nightlies (leaks here).
  */
@@ -67,6 +70,49 @@ static int probe_one(const uint8_t* data, size_t size) {
             free(enc2);
             __builtin_trap(); /* canonical byte instability */
         }
+        /* the diagnostic face (#1998): an accepted item renders,
+         * parse(diag(x)) re-encodes to x's canonical form, and a
+         * canonical input round-trips byte-for-byte */
+        size_t dlen = 0;
+        YeptrisStatus dst = YEPTRIS_OK;
+        char* dtxt = yeptris_cbor_diag(data, size, 0, &dlen, &dst);
+        if (dtxt == NULL || dst != YEPTRIS_OK) {
+            free(enc);
+            free(enc2);
+            __builtin_trap(); /* accepted CBOR must render diagnostically */
+        }
+        size_t plen = 0;
+        char* pbytes = yeptris_cbor_diag_parse(dtxt, dlen, 0, &plen, &dst);
+        free(dtxt);
+        YeptrisStatus st3 = YEPTRIS_OK;
+        YeptrisDocument doc3 = pbytes != NULL ? yeptris_cbor_decode(pbytes, plen, 0, &st3) : NULL;
+        size_t n3 = 0;
+        uint8_t* enc3 =
+            doc3 != NULL ? yeptris_cbor_encode(doc3, YEPTRIS_CBOR_CANONICAL, &n3) : NULL;
+        if (doc3 != NULL) {
+            yeptris_document_free(doc3); /* doc3 borrows pbytes until freed */
+        }
+        free(pbytes);
+        if (enc3 == NULL || n1 != n3 || memcmp(enc, enc3, n1) != 0) {
+            free(enc);
+            free(enc2);
+            free(enc3);
+            __builtin_trap(); /* parse(diag(x)) must re-encode to x canonically */
+        }
+        size_t cdlen = 0;
+        char* ctxt = yeptris_cbor_diag(enc, n1, 0, &cdlen, &dst);
+        size_t cplen = 0;
+        char* cbytes = ctxt != NULL ? yeptris_cbor_diag_parse(ctxt, cdlen, 0, &cplen, &dst) : NULL;
+        free(ctxt);
+        if (cbytes == NULL || cplen != n1 || memcmp(cbytes, enc, n1) != 0) {
+            free(enc);
+            free(enc2);
+            free(enc3);
+            free(cbytes);
+            __builtin_trap(); /* canonical input must round-trip byte-for-byte */
+        }
+        free(cbytes);
+        free(enc3);
         free(enc);
         free(enc2);
     }
