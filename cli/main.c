@@ -3,6 +3,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #include "commands.h"
 
 static int print_usage(FILE* out) {
@@ -15,6 +20,12 @@ static int print_usage(FILE* out) {
 }
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    /* Emitted output is byte-exact on every platform: the MSVC runtime
+       would otherwise translate "\n" to "\r\n" on a text-mode stdout,
+       and the convert/fmt output is compared byte for byte. */
+    (void)_setmode(_fileno(stdout), _O_BINARY);
+#endif
     if (argc < 2) {
         return print_usage(stderr);
     }
