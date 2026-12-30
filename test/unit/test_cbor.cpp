@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <yeptris.h>
+#include <yeptris/json.h>
 
 #include "doc.h"
 #include "dom/dom.h"
@@ -342,6 +343,36 @@ TEST(Cbor, AppendixA) {
 }
 
 // ---- RFC 8949 Appendix F.1 (not well-formed) -------------------------
+
+TEST(Cbor, NonFiniteFloatsSerializeAsQuotedJsonStrings) {
+    /* the decoder's diagnostic text ("Infinity"/"NaN") is no JSON number
+     * token: the JSON image quotes it (strict JSON, re-parses as the
+     * same string) — a non-finite decimal's own JSON-number token keeps
+     * its source text instead (EmitJson.OverflowDecimalKeepsJsonNumberToken). */
+    struct {
+        const char* hex;
+        const char* want;
+    } cases[] = {
+        {"f97c00", "\"Infinity\""},
+        {"f9fc00", "\"-Infinity\""},
+        {"f97e00", "\"NaN\""},
+    };
+    for (const auto& c : cases) {
+        std::vector<uint8_t> b = hx(c.hex);
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_cbor_decode(b.data(), b.size(), 0, &st);
+        ASSERT_NE(d, nullptr) << c.hex;
+        size_t len = 0;
+        char* out = yeptris_serialize_json(d, &len);
+        ASSERT_NE(out, nullptr) << c.hex;
+        EXPECT_EQ(std::string(out, len), c.want) << c.hex;
+        YeptrisDocument d2 = yeptris_parse_json(out, len, &st);
+        EXPECT_NE(d2, nullptr) << c.hex;
+        yeptris_document_free(d2);
+        free(out);
+        yeptris_document_free(d);
+    }
+}
 
 TEST(Cbor, AppendixFRejects) {
     // end of input in a head
