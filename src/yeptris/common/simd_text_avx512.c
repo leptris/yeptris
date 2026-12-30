@@ -9,7 +9,10 @@
  *
  * The table mirrors the AVX2 one member for member — same scalar
  * declines (stopset classes > 2 groups, partial json chunks, tails) so
- * the two vector tables differ only in width and mask plumbing.
+ * the two vector tables differ only in width and mask plumbing. The
+ * lanes whose AVX-512 variant measured inside the noise band in
+ * bench_kernels (contains, find, line_facts, json_chunk, json_stage1)
+ * keep the AVX2 kernel (measure-and-revert, issue #1981).
  */
 
 #include "port.h" /* defines YEP_ARCH_* — must precede the guard below */
@@ -34,28 +37,6 @@ static inline uint64_t yep_avx512_eq_mask_v(__m512i v, char c) {
 
 static inline uint64_t yep_avx512_eq_mask(const char* p, char c) {
     return yep_avx512_eq_mask_v(yep_avx512_load(p), c);
-}
-
-static int yep_avx512_contains(const char* s, size_t len, char c) {
-    size_t i = 0;
-    for (; i + YEP_AVX512_CHUNK <= len; i += YEP_AVX512_CHUNK) {
-        if (yep_avx512_eq_mask(s + i, c) != 0) {
-            return 1;
-        }
-    }
-    return yep_text_contains_scalar(s + i, len - i, c);
-}
-
-static ptrdiff_t yep_avx512_find(const char* s, size_t len, char c) {
-    size_t i = 0;
-    for (; i + YEP_AVX512_CHUNK <= len; i += YEP_AVX512_CHUNK) {
-        uint64_t m = yep_avx512_eq_mask(s + i, c);
-        if (m != 0) {
-            return (ptrdiff_t)(i + (size_t)yep_ctz64(m));
-        }
-    }
-    ptrdiff_t tail = yep_text_find_scalar(s + i, len - i, c);
-    return tail < 0 ? -1 : (ptrdiff_t)i + tail;
 }
 
 static size_t yep_avx512_count(const char* s, size_t len, char c) {
@@ -336,172 +317,6 @@ static ptrdiff_t yep_avx512_stopset_find(const yep_stopset* ss, const char* s, s
     return tail < 0 ? -1 : (ptrdiff_t)i + tail;
 }
 
-/* The fused line-facts sweep (TODO.restructure/76), AVX-512 flavor:
- * k-mask compares + ctz64 extract the hit lanes with no spill. Gated
- * to >=64B remaining spans like NEON/AVX2 (short lines keep the capped
- * SWAR walk). */
-static void yep_avx512_line_facts(const char* s, size_t len, size_t pos, yep_line_facts* out) {
-    /* the capped SWAR walk settles short lines in one pass — it is
-     * BOTH the test and the answer (TODO 84's probe-then-rescan paid
-     * the line content twice) */
-    if (yep_text_line_facts_capped(s, len, pos, 128, out)) {
-        return;
-    }
-    const __m512i knl = _mm512_set1_epi8('\n'), kcr = _mm512_set1_epi8('\r'),
-                  kco = _mm512_set1_epi8(':'), khash = _mm512_set1_epi8('#');
-    size_t i = pos;
-    int have_end = 0, have_indent = 0, have_stop = 0, have_stop2 = 0, has_high = 0;
-    uint32_t end = 0, indent = 0, stop = 0, stop2 = 0;
-    for (; i + YEP_AVX512_CHUNK <= len; i += YEP_AVX512_CHUNK) {
-        if (have_end) {
-            break; /* indent <= end, stop < end: settled or absent */
-        }
-        __m512i v = yep_avx512_load(s + i);
-        uint64_t br =
-            (uint64_t)_mm512_cmpeq_epi8_mask(v, knl) | (uint64_t)_mm512_cmpeq_epi8_mask(v, kcr);
-        if (!have_indent) {
-            uint64_t nsp = ~yep_avx512_eq_mask_v(v, ' ');
-            if (nsp != 0) {
-                indent = (uint32_t)(i + (size_t)yep_ctz64(nsp));
-                have_indent = 1;
-            }
-        }
-        if (br != 0) {
-            end = (uint32_t)(i + (size_t)yep_ctz64(br));
-            have_end = 1;
-        }
-        if (!has_high) {
-            /* any multibyte lead below the break (canon of the
-             * facts-consumer fast path: the lead probe rides only on
-             * non-ASCII lines). Full chunks test via the sign-bit mask
-             * (VPMOVB2M); the break chunk's tail (>= end) must not
-             * count. */
-            if (!have_end) {
-                if (_mm512_movepi8_mask(v) != 0) {
-                    has_high = 1;
-                }
-            } else {
-                uint32_t hlim = (uint32_t)(end - i);
-                for (uint32_t k = 0; k < hlim; k++) {
-                    if ((uint8_t)s[i + k] & 0x80) {
-                        has_high = 1;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!have_stop && have_indent) {
-            uint64_t st = br | (uint64_t)_mm512_cmpeq_epi8_mask(v, kco) |
-                          (uint64_t)_mm512_cmpeq_epi8_mask(v, khash);
-            if (st != 0) {
-                /* bytes left of the indent are spaces — no set lane can
-                 * sit before `from`; a set lane at/after end means every
-                 * later one is too: one ctz answers exactly */
-                uint64_t from = indent > i ? (uint64_t)(indent - i) : 0;
-                uint64_t at = (uint64_t)yep_ctz64(st);
-                if (at >= from && (!have_end || (uint32_t)(i + at) < end)) {
-                    stop = (uint32_t)(i + at);
-                    have_stop = 1;
-                    /* the value-side stop (TODO.max-perf/03): the next
-                     * stop lane in the same chunk */
-                    uint64_t rest = st & (st - 1);
-                    if (rest != 0) {
-                        uint64_t at2 = (uint64_t)yep_ctz64(rest);
-                        if (!have_end || (uint32_t)(i + at2) < end) {
-                            stop2 = (uint32_t)(i + at2);
-                            have_stop2 = 1;
-                        }
-                    }
-                }
-            }
-        } else if (have_stop && !have_stop2 && have_indent) {
-            uint64_t st = br | (uint64_t)_mm512_cmpeq_epi8_mask(v, kco) |
-                          (uint64_t)_mm512_cmpeq_epi8_mask(v, khash);
-            if (st != 0) {
-                uint64_t at = (uint64_t)yep_ctz64(st);
-                if (!have_end || (uint32_t)(i + at) < end) {
-                    stop2 = (uint32_t)(i + at);
-                    have_stop2 = 1;
-                }
-            }
-        }
-    }
-    uint32_t stop_set = 0;
-    if (!have_end) {
-        /* only the line that continues past the vector chunks sweeps the
-         * scalar tail — when the break is already settled the cursor sits
-         * past the line and the scalar call would read the NEXT line */
-        yep_line_facts t;
-        yep_text_line_facts_scalar(s, len, i, &t);
-        end = t.end;
-        if (!have_indent) {
-            indent = t.indent;
-        }
-        if (!have_stop) {
-            stop = t.stop;
-            stop_set = t.stop_set;
-            if (!have_stop2 && (t.flags & YEP_FACTS_STOP2)) {
-                stop2 = t.stop2;
-                have_stop2 = 1;
-            }
-        } else if (!have_stop2 && t.stop_set) {
-            /* the vector stop came first: the tail's FIRST stop is stop2
-             * (t.stop2 would skip it) */
-            stop2 = t.stop;
-            have_stop2 = 1;
-        }
-        has_high |= (t.flags & YEP_FACTS_HIGH) != 0;
-    } else if (!have_stop) {
-        stop = end; /* end settled: no stop existed before it */
-        stop_set = 0;
-        if (!have_indent) {
-            indent = end;
-        }
-    }
-    if (!have_stop2) {
-        stop2 = end; /* no second stop before the break */
-    }
-    out->end = end;
-    out->indent = indent;
-    out->stop = stop;
-    out->stop_set = have_stop ? 1u : stop_set;
-    out->stop2 = stop2;
-    out->flags = (uint32_t)((have_stop2 ? YEP_FACTS_STOP2 : 0) | (has_high ? YEP_FACTS_HIGH : 0));
-}
-
-/* The flow-kernel chunk classifier: one 32-byte pass through the VL
- * 256-bit compare masks (BW+VL — the reason the dispatch requires VL).
- * Chunks are exactly 32 bytes except the final partial one, which the
- * scalar reference settles (reads exactly n bytes). The c0 class is
- * an UNSIGNED < 0x20 (VPCMPUB — a signed < would flag every >= 0x80
- * byte, the AVX2 audit catch). */
-yep_chunk_masks yep_text_json_chunk_avx512(const char* p, size_t n) {
-    if (n < 32) {
-        return yep_text_json_chunk_scalar(p, n);
-    }
-    yep_chunk_masks m;
-    const __m256i v = _mm256_loadu_si256((const __m256i*)(const void*)p);
-    const __m256i d0 = _mm256_set1_epi8('0'), d9 = _mm256_set1_epi8('9');
-    m.quote = (uint32_t)_mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('"'));
-    m.bs = (uint32_t)_mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('\\'));
-    m.structurals = (uint32_t)(_mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('{')) |
-                               _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('}')) |
-                               _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('[')) |
-                               _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8(']')) |
-                               _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8(',')) |
-                               _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8(':')));
-    /* valstart: the unsigned digit range '0'..'9' via VPCMPUB */
-    uint32_t dig = (uint32_t)(_mm256_cmp_epu8_mask(v, d0, _MM_CMPINT_NLT) &
-                              _mm256_cmp_epu8_mask(v, d9, _MM_CMPINT_LE));
-    m.valstart = dig | (uint32_t)(_mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('-')) |
-                                  _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('t')) |
-                                  _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('f')) |
-                                  _mm256_cmpeq_epi8_mask(v, _mm256_set1_epi8('n')));
-    m.c0 = (uint32_t)_mm256_cmp_epu8_mask(v, _mm256_set1_epi8(0x20), _MM_CMPINT_LT);
-    m.valid = 0xFFFFFFFFu;
-    return m;
-}
-
 /* One 64-byte block's four class masks (QUOTE/BS/OP/C0): ONE 64-byte
  * load, VPCMP* masks — the width win over the AVX2 twin's two 32-byte
  * lane passes. */
@@ -516,57 +331,6 @@ static inline void yep_avx512_block64(__m512i v, uint64_t* q, uint64_t* bs, uint
                      _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8(',')) |
                      _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8(':')));
     *c0 = (uint64_t)_mm512_cmplt_epu8_mask(v, _mm512_set1_epi8(0x20));
-}
-
-static inline uint64_t yep_avx512_ws_mask(__m512i v) {
-    return (uint64_t)(_mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8(' ')) |
-                      _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8('\t')) |
-                      _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8('\n')) |
-                      _mm512_cmpeq_epi8_mask(v, _mm512_set1_epi8('\r')));
-}
-
-/* The JSON structural indexer (the simdjson stage-1 shape, the
- * token-contract front): one 64-byte block per loop step (a single
- * load, VPCMP* masks), then the shared mask resolver (simd_text.h).
- * The final partial block builds its masks byte-wise — no loads past
- * len. */
-int yep_text_json_stage1_avx512(const char* p, size_t len, uint32_t* idx, size_t* nidx,
-                                unsigned* flags) {
-    size_t n = 0;
-    uint64_t prev_in_string = 0, esc_carry = 0;
-    size_t off = 0;
-    for (; off + 64 <= len; off += 64) {
-        __m512i v = yep_avx512_load(p + off);
-        uint64_t q, bs, op, c0;
-        yep_avx512_block64(v, &q, &bs, &op, &c0);
-        uint64_t ws = yep_avx512_ws_mask(v);
-        n = yep_json_stage1_resolve(q, bs, op, ws, c0, ~0ull, &prev_in_string, &esc_carry, off, idx,
-                                    n, flags);
-    }
-    if (off < len) {
-        size_t cn = len - off;
-        uint64_t q = 0, bs = 0, op = 0, ws = 0, c0 = 0;
-        for (size_t k = 0; k < cn; k++) {
-            unsigned char c = (unsigned char)p[off + k];
-            uint64_t bit = 1ull << k;
-            if (c == '"') {
-                q |= bit;
-            } else if (c == '\\') {
-                bs |= bit;
-            } else if (c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == ':') {
-                op |= bit;
-            } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-                ws |= bit;
-            }
-            if (c < 0x20) {
-                c0 |= bit;
-            }
-        }
-        n = yep_json_stage1_resolve(q, bs, op, ws, c0, (1ull << cn) - 1ull, &prev_in_string,
-                                    &esc_carry, off, idx, n, flags);
-    }
-    *nidx = n;
-    return prev_in_string ? 0 : 1;
 }
 
 /* The classification half of the structural indexer (AVX-512 twin of
@@ -617,23 +381,31 @@ int yep_text_json_stage1_masks_avx512(const char* p, size_t len, struct yep_s1_b
     return prev_in_string ? 0 : 1;
 }
 
+/* The AVX2 kernels the AVX-512 table keeps: the lanes whose AVX-512
+ * variant measured inside the noise band in bench_kernels (issue #1981,
+ * measure-and-revert — the per-lane numbers and dead-end lines are in
+ * benchmarks/PERF-LEDGER.md). */
+int yep_avx2_contains(const char* s, size_t len, char c);
+ptrdiff_t yep_avx2_find(const char* s, size_t len, char c);
+void yep_avx2_line_facts(const char* s, size_t len, size_t pos, yep_line_facts* out);
+yep_chunk_masks yep_text_json_chunk_avx2(const char* p, size_t n);
+int yep_text_json_stage1_avx2(const char* p, size_t len, uint32_t* idx, size_t* nidx,
+                              unsigned* flags);
+
+/* The AVX-512BW/VL table: the AVX2 table member for member, except the
+ * lanes whose AVX-512 variant measured a WIN outside the noise band in
+ * bench_kernels (benchmark 2026-12-30 on an AVX-512BW/VL ubuntu host):
+ * contains, find, line_facts, json_chunk and json_stage1 straddle 1 and
+ * stay on the AVX2 kernels (measure-and-revert). */
 const yep_text_kernels yep_text_kernels_avx512 = {
-    yep_avx512_contains,
-    yep_avx512_find,
-    yep_avx512_find3,
-    yep_avx512_count,
-    yep_avx512_count3,
-    yep_avx512_copy_count3,
-    yep_avx512_find_not,
-    yep_avx512_stopset_find,
-    yep_avx512_quote_scan,
-    yep_avx512_scan_stats,
-    yep_avx512_qbc_find,
-    yep_avx512_gate_scan,
-    yep_avx512_line_facts,
-    yep_text_json_chunk_avx512,
-    yep_text_json_stage1_avx512,
-    yep_text_json_stage1_masks_avx512,
+    yep_avx2_contains,         yep_avx2_find,
+    yep_avx512_find3,          yep_avx512_count,
+    yep_avx512_count3,         yep_avx512_copy_count3,
+    yep_avx512_find_not,       yep_avx512_stopset_find,
+    yep_avx512_quote_scan,     yep_avx512_scan_stats,
+    yep_avx512_qbc_find,       yep_avx512_gate_scan,
+    yep_avx2_line_facts,       yep_text_json_chunk_avx2,
+    yep_text_json_stage1_avx2, yep_text_json_stage1_masks_avx512,
 };
 
 #endif /* YEP_ARCH_X86 */

@@ -6578,49 +6578,90 @@ KEPT. The plan face stays zero-copy over the tape for scalar columns
 and adds no per-row allocation; bytes lanes own one growable buffer per
 column.
 
-## The AVX-512BW/VL text kernel slot (issue #1981) — BUILT, MEASUREMENT PENDING
+## The AVX-512BW/VL text kernel slot (issue #1981) — MEASURED: 11 WIN, 5 STRADDLE (reverted to AVX2)
 
-`common/simd_text_avx512.c` exports `yep_text_kernels_avx512`, the AVX2
-table's sixteen members at 64-byte width: `__mmask64` VPCMP/VPMOVB2M/
+`common/simd_text_avx512.c` exports `yep_text_kernels_avx512`: the AVX2
+table's sixteen members at 64-byte width — `__mmask64` VPCMP/VPMOVB2M/
 VPTESTMB byte-class masks (no movemask round-trip) for `scan_stats`,
-`gate_scan`, `qbc_find`, `line_facts`, and the JSON stage-1 indexer +
-masks (one 64-byte load per block, then the shared mask resolver),
-`vpshufb` nibble classes for `stopset_find`, and AVX-512VL 256-bit mask
-compares for the 32-byte `json_chunk`. `yep_cpu_features.avx512` is
-CPUID leaf 7 subleaf 0 (AVX512F EBX bit 16, AVX512BW bit 30, AVX512VL
-bit 31) behind the AVX gate and the OS XCR0 opmask/ZMM state
-(`xgetbv(0) & 0xE6 == 0xE6`); `simd_text.c` picks it ahead of AVX2 and
-never on a partial feature set. `bench_matrix`'s `kernels:` line names
-`avx512` when that table is active.
+`gate_scan`, `qbc_find`, and the JSON stage-1 masks (one 64-byte load
+per block, then the shared mask resolver), `vpshufb` nibble classes for
+`stopset_find`, and AVX-512VL 256-bit mask compares for the 32-byte
+`json_chunk` — except the five lanes whose AVX-512 variant measured
+inside the noise band, which keep the AVX2 kernels (below).
+`yep_cpu_features.avx512` is CPUID leaf 7 subleaf 0 (AVX512F EBX bit
+16, AVX512BW bit 30, AVX512VL bit 31) behind the AVX gate and the OS
+XCR0 opmask/ZMM state (`xgetbv(0) & 0xE6 == 0xE6`); `simd_text.c` picks
+it ahead of AVX2 and never on a partial feature set. `bench_matrix`'s
+`kernels:` line names `avx512` when that table is active.
 
-- **Compile evidence:** the x86_64 clang cross-build
-  (`-DCMAKE_OSX_ARCHITECTURES=x86_64`, Release) compiles and links the
-  library, CLI and benchmarks with the AVX-512 TU warning-clean under
-  `-Wall -Wextra -Wno-unused-parameter -Werror`; the MSVC and GCC
-  toolchains compile it on the PR's `test.yml` legs.
+- **Compile evidence:** the x86_64 cross-build (clang
+  `-DCMAKE_OSX_ARCHITECTURES=x86_64`, and GCC `-arch x86_64`, Release,
+  `-Werror`) compiles and links the library, tests and benchmarks with
+  the AVX-512 TU warning-clean under `-Wall -Wextra
+  -Wno-unused-parameter -Werror`; the MSVC and GCC toolchains compile
+  it on the PR's `test.yml` legs.
 - **Parity evidence:** `SimdText.EveryRunnableSlotMatchesScalar`
   compares every compiled slot the host can execute (scalar, AVX2,
   AVX-512 where CPUID + XCR0 admit them) against the scalar table
   across all sixteen kernels, all six `yep_line_facts` fields
   included; on an AVX-512 host `yep_text_active()` returns the
   AVX-512 table, so the whole `SimdText.*` differential suite runs
-  against it. The AVX-512 `line_facts` tail merge carries the #1986
-  restructure (reconciled at restack).
-- **Measurement instrument:** `benchmarks/kernels/bench_kernels`
+  against it. The AVX-512 `line_facts` tail merge carried the #1986
+  restructure while that lane was on trial.
+- **Measured 2026-12-30** — `bench_kernels` (the Benchmark workflow on
+  ubuntu-latest, run 52675575151, artifact
+  `benchmark-results-ubuntu-latest` / `kernel-ab.md`):
+  `host: avx512=1 avx2=1; pairs=21 (alternating order); target ~4 MiB
+  scanned/sample`; inputs json 1141583 B, yaml 666032 B, longlines
+  428160 B (2500 lines), plain 1048576 B. The github ubuntu-latest
+  runner is AVX-512BW/VL capable. Parity: OK (every lane's checksum
+  matched across tables).
+
+| kernel | corpus | avx2 us/call | avx512 us/call | speedup (median) | band (min-max) | verdict |
+|---|---|---:|---:|---:|---:|---|
+| json_stage1_masks | json | 102.08 | 92.02 | 1.106x | 1.010-1.687x | WIN |
+| json_stage1 | json | 240.73 | 243.73 | 0.984x | 0.949-1.012x | STRADDLE |
+| json_chunk | json | 314.50 | 314.69 | 0.999x | 0.983-1.072x | STRADDLE |
+| scan_stats | yaml | 100.71 | 58.10 | 1.731x | 1.543-1.794x | WIN |
+| gate_scan | yaml | 20.94 | 17.36 | 1.206x | 1.128-1.275x | WIN |
+| line_facts | longlines | 178.90 | 182.08 | 0.983x | 0.954-1.003x | STRADDLE |
+| qbc_find | plain | 23.77 | 15.90 | 1.491x | 1.394-1.690x | WIN |
+| stopset_find | plain | 35.08 | 24.78 | 1.416x | 1.342-1.551x | WIN |
+| quote_scan | plain | 18.83 | 14.53 | 1.305x | 1.072-1.569x | WIN |
+| find | plain | 13.31 | 11.95 | 1.114x | 0.961-1.249x | STRADDLE |
+| contains | plain | 13.31 | 11.97 | 1.112x | 0.962-1.180x | STRADDLE |
+| find_not | plain | 14.07 | 11.98 | 1.174x | 1.000-1.328x | WIN |
+| find3 | plain | 14.10 | 11.98 | 1.176x | 1.124-1.332x | WIN |
+| count_char | plain | 13.94 | 12.09 | 1.155x | 1.040-1.311x | WIN |
+| count3 | plain | 38.54 | 18.99 | 1.997x | 1.845-2.153x | WIN |
+| copy_count3 | plain | 46.22 | 35.10 | 1.306x | 1.001-1.474x | WIN |
+
+- **Verdict — 11 WIN, 5 STRADDLE, 0 SLOWER; parity OK.** The slot ships
+  for the eleven WIN lanes (`json_stage1_masks` 1.106x, `scan_stats`
+  1.731x, `gate_scan` 1.206x, `qbc_find` 1.491x, `stopset_find`
+  1.416x, `quote_scan` 1.305x, `find_not` 1.174x, `find3` 1.176x,
+  `count_char` 1.155x, `count3` 1.997x, `copy_count3` 1.306x).
+- **Measure-and-revert — the five straddling lanes stay on AVX2**
+  (their AVX-512 implementations are not shipped; `yep_text_kernels_avx512`
+  points those five members at the AVX2 kernels, which `simd_text_avx2.c`
+  now exports for the table):
+  - `find` AVX-512: 1.114x median, band 0.961-1.249x straddles 1 — no
+    band-separated win over AVX2 `find` (13.31 us/call); reverted.
+  - `contains` AVX-512: 1.112x median, band 0.962-1.180x straddles 1 —
+    reverted.
+  - `line_facts` AVX-512: 0.983x median, band 0.954-1.003x straddles 1
+    — slower point estimate; reverted.
+  - `json_chunk` AVX-512: 0.999x median, band 0.983-1.072x straddles 1
+    — the 32-byte chunk is too short for the 512-bit compare to pay;
+    reverted.
+  - `json_stage1` AVX-512: 0.984x median, band 0.949-1.012x straddles 1
+    — the 64-byte loop does not beat AVX2's stage-1 indexer; reverted.
+- **Measurement instrument (kept):** `benchmarks/kernels/bench_kernels`
   races the AVX2 and AVX-512 tables in one binary in interleaved
-  alternating pairs over the hot kernel lanes (json_stage1_masks,
-  json_stage1, json_chunk, scan_stats, gate_scan, line_facts,
-  qbc_find, stopset_find, quote_scan, find/contains/find_not/find3,
-  count/count3/copy_count3), printing per-lane µs/call, the median of
-  per-pair speedup ratios, the min-max band, and a WIN / SLOWER /
-  STRADDLE verdict (a band straddling 1 is a dead end);
-  `bench.yml` runs it on ubuntu-latest and uploads
-  `benchmarks/results/kernel-ab.md`.
-- **Measurement status: PENDING — no AVX-512 host was available to
-  this session** (the dev box is macOS arm64, whose x86 translation
-  exposes no AVX/AVX2/AVX-512). The dispatched `bench.yml` run
-  52600348203 and `test.yml` run 52600353921 were still queued in the
-  Actions backlog at ledger time; when an AVX-512BW/VL host runs
-  `bench_kernels` (or the ubuntu artifact's kernels line reads
-  `avx512`), the per-kernel median + band table and verdict replace
-  this paragraph. No AVX2-vs-AVX-512 numbers are claimed here.
+  alternating pairs over the hot kernel lanes, printing per-lane
+  us/call, the median of per-pair speedup ratios, the min-max band, and
+  a WIN / SLOWER / STRADDLE verdict (a band straddling 1 is a dead
+  end); `bench.yml` runs it on ubuntu-latest and uploads
+  `benchmarks/results/kernel-ab.md`. After the revert the five AVX2
+  lanes read ~1.0x (same kernel both sides), which is the expected
+  re-measurement.
