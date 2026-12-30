@@ -53,10 +53,6 @@ std::string to_hex(const std::string& b) {
     return s;
 }
 
-std::string to_hex(const std::vector<uint8_t>& b) {
-    return to_hex(std::string(b.begin(), b.end()));
-}
-
 struct D {
     YeptrisStatus st = YEPTRIS_ERROR_INTERNAL;
     std::string text;
