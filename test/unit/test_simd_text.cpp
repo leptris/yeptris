@@ -624,8 +624,8 @@ TEST(SimdText, LineFacts) {
                  : r == 4 ? '\t'
                  : r == 5 ? 'a'
                  : r == 6 ? '\r'
-                 : r == 7 ? '!'        /* 0x21 ^ ' ' = 0x01: the SWAR borrow-chain case */
-                 : r == 8 ? (char)0xc3 /* a multibyte lead: the HIGH flag */
+                 : r == 7 ? '!' /* 0x21 ^ ' ' = 0x01: the SWAR borrow-chain case */
+                 : r == 8 ? (char)(0xc0 | (rng() & 0x3f)) /* a multibyte lead: the HIGH flag */
                           : 'z';
         }
         for (size_t pos = 0; pos < b.size(); pos += 7) {
