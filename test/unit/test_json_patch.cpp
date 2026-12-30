@@ -644,7 +644,7 @@ TEST(JsonPatch, OverflowNumberValueSerializesAsJson) {
     ASSERT_NE(out, nullptr);
     std::string s(out, len);
     yeptris_document_free(doc);
-    EXPECT_EQ(s, "{\"a\": 1, \"x\": \".inf\"}\n");
+    EXPECT_EQ(s, "{\"a\": 1, \"x\": 2e666666676666666666666666}\n");
     YeptrisDocument d2 = yeptris_parse_json(out, len, &st);
     ASSERT_NE(d2, nullptr) << s;
     size_t len2 = 0;

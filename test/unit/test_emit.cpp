@@ -1436,15 +1436,16 @@ TEST(EmitCanonical, TypedValuesKeepYamlSpelling937) {
     }
 }
 
-TEST(EmitJson, OverflowDecimalSpellsQuotedNonfinite) {
+TEST(EmitJson, OverflowDecimalKeepsJsonNumberToken) {
     /* the fuzz_json_patch nightly catch (run 52729254644, crash-da252cf3):
      * a decimal token that overflows to a non-finite double ("2e666…")
-     * rode the finite printer as the bare word inf — not JSON. JSON has
-     * no infinity: the non-finite word rides quoted, the same spelling a
-     * parsed .inf word takes (#937); canonical YAML spells the word
+     * rode the finite printer as the bare word inf — not JSON. The JSON
+     * image keeps the JSON-number source token: strict JSON, a fixed
+     * point, and what JSON.parse reads as Infinity (the bindings' JSON
+     * doors keep their value parity); canonical YAML spells the word
      * plain (value-true) instead of dropping the value. */
     const char* in = "{\"x\": 2e666666676666666666666666}";
-    const char* want = "{\"x\": \".inf\"}\n";
+    const char* want = "{\"x\": 2e666666676666666666666666}\n";
     /* the tape-direct route (un-materialized parse_json) */
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument d = yeptris_parse_json(in, strlen(in), &st);
@@ -1460,7 +1461,7 @@ TEST(EmitJson, OverflowDecimalSpellsQuotedNonfinite) {
     ASSERT_NE(out2, nullptr);
     EXPECT_EQ(std::string(out2, len2), want);
     yeptris_document_free(d);
-    /* the fixed point: the quoted word re-parses as a JSON string */
+    /* the fixed point: the token re-parses as the same float */
     YeptrisDocument d2 = yeptris_parse_json(out, len, &st);
     ASSERT_NE(d2, nullptr);
     size_t len3 = 0;
@@ -1471,14 +1472,14 @@ TEST(EmitJson, OverflowDecimalSpellsQuotedNonfinite) {
     free(out2);
     free(out3);
     yeptris_document_free(d2);
-    /* the sign rides the word */
+    /* the sign stays on the token */
     const char* neg = "{\"x\": -2e999}";
     YeptrisDocument dn = yeptris_parse_json(neg, strlen(neg), &st);
     ASSERT_NE(dn, nullptr);
     size_t ln = 0;
     char* on = yeptris_serialize_json(dn, &ln);
     ASSERT_NE(on, nullptr);
-    EXPECT_EQ(std::string(on, ln), "{\"x\": \"-.inf\"}\n");
+    EXPECT_EQ(std::string(on, ln), "{\"x\": -2e999}\n");
     free(on);
     yeptris_document_free(dn);
     /* canonical YAML: the word plain, and the fixed point holds */
