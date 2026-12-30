@@ -679,7 +679,7 @@ static int pc_decode(const uint32_t* in, size_t n, uint32_t* out, size_t cap, si
         if (i / outn > 0x10FFFFu - ncp) {
             return 0;
         }
-        ncp += i / outn;
+        ncp += (uint32_t)(i / outn); /* fits: checked against 0x10FFFF - ncp */
         i %= (uint32_t)outn;
         if (ncp > 0x10FFFF || (ncp >= 0xD800 && ncp <= 0xDFFF)) {
             return 0;
