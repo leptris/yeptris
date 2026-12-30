@@ -7,6 +7,7 @@
  */
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -73,7 +74,22 @@ static_assert(YEPTRIS_JSONPATH_OBJECT == 5, "pinned ABI value");
 static_assert(offsetof(YeptrisJsonPathValue, i64) == 8, "jsonpath value layout pinned");
 static_assert(offsetof(YeptrisJsonPathValue, f64) == 16, "jsonpath value layout pinned");
 static_assert(offsetof(YeptrisJsonPathValue, str) == 24, "jsonpath value layout pinned");
+static_assert(offsetof(YeptrisJsonPathValue, str_len) ==
+                  offsetof(YeptrisJsonPathValue, str) + sizeof(const char*),
+              "jsonpath value layout pinned: str_len follows str with no gap");
+static_assert(offsetof(YeptrisJsonPathValue, count) ==
+                  offsetof(YeptrisJsonPathValue, str_len) + sizeof(size_t),
+              "jsonpath value layout pinned: count follows str_len with no gap");
+#if UINTPTR_MAX == UINT64_MAX
 static_assert(sizeof(YeptrisJsonPathValue) == 48, "jsonpath value layout pinned");
+#else
+/* 32-bit ABIs shrink the three pointer-sized tail fields; the struct's
+ * 8-byte alignment may still pad the tail (MSVC x86: 40, a 4-byte-
+ * aligned ABI: 36). Pin the lower bound and the field relations above. */
+static_assert(sizeof(YeptrisJsonPathValue) >=
+                  offsetof(YeptrisJsonPathValue, count) + sizeof(size_t),
+              "jsonpath value layout pinned");
+#endif
 
 /* ---- JSON Pointer (RFC 6901) view: kinds + layout pinned (#1944). */
 static_assert(YEPTRIS_POINTER_NULL == 0, "pinned ABI value");
