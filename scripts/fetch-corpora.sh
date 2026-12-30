@@ -14,6 +14,7 @@ JMT_PIN=53abcc37901891cf4308fcd910eab287416c4609 # jmespath.test (JMESPath compl
 TT_PIN=96fd088448ec0f4d9f061c730ed7854399c46faf # toml-test (TOML 1.0.0 vectors, #1950)
 JCT_PIN=9c3681e0822c4ac3c806c5c9b07c3737bc7d82be # jsonpath-compliance-test-suite (RFC 9535 CTS, #1978)
 J5T_PIN=ceb24d4080137d70833f86c25659c1331b80a387 # json5-tests (JSON5 1.0 vectors, #2000)
+JSN_PIN=3f05891cac5d51ffa068d7076d1372130e00c829 # JSON-Schema-Test-Suite (draft2020-12, #1996)
 
 mkdir -p "$DATA"
 
@@ -71,4 +72,18 @@ if [ ! -d "$DATA/json5-tests" ]; then
     echo "corpora: fetched json5-tests at $J5T_PIN"
 else
     echo "corpora: $DATA/json5-tests already present"
+fi
+
+# JSON-Schema-Test-Suite (#1996): the draft2020-12 tree carries the
+# mandatory validation tests, optional/format (format assertions), the
+# optional format-assertion vocabulary cases, and the remotes/ fixture
+# documents the reference cases resolve against. Pinned before the
+# upstream repository's 2026-11-03 "unify" restructure, the layout the
+# vendored fixtures under test/conformance/jsonschema/tests come from.
+if [ ! -d "$DATA/json-schema-test-suite" ]; then
+    git -c core.autocrlf=false clone -q https://github.com/json-schema-org/JSON-Schema-Test-Suite.git "$DATA/json-schema-test-suite"
+    git -C "$DATA/json-schema-test-suite" checkout -q "$JSN_PIN"
+    echo "corpora: fetched JSON-Schema-Test-Suite at $JSN_PIN"
+else
+    echo "corpora: $DATA/json-schema-test-suite already present"
 fi
