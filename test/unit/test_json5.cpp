@@ -1479,7 +1479,7 @@ TEST(Json5, Diagnostics) {
     {
         // invalid UTF-8 is an ENCODING failure
         std::string bad("[");
-        bad.push_back((char)0xFF);
+        bad += '\xff';
         bad += "]";
         Parsed p(bad);
         ASSERT_FALSE(p.ok());
