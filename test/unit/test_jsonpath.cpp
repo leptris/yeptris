@@ -469,7 +469,7 @@ TEST(JsonPath, CompileErrorsCarryThePublishedClasses) {
     // invalid UTF-8 in the query text
     {
         std::string bad = "$.";
-        bad += (char)0xFF;
+        bad += '\xff';
         ExprGuard g;
         YeptrisStatus st = compile_into(bad, g);
         EXPECT_EQ(st, YEPTRIS_ERROR_JSONPATH_SYNTAX);
