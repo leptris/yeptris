@@ -380,7 +380,8 @@ static void cls_set(re_ctx* c, int id, unsigned b) {
 }
 
 static void cls_clear(re_ctx* c, int id, unsigned b) {
-    c->cls[id][(b >> 3) & 31] &= (uint8_t)~(1u << (b & 7));
+    unsigned mask = 1u << (b & 7);
+    c->cls[id][(b >> 3) & 31] &= (uint8_t)~mask;
 }
 
 /* Registers a class as a code-point range table (the named and
