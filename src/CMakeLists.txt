@@ -97,7 +97,7 @@ if(YEPTRIS_WITH_MSGPACK)
 endif()
 
 if(YEPTRIS_WITH_TOML)
-    list(APPEND YEPTRIS_SOURCES yeptris/toml/parse.c)
+    list(APPEND YEPTRIS_SOURCES yeptris/toml/parse.c yeptris/toml/emit.c)
 endif()
 
 # batch.c carries the GLIBC .symver compat pins (the 2.34

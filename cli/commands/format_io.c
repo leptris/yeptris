@@ -110,7 +110,7 @@ unsigned cli_format_caps(cli_format fmt) {
 #endif
     case CLI_FMT_TOML:
 #if defined(YEPTRIS_WITH_TOML)
-        return CLI_FMT_READ;
+        return CLI_FMT_READ | CLI_FMT_WRITE;
 #else
         return 0;
 #endif
@@ -224,6 +224,20 @@ char* cli_emit(YeptrisDocument doc, cli_format fmt, const cli_emit_options* opts
     case CLI_FMT_MSGPACK: {
         uint32_t flags = (opts != NULL && opts->canonical) ? YEPTRIS_MSGPACK_CANONICAL : 0;
         return (char*)yeptris_msgpack_encode(doc, flags, out_len);
+    }
+#endif
+#if defined(YEPTRIS_WITH_TOML)
+    case CLI_FMT_TOML: {
+        char* out = NULL;
+        size_t n = 0;
+        YeptrisStatus st = yeptris_toml_emit(doc, &out, &n);
+        if (st != YEPTRIS_OK) {
+            return NULL;
+        }
+        if (out_len != NULL) {
+            *out_len = n;
+        }
+        return out;
     }
 #endif
     default:

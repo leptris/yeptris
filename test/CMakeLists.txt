@@ -80,6 +80,7 @@ add_executable(test_unit
     unit/test_msgpack.cpp
     unit/test_toml.cpp
     unit/test_json5.cpp
+    unit/test_toml_emit.cpp
 )
 target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"

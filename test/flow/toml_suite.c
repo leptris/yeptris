@@ -1,5 +1,5 @@
-/* toml_suite.c — the TOML 1.0.0 parse face over BurntSushi's toml-test
- * vectors (#1950). A permanent differential gate:
+/* toml_suite.c — the TOML 1.0.0 parse + emit face over BurntSushi's toml-test
+ * vectors (#1950 parse, #1997 emit). A permanent differential gate:
  *
  * For every `.toml` entry in tests/files-toml-1.0.0:
  *  1. VERDICT — valid/ entries must parse, invalid/ entries must reject
@@ -11,6 +11,12 @@
  *     bytes; floats numerically; the four date/time kinds by tag kind
  *     and normalized text (T separator, uppercase Z, trailing
  *     fractional zeros trimmed); table keys and array lengths exactly.
+ *  3. EMIT ROUND-TRIP — each valid document is emitted as TOML 1.0.0
+ *     (yeptris_toml_emit), the emitted text must parse, the re-parsed
+ *     tree must equal the original (tree_eq: node kinds, scalar text +
+ *     tag id + tag text, array order, table key sets), and a second
+ *     emit of the re-parsed document must be byte-identical to the
+ *     first (the emit idempotence law).
  *
  * The list file also names `.json`/`.multi` companions; only `.toml`
  * inputs are exercised here. Exits nonzero on any failure, and 77 (a
@@ -339,6 +345,177 @@ static int compare_val(const yep_dom* td, uint32_t tn, const yep_dom* ed, uint32
     return 0;
 }
 
+/* ---- emit round-trip: tree equality + idempotence ------------------- */
+
+/* Finds `key` in mapping `map` of `d`; returns 1 and the value id. */
+static int map_pair_val(const yep_dom* d, uint32_t map, yep_view key, uint32_t* out) {
+    uint32_t c = d->nodes[map].first_child;
+    while (c != UINT32_MAX) {
+        yep_view kv = nview(d, c);
+        uint32_t v = d->nodes[c].next_sibling;
+        if (v == UINT32_MAX) {
+            return 0;
+        }
+        if ((size_t)kv.len == (size_t)key.len &&
+            (key.len == 0 || memcmp(kv.p, key.p, key.len) == 0)) {
+            *out = v;
+            return 1;
+        }
+        c = d->nodes[v].next_sibling;
+    }
+    return 0;
+}
+
+/* Semantic tree equality between two parse-face DOMs: node kind, scalar
+ * value bytes + tag id + tag text, array order, table key sets (map key
+ * order is not semantically meaningful in TOML; values are compared in
+ * place). */
+static int tree_eq(const yep_dom* a, uint32_t an, const yep_dom* b, uint32_t bn, const char* path,
+                   int depth, char* err, size_t errcap) {
+    if (depth > 128) {
+        snprintf(err, errcap, "%s: nesting too deep", path);
+        return 0;
+    }
+    const yep_dnode* na = &a->nodes[an];
+    const yep_dnode* nb = &b->nodes[bn];
+    if (na->kind != nb->kind) {
+        snprintf(err, errcap, "%s: node kind %d != %d", path, (int)na->kind, (int)nb->kind);
+        return 0;
+    }
+    if (na->kind == YEP_DOM_SCALAR) {
+        if (na->tag_id != nb->tag_id) {
+            snprintf(err, errcap, "%s: tag id %u != %u", path, (unsigned)na->tag_id,
+                     (unsigned)nb->tag_id);
+            return 0;
+        }
+        yep_view va = nview(a, an);
+        yep_view vb = nview(b, bn);
+        if ((size_t)va.len != (size_t)vb.len || (va.len > 0 && memcmp(va.p, vb.p, va.len) != 0)) {
+            snprintf(err, errcap, "%s: value '%.*s' != '%.*s'", path,
+                     (int)(va.len < 48 ? va.len : 48), va.len > 0 ? va.p : "",
+                     (int)(vb.len < 48 ? vb.len : 48), vb.len > 0 ? vb.p : "");
+            return 0;
+        }
+        yep_view ta = tagview(a, an);
+        yep_view tb = tagview(b, bn);
+        if ((size_t)ta.len != (size_t)tb.len || (ta.len > 0 && memcmp(ta.p, tb.p, ta.len) != 0)) {
+            snprintf(err, errcap, "%s: tag text '%.*s' != '%.*s'", path, (int)ta.len,
+                     ta.len > 0 ? ta.p : "", (int)tb.len, tb.len > 0 ? tb.p : "");
+            return 0;
+        }
+        return 1;
+    }
+    if (na->kind == YEP_DOM_SEQUENCE) {
+        if (na->count != nb->count) {
+            snprintf(err, errcap, "%s: array length %u != %u", path, (unsigned)na->count,
+                     (unsigned)nb->count);
+            return 0;
+        }
+        uint32_t ca = na->first_child;
+        uint32_t cb = nb->first_child;
+        for (uint32_t i = 0; i < na->count; i++) {
+            if (ca == UINT32_MAX || cb == UINT32_MAX) {
+                snprintf(err, errcap, "%s: array child chain short", path);
+                return 0;
+            }
+            char sub[512];
+            snprintf(sub, sizeof sub, "%s[%u]", path, (unsigned)i);
+            if (!tree_eq(a, ca, b, cb, sub, depth + 1, err, errcap)) {
+                return 0;
+            }
+            ca = a->nodes[ca].next_sibling;
+            cb = b->nodes[cb].next_sibling;
+        }
+        return 1;
+    }
+    if (na->kind == YEP_DOM_MAPPING) {
+        if (na->count != nb->count) {
+            snprintf(err, errcap, "%s: table size %u != %u", path, (unsigned)na->count,
+                     (unsigned)nb->count);
+            return 0;
+        }
+        uint32_t ca = na->first_child;
+        while (ca != UINT32_MAX) {
+            yep_view kv = nview(a, ca);
+            uint32_t va = a->nodes[ca].next_sibling;
+            if (va == UINT32_MAX) {
+                snprintf(err, errcap, "%s: mapping chain short", path);
+                return 0;
+            }
+            uint32_t vb = UINT32_MAX;
+            if (!map_pair_val(b, bn, kv, &vb)) {
+                snprintf(err, errcap, "%s: missing key '%.*s'", path,
+                         (int)(kv.len < 48 ? kv.len : 48), kv.len > 0 ? kv.p : "");
+                return 0;
+            }
+            char sub[512];
+            snprintf(sub, sizeof sub, "%s.%.*s", path, (int)(kv.len < 64 ? kv.len : 64),
+                     kv.len > 0 ? kv.p : "");
+            if (!tree_eq(a, va, b, vb, sub, depth + 1, err, errcap)) {
+                return 0;
+            }
+            ca = a->nodes[va].next_sibling;
+        }
+        return 1;
+    }
+    snprintf(err, errcap, "%s: unexpected node kind %d", path, (int)na->kind);
+    return 0;
+}
+
+/* Emits `doc`, parses the emitted text back, checks the semantic tree
+ * equality and the second-emit byte idempotence. Returns 1 on success. */
+static int check_emit(YeptrisDocument doc, const char* line) {
+    char* out = NULL;
+    size_t olen = 0;
+    YeptrisStatus est = yeptris_toml_emit(doc, &out, &olen);
+    if (est != YEPTRIS_OK || out == NULL || out[olen] != '\0') {
+        fprintf(stderr, "toml-suite: EMIT FAILED %s (status %d)\n", line, (int)est);
+        free(out);
+        return 0;
+    }
+    YeptrisStatus pst = YEPTRIS_OK;
+    YeptrisDocument doc2 = yeptris_toml_parse(out, olen, 0, &pst);
+    if (doc2 == NULL) {
+        uint32_t l = 0, c = 0;
+        const char* msg = yeptris_last_error(&l, &c);
+        fprintf(stderr, "toml-suite: EMIT UNPARSEABLE %s: %s (%u:%u)\n  emitted: %s\n", line,
+                msg != NULL ? msg : "", l, c, out);
+        free(out);
+        return 0;
+    }
+    yep_dom* d1 = yep_doc_dom((yeptris_document*)doc);
+    yep_dom* d2 = yep_doc_dom((yeptris_document*)doc2);
+    int ok = 1;
+    if (d1 == NULL || d2 == NULL || d1->dcount != 1 || d2->dcount != 1) {
+        fprintf(stderr, "toml-suite: EMIT DOM unavailable %s\n", line);
+        ok = 0;
+    } else {
+        char err[1024];
+        err[0] = 0;
+        if (!tree_eq(d1, d1->docs[0], d2, d2->docs[0], "$", 0, err, sizeof err)) {
+            fprintf(stderr, "toml-suite: EMIT ROUNDTRIP MISMATCH %s: %s\n  emitted: %s\n", line,
+                    err, out);
+            ok = 0;
+        } else {
+            char* out2 = NULL;
+            size_t olen2 = 0;
+            YeptrisStatus est2 = yeptris_toml_emit(doc2, &out2, &olen2);
+            if (est2 != YEPTRIS_OK || out2 == NULL || olen2 != olen ||
+                (olen > 0 && memcmp(out2, out, olen) != 0)) {
+                fprintf(stderr,
+                        "toml-suite: EMIT NOT IDEMPOTENT %s (%zu vs %zu bytes)\n  first: %s\n  "
+                        "second: %s\n",
+                        line, olen, olen2, out, out2 != NULL ? out2 : "(null)");
+                ok = 0;
+            }
+            free(out2);
+        }
+    }
+    yeptris_document_free(doc2);
+    free(out);
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s <toml-test/tests dir>\n", argv[0]);
@@ -353,7 +530,7 @@ int main(int argc, char** argv) {
         return 77; /* ctest SKIP_RETURN_CODE */
     }
     char line[2048];
-    int vtot = 0, vok = 0, vmatch = 0, itot = 0, iok = 0, bad = 0;
+    int vtot = 0, vok = 0, vmatch = 0, rtrips = 0, itot = 0, iok = 0, bad = 0;
     while (fgets(line, sizeof line, lf) != NULL) {
         size_t n = strlen(line);
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
@@ -427,6 +604,11 @@ int main(int argc, char** argv) {
                     }
                     free(jbuf);
                 }
+                if (check_emit(doc, line)) {
+                    rtrips++;
+                } else {
+                    bad++;
+                }
             }
         } else {
             itot++;
@@ -457,7 +639,7 @@ int main(int argc, char** argv) {
     }
     fclose(lf);
     printf("toml-suite: valid parsed %d/%d, values matched %d/%d, invalid rejected %d/%d, "
-           "failures %d\n",
-           vok, vtot, vmatch, vtot, iok, itot, bad);
+           "emit round-trips %d/%d, failures %d\n",
+           vok, vtot, vmatch, vtot, iok, itot, rtrips, vtot, bad);
     return bad == 0 ? 0 : 1;
 }
