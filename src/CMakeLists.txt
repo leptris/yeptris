@@ -92,7 +92,8 @@ if(YEPTRIS_WITH_CBOR)
 endif()
 
 if(YEPTRIS_WITH_MSGPACK)
-    list(APPEND YEPTRIS_SOURCES yeptris/msgpack/decode.c yeptris/msgpack/encode.c)
+    list(APPEND YEPTRIS_SOURCES yeptris/msgpack/decode.c yeptris/msgpack/encode.c
+        yeptris/msgpack/timestamp.c)
 endif()
 
 if(YEPTRIS_WITH_TOML)

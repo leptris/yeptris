@@ -1081,4 +1081,223 @@ TEST(MsgPackEncode, UnencodableAndContract) {
     }
     yeptris_document_free(doc);
 }
+
+// ---- the timestamp extension (ext -1) (#1999) -------------------------
+
+struct TsVector {
+    int64_t sec;
+    uint32_t ns;
+    const char* payload; // the ext payload hex
+    const char* item;    // the full ext item hex (type -1, shortest form)
+};
+
+// The spec's three forms at their boundaries (payloads computed from the
+// spec's bit layouts: 32-bit unsigned seconds; 64-bit = 30-bit nanos |
+// 34-bit unsigned seconds; 96-bit = 32-bit unsigned nanos + 64-bit signed
+// seconds).
+const TsVector kTsVectors[] = {
+    {0, 0, "00000000", "d6ff00000000"},
+    {1, 0, "00000001", "d6ff00000001"},
+    {INT64_C(4294967295), 0, "ffffffff", "d6ffffffffff"},
+    {INT64_C(4294967296), 0, "0000000100000000", "d7ff0000000100000000"},
+    {INT64_C(17179869183), 0, "00000003ffffffff", "d7ff00000003ffffffff"},
+    {0, 1, "0000000400000000", "d7ff0000000400000000"},
+    {1, 1, "0000000400000001", "d7ff0000000400000001"},
+    {INT64_C(4294967295), 999999999, "ee6b27fcffffffff", "d7ffee6b27fcffffffff"},
+    {INT64_C(17179869183), 999999999, "ee6b27ffffffffff", "d7ffee6b27ffffffffff"},
+    {INT64_C(17179869184), 0, "000000000000000400000000", "c70cff000000000000000400000000"},
+    {INT64_C(-1), 0, "00000000ffffffffffffffff", "c70cff00000000ffffffffffffffff"},
+    {INT64_C(-1), 999999999, "3b9ac9ffffffffffffffffff", "c70cff3b9ac9ffffffffffffffffff"},
+    {INT64_MIN, 0, "000000008000000000000000", "c70cff000000008000000000000000"},
+    {INT64_MAX, 999999999, "3b9ac9ff7fffffffffffffff", "c70cff3b9ac9ff7fffffffffffffff"},
+};
+
+TEST(MsgPackTimestamp, DecodeWireForms) {
+    for (const TsVector& v : kTsVectors) {
+        std::vector<uint8_t> p = hx(v.payload);
+        int64_t sec = 99;
+        uint32_t ns = 99;
+        EXPECT_EQ(yeptris_msgpack_timestamp_parts(p.data(), p.size(), &sec, &ns), YEPTRIS_OK)
+            << v.payload;
+        EXPECT_EQ(sec, v.sec) << v.payload;
+        EXPECT_EQ(ns, v.ns) << v.payload;
+        // the DOM contract: the item decodes to tag ext:-1 + payload bytes,
+        // and STRICT accepts every shortest form
+        expect_ok(v.item, Ext("ext:-1", std::string((const char*)p.data(), p.size())),
+                  YEPTRIS_MSGPACK_STRICT);
+    }
+}
+
+TEST(MsgPackTimestamp, DecodeMalformed) {
+    // payload lengths other than 4/8/12 are malformed
+    const size_t bad_lens[] = {0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 16};
+    std::vector<uint8_t> bytes(16, 0);
+    for (size_t n : bad_lens) {
+        int64_t sec = 7;
+        uint32_t ns = 7;
+        EXPECT_EQ(yeptris_msgpack_timestamp_parts(bytes.data(), n, &sec, &ns), YEPTRIS_ERROR_PARSE)
+            << n;
+        EXPECT_EQ(sec, 7);
+        EXPECT_EQ(ns, 7u);
+    }
+    // nanoseconds above 999999999 reject in both the 64-bit and 96-bit forms
+    const char* bad_nanos[] = {
+        "ee6b280000000000",         // ts64: nanos 1000000000, sec 0
+        "fffffffc00000000",         // ts64: nanos 2^30-1, sec 0
+        "3b9aca000000000000000000", // ts96: nanos 1000000000, sec 0
+        "ffffffff0000000000000000", // ts96: nanos 2^32-1, sec 0
+    };
+    for (const char* h : bad_nanos) {
+        std::vector<uint8_t> p = hx(h);
+        int64_t sec = 0;
+        uint32_t ns = 0;
+        EXPECT_EQ(yeptris_msgpack_timestamp_parts(p.data(), p.size(), &sec, &ns),
+                  YEPTRIS_ERROR_PARSE)
+            << h;
+        uint32_t line = 0, col = 0;
+        std::string msg = yeptris_last_error(&line, &col);
+        EXPECT_NE(msg.find("nanoseconds"), std::string::npos) << msg;
+    }
+    // NULL payload is an argument error; a NULL out pointer discards that field
+    EXPECT_EQ(yeptris_msgpack_timestamp_parts(nullptr, 4, nullptr, nullptr), YEPTRIS_ERROR_ARG);
+    std::vector<uint8_t> p = hx("0000000400000001"); // ts64 (sec 1, ns 1)
+    int64_t sec = 0;
+    uint32_t ns = 0;
+    EXPECT_EQ(yeptris_msgpack_timestamp_parts(p.data(), p.size(), &sec, nullptr), YEPTRIS_OK);
+    EXPECT_EQ(sec, 1);
+    EXPECT_EQ(yeptris_msgpack_timestamp_parts(p.data(), p.size(), nullptr, &ns), YEPTRIS_OK);
+    EXPECT_EQ(ns, 1u);
+    EXPECT_EQ(yeptris_msgpack_timestamp_parts(p.data(), p.size(), nullptr, nullptr), YEPTRIS_OK);
+}
+
+TEST(MsgPackTimestamp, EncodeShortestForms) {
+    for (const TsVector& v : kTsVectors) {
+        unsigned char out[12];
+        memset(out, 0xAA, sizeof(out));
+        size_t w = 0;
+        EXPECT_EQ(yeptris_msgpack_timestamp_encode(v.sec, v.ns, out, sizeof(out), &w), YEPTRIS_OK);
+        EXPECT_EQ(hex_of(out, w), std::string(v.payload)) << v.sec << "/" << v.ns;
+        // round-trip: the encoded payload decodes back to the same fields
+        int64_t sec = 0;
+        uint32_t ns = 0;
+        EXPECT_EQ(yeptris_msgpack_timestamp_parts(out, w, &sec, &ns), YEPTRIS_OK);
+        EXPECT_EQ(sec, v.sec);
+        EXPECT_EQ(ns, v.ns);
+    }
+    // sizing query: out == NULL reports the need
+    size_t w = 0;
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(0, 0, nullptr, 0, &w), YEPTRIS_OK);
+    EXPECT_EQ(w, 4u);
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(INT64_C(4294967296), 0, nullptr, 0, &w), YEPTRIS_OK);
+    EXPECT_EQ(w, 8u);
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(-1, 0, nullptr, 0, &w), YEPTRIS_OK);
+    EXPECT_EQ(w, 12u);
+    // written may be NULL; an exact or oversized cap writes
+    unsigned char out[12];
+    memset(out, 0xAA, sizeof(out));
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(1, 0, out, 12, nullptr), YEPTRIS_OK);
+    EXPECT_EQ(hex_of(out, 4), "00000001");
+    memset(out, 0xAA, sizeof(out));
+    w = 0;
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(1, 0, out, 4, &w), YEPTRIS_OK);
+    EXPECT_EQ(w, 4u);
+    EXPECT_EQ(hex_of(out, 4), "00000001");
+    // a short cap writes nothing and reports the need
+    memset(out, 0xAA, sizeof(out));
+    w = 0;
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(-1, 0, out, 11, &w), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(w, 12u);
+    for (size_t k = 0; k < sizeof(out); k++) {
+        EXPECT_EQ(out[k], 0xAA);
+    }
+    // nanoseconds out of range
+    memset(out, 0xAA, sizeof(out));
+    w = 99;
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(0, 1000000000u, out, sizeof(out), &w),
+              YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(w, 0u);
+    EXPECT_EQ(yeptris_msgpack_timestamp_encode(0, UINT32_MAX, out, sizeof(out), &w),
+              YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(w, 0u);
+    EXPECT_EQ(out[0], 0xAA);
+}
+
+TEST(MsgPackTimestamp, StrictMinimalityAndEncodeNormalization) {
+    // A non-minimal timestamp is accepted by lenient decode (the DOM keeps
+    // tag ext:-1 + payload bytes) and re-encoded in its shortest form by
+    // both encode modes; STRICT rejects it as non-minimal.
+    struct NonMinimal {
+        const char* item;    // the non-minimal wire item
+        const char* payload; // its payload bytes
+        const char* minimal; // the shortest item for the same value
+    };
+    const NonMinimal nm[] = {
+        {"d7ff0000000000000000", "0000000000000000", "d6ff00000000"}, // ts64 (0, 0)
+        {"d7ff0000000000000001", "0000000000000001", "d6ff00000001"}, // ts64 (1, 0)
+        {"d7ff00000000ffffffff", "00000000ffffffff", "d6ffffffffff"}, // ts64 (2^32-1, 0)
+        {"c70cff000000000000000000000000", "000000000000000000000000", "d6ff00000000"},
+        {"c70cff3b9ac9ff00000003ffffffff", "3b9ac9ff00000003ffffffff",
+         "d7ffee6b27ffffffffff"}, // ts96 (2^34-1, 999999999) -> ts64
+        {"c70cff000000050000000100000000", "000000050000000100000000",
+         "d7ff0000001500000000"}, // ts96 (2^32, 5) -> ts64
+    };
+    for (const NonMinimal& v : nm) {
+        std::vector<uint8_t> b = hx(v.item);
+        std::vector<uint8_t> p = hx(v.payload);
+        Dec lenient(b);
+        ASSERT_EQ(lenient.st, YEPTRIS_OK) << v.item;
+        EXPECT_TRUE(walk(lenient.dom(), lenient.root(),
+                         Ext("ext:-1", std::string((const char*)p.data(), p.size()))))
+            << v.item;
+        Dec strict(b, YEPTRIS_MSGPACK_STRICT);
+        EXPECT_EQ(strict.st, YEPTRIS_ERROR_PARSE) << v.item;
+        EXPECT_EQ(strict.doc, nullptr) << v.item;
+        uint32_t line = 0, col = 0;
+        std::string msg = yeptris_last_error(&line, &col);
+        EXPECT_NE(msg.find("non-minimal timestamp"), std::string::npos) << msg;
+        // both encode modes emit the shortest form
+        EXPECT_EQ(enc_hex((YeptrisDocument)lenient.doc, YEPTRIS_MSGPACK_CANONICAL), v.minimal)
+            << v.item;
+        size_t n = 0;
+        void* enc = yeptris_msgpack_encode((YeptrisDocument)lenient.doc, 0, &n);
+        ASSERT_NE(enc, nullptr);
+        EXPECT_EQ(hex_of((const uint8_t*)enc, n), std::string(v.minimal)) << v.item;
+        free(enc);
+        // the normalized bytes are stable: strict decode -> canonical encode
+        std::vector<uint8_t> m = hx(v.minimal);
+        Dec md(m, YEPTRIS_MSGPACK_STRICT);
+        ASSERT_EQ(md.st, YEPTRIS_OK) << v.minimal;
+        EXPECT_EQ(enc_hex((YeptrisDocument)md.doc, YEPTRIS_MSGPACK_CANONICAL), v.minimal);
+    }
+    // Malformed ext:-1 payloads stay opaque in both modes and round-trip
+    // byte-for-byte under STRICT (the DOM contract; the fuzz corpus's
+    // 2-byte timestamp_ext.msgpack is one of them).
+    const char* opaque[] = {
+        "d5ff0102",                             // 2-byte payload
+        "c700ff",                               // empty payload
+        "d8ff0102030405060708090a0b0c0d0e0f10", // 16-byte payload (fixext 16)
+        "d7ffee6b280000000000",                 // ts64 nanos 1000000000
+        "c70cff3b9aca000000000000000000",       // ts96 nanos 1000000000
+    };
+    for (const char* h : opaque) {
+        std::vector<uint8_t> b = hx(h);
+        Dec d(b, YEPTRIS_MSGPACK_STRICT);
+        ASSERT_EQ(d.st, YEPTRIS_OK) << h;
+        EXPECT_EQ(enc_hex((YeptrisDocument)d.doc, YEPTRIS_MSGPACK_CANONICAL), h);
+    }
+    // minimal forms pass STRICT unchanged
+    const char* minimal_items[] = {
+        "d6ff00000000",
+        "d7ff0000000400000000",           // ts64 (0, 1): 32-bit cannot hold nanos
+        "d7ff0000000400000001",           // ts64 (1, 1)
+        "c70cff00000000ffffffffffffffff", // ts96 (-1, 0)
+        "c70cff000000000000000400000000", // ts96 (2^34, 0)
+    };
+    for (const char* h : minimal_items) {
+        std::vector<uint8_t> b = hx(h);
+        Dec d(b, YEPTRIS_MSGPACK_STRICT);
+        ASSERT_EQ(d.st, YEPTRIS_OK) << h;
+        EXPECT_EQ(enc_hex((YeptrisDocument)d.doc, YEPTRIS_MSGPACK_CANONICAL), h);
+    }
+}
 } // namespace
