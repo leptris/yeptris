@@ -1034,10 +1034,14 @@ static int te_gather_pairs(temit* e, uint32_t map, uint32_t** out_kids, uint32_t
     if (pairs == 0) {
         return 1;
     }
-    if ((size_t)pairs > SIZE_MAX / (2 * sizeof(uint32_t))) {
+    /* Portable size overflow guard (a constant SIZE_MAX compare against a
+     * uint32_t trips -Wtype-limits on 64-bit): the multiplication wrapping
+     * back to anything but `pairs` means the byte count did not fit. */
+    size_t kids_bytes = (size_t)pairs * 2 * sizeof(uint32_t);
+    if (kids_bytes / (2 * sizeof(uint32_t)) != (size_t)pairs) {
         return te_failf(e, YEPTRIS_ERROR_MEMORY, "toml emit: table too large");
     }
-    uint32_t* kids = malloc((size_t)pairs * 2 * sizeof(uint32_t));
+    uint32_t* kids = malloc(kids_bytes);
     if (kids == NULL) {
         return te_failf(e, YEPTRIS_ERROR_MEMORY, "toml emit: out of memory");
     }
