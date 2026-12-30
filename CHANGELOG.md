@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **CBOR diagnostic notation: `yeptris_cbor_diag` / `yeptris_cbor_diag_into` and the parser `yeptris_cbor_diag_parse`** — RFC 8949 §8 diagnostic notation on the CBOR face (`src/yeptris/cbor/diag.c`, `diag_parse.c`, declared in `<yeptris/cbor.h>`). `yeptris_cbor_diag` (malloc'd NUL-terminated, caller frees) and its sizing twin `yeptris_cbor_diag_into` (buf == NULL: exact byte count; cap too small: nothing written, need returned) render one well-formed CBOR data item as diagnostic text: full unsigned/negative integers, half/single/double floats through the shared shortest-round-trip printer with `NaN`/`Infinity`/`-Infinity`, byte strings `h'..'`, text strings with JSON escapes (§8; `YEPTRIS_CBOR_DIAG_ASCII` 0x4 selects Appendix A's ASCII-only `\uXXXX`/surrogate-pair form), definite arrays/maps `[...]`/`{k: v}`, indefinite forms `[_ ...]`/`{_ ...}` and the chunk form `(_ h'..', h'..')`/`(_ "..", "..")` with `''_`/`""_` for zero chunks, tags `N(content)`, and simple values `false`/`true`/`null`/`undefined`/`simple(N)`. Malformed input (the same well-formedness rejects as `yeptris_cbor_decode`: reserved additional info, truncation, indefinite-chunk rules, ill-formed UTF-8 → `YEPTRIS_ERROR_ENCODING`, depth guard → `YEPTRIS_ERROR_DEPTH`, trailing bytes) fails with the usual status and `yeptris_last_error()` byte offset; the walker builds no DOM, so container map keys and duplicate keys render too. The twin `yeptris_cbor_diag_parse` parses one diagnostic item — the s8/s8.1 spellings (`h'`/`b32'`/`h32'`/`b64'` unpadded, `[_ ...]`/`{_ ...}`/`(_ ...)`, `''_`/`""_`, `(_ '')`/`(_ "")`, encoding indicators with `_1`/`_2`/`_3` width hints, JSON escapes incl. surrogate pairs) — back to canonical CBOR (minimal heads, preferred floats, indefinite syntax and chunk structure preserved), so a canonical input round-trips byte-for-byte (`parse(diag(x)) == x`) and any well-formed input re-encodes to its canonical form. Gated by `CborDiag.*` / `CborDiagParse.*` (RFC 8949 §8 examples verbatim, every Appendix A diagnostic row, exact round-trip over Appendix A, Appendix F rejects on both faces, depth guard, sizing/argument contracts, and the fuzz-corpus sweep), 0 leaks (#1998)
+
 ## [0.6.124] - 2026-12-30
 
 ### Added

@@ -75,6 +75,7 @@ add_executable(test_unit
     unit/test_jmespath.cpp
     unit/test_jsonpath.cpp
     unit/test_cbor.cpp
+    unit/test_cbor_diag.cpp
     unit/test_cbor_marshal.cpp
     unit/test_msgpack.cpp
     unit/test_toml.cpp
@@ -82,6 +83,7 @@ add_executable(test_unit
 target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"
     TEST_FUZZ_PARSE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/parse"
+    TEST_CBOR_FUZZ_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/cbor"
     TEST_JSONSCHEMA_OUTPUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/output"
     TEST_JSON_PATCH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-patch-tests"
     TEST_JMESPATH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/jmespath-test"
