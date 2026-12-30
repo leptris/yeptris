@@ -1,5 +1,5 @@
 {
-  "lines": 84.9,
-  "functions": 46.7,
-  "note": "Baseline percentages over src/yeptris/ measured by scripts/coverage.sh on the coverage workflow (ubuntu-latest): lines 84.97% (32776/38574), functions 46.78% (1408/3010) on 2026-12-29 after #1970 (plan slice two) merged into main; the earlier baseline on this branch was lines 85.32% (31946/37444), functions 46.04% (1366/2967). The line floor moves 85.3 -> 84.9 because the merged plan slice added ~1130 instrumented lines of which ~830 are exercised by the unit suite and the corpus walkers (function coverage rose 46.04 -> 46.78). Recorded rounded down to a 0.1 step so a single-line rounding wobble does not flake the gate. The gate fails when a measured dimension drops below its floor; raise the floor after a PR improves coverage, never lower it without an explicit decision in that PR."
+  "lines": 83.8,
+  "functions": 48.4,
+  "note": "Baseline percentages over src/yeptris/ measured by scripts/coverage.sh on the coverage workflow (ubuntu-latest): lines 83.89% (42431/50578), functions 48.44% (1785/3685) on 2026-12-30 on the batch branch (run 52652357286) that added the grammar generator, CST comment round-trip, DOM mutation, TOML, CLI convert/validate/fmt, JSONPath and trust surfaces; the earlier floor on main after #1970 was lines 84.9, functions 46.7. The line floor moves 84.9 -> 83.8 because the batch adds ~12000 instrumented lines (9655 of them covered, 80.4%, across the new modules and the CLI; function coverage rose 46.78 -> 48.44). Recorded rounded down to a 0.1 step so a single-line rounding wobble does not flake the gate. The gate fails when a measured dimension drops below its floor; raise the floor after a PR improves coverage, never lower it without an explicit decision in that PR."
 }
