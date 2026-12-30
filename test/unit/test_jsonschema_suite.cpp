@@ -379,9 +379,11 @@ static void run_file(const fs::path& path, const RunOpts& opts, Stats& stats) {
         std::vector<Span> tests = array_items(member(g, "tests"));
         if (!schema.ok()) {
             for (const auto& t : tests) {
+                std::string tname = unquote(member(t, "description"));
                 stats.total++;
                 stats.failed++;
-                stats.failures[path.filename().string()].push_back(gname + " :: (no schema)");
+                stats.failures[path.filename().string()].push_back(gname + " :: " + tname +
+                                                                   " (no schema)");
             }
             continue;
         }
