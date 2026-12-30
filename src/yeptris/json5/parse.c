@@ -588,9 +588,16 @@ static int j5_string(j5p* p, int is_key) {
             j5_tok_end(p);
             size_t clen = p->sb_len - sb_base;
             uint32_t clen32 = (uint32_t)clen;
-            uint8_t clean = clen32 == 0 ? 1 : (uint8_t)yep_scan_json_clean(p->sb + sb_base, clen32);
-            int ok = j5_scalar(p, p->sb + sb_base, clen32, 0, style, 0, YEPTRIS_TAG_STR, clean) !=
+            int ok;
+            if (clen32 == 0) {
+                /* a continuation-only string decodes to empty: the scratch
+                 * buffer may never have been allocated (no null-plus-zero) */
+                ok = j5_scalar(p, "", 0, 0, style, 0, YEPTRIS_TAG_STR, 1) != UINT32_MAX;
+            } else {
+                uint8_t clean = (uint8_t)yep_scan_json_clean(p->sb + sb_base, clen32);
+                ok = j5_scalar(p, p->sb + sb_base, clen32, 0, style, 0, YEPTRIS_TAG_STR, clean) !=
                      UINT32_MAX;
+            }
             p->sb_len = sb_base;
             return ok;
         }
