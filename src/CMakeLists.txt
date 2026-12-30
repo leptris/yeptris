@@ -58,6 +58,7 @@ set(YEPTRIS_SOURCES
     yeptris/validate/jsonschema.c
     yeptris/validate/registry.c
     yeptris/validate/output.c
+    yeptris/validate/format.c
     yeptris/validate/stream.c
     yeptris/tape.c
     yeptris/plan.c

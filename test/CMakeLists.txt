@@ -63,6 +63,7 @@ add_executable(test_unit
     unit/test_line_shape.cpp
     unit/test_schema.cpp
     unit/test_validate.cpp
+    unit/test_jsonschema_suite.cpp
     unit/test_stream_iter.cpp
     unit/test_validate_stream.cpp
     unit/test_validate_output.cpp
@@ -89,7 +90,9 @@ target_compile_definitions(test_unit PRIVATE
     TEST_JSONSCHEMA_OUTPUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/output"
     TEST_JSON_PATCH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-patch-tests"
     TEST_JMESPATH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/jmespath-test"
-    TEST_JSONPATH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/jsonpath-compliance-test-suite")
+    TEST_JSONPATH_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/jsonpath-compliance-test-suite"
+    TEST_JSONSCHEMA_SUITE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json-schema-test-suite"
+    TEST_JSONSCHEMA_META_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/meta")
 
 find_package(Threads REQUIRED)
 target_link_libraries(test_unit PRIVATE yeptris_static Threads::Threads
@@ -397,6 +400,16 @@ add_test(
             ${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/carries.txt
             ${CMAKE_CURRENT_SOURCE_DIR}/conformance/jsonschema/optional
 )
+# the fetched upstream JSON-Schema-Test-Suite draft2020-12 corpus (#1996):
+# the GoogleTest compliance suites run every mandatory + format case
+# against the validate face; the corpus is fetched on demand, so an
+# absent one reports skipped rather than failed
+add_test(
+    NAME jsonschema-corpus
+    COMMAND test_unit --gtest_filter=JsonSchemaCorpus.*
+)
+set_tests_properties(jsonschema-corpus PROPERTIES
+    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]")
 add_test(
     NAME fuzz-roundtrip-corpus
     COMMAND fuzz_roundtrip ${CMAKE_CURRENT_SOURCE_DIR}/port/libyaml/snapshots

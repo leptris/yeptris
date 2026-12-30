@@ -159,6 +159,7 @@ static_assert(YEPTRIS_DIAG_MAX_CONTAINS == 32, "pinned ABI value");
 static_assert(YEPTRIS_DIAG_DEPENDENT_REQUIRED == 33, "pinned ABI value (sweep tail)");
 static_assert(YEPTRIS_DIAG_UNEVALUATED_PROPERTY == 34, "pinned ABI value (annotation model)");
 static_assert(YEPTRIS_DIAG_UNEVALUATED_ITEM == 35, "pinned ABI value (annotation model tail)");
+static_assert(YEPTRIS_DIAG_FORMAT == 36, "pinned ABI value (format-assertion vocabulary, #1996)");
 static_assert(sizeof(yeptris_diagnostic) == 400, "diagnostic layout pinned");
 static_assert(YEPTRIS_DIAG_PATH_MAX == 256, "diagnostic path slot pinned");
 static_assert(YEPTRIS_DIAG_DETAIL_MAX == 128, "diagnostic detail slot pinned");

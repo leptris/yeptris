@@ -2457,3 +2457,313 @@ TEST(ValidateFull, CoreChecksStillRun) {
     EXPECT_EQ(d3->code, (uint32_t)YEPTRIS_DIAG_DUPLICATE_KEY);
     free_report(r);
 }
+
+// ---- the format assertion vocabulary and dialect negotiation (#1996) ----
+
+namespace {
+
+struct JsRun {
+    YeptrisStatus st = YEPTRIS_OK;
+    yeptris_validate_report* r = nullptr;
+    ~JsRun() {
+        yeptris_validate_report_free(r);
+    }
+};
+
+// Compiles + validates through the options-bearing face; one call.
+static void js_validate_ex(const std::string& schema, const std::string& doc,
+                           const yeptris_schema_options* opts, JsRun* out) {
+    yeptris_schema* s = yeptris_schema_compile_ex(schema.data(), schema.size(), opts);
+    if (s == nullptr) {
+        out->st = YEPTRIS_ERROR_ARG;
+        return;
+    }
+    out->st = yeptris_schema_validate(s, doc.data(), doc.size(), &out->r);
+    yeptris_schema_free(s);
+}
+
+static void resource_pair(const char* uri, const char* bytes, yeptris_schema_resource* r) {
+    r->uri = uri;
+    r->uri_len = (uint32_t)strlen(uri);
+    r->schema = bytes;
+    r->schema_len = (uint32_t)strlen(bytes);
+}
+
+static yeptris_schema_options opts_with(const yeptris_schema_resource* res, uint32_t n,
+                                        uint32_t format_assertion) {
+    yeptris_schema_options o;
+    memset(&o, 0, sizeof(o));
+    o.size = sizeof(o);
+    o.resources = res;
+    o.resource_count = n;
+    o.format_assertion = format_assertion;
+    return o;
+}
+
+} // namespace
+
+TEST(ValidateJsonSchemaFormat, AnnotationByDefaultAssertionByOption) {
+    const std::string schema = "{\"format\":\"email\"}";
+    // format-annotation dialect (no $schema -> the standard 2020-12
+    // metastchema): the keyword is an annotation, never an assertion
+    {
+        JsRun run;
+        js_validate_ex(schema, "\"not-an-email\"", nullptr, &run);
+        EXPECT_EQ(run.st, YEPTRIS_OK);
+    }
+    // the compile option forces assertion (the annotation vocabulary's
+    // optional MAY; the suite's optional/format mode)
+    yeptris_schema_options o = opts_with(nullptr, 0, 1);
+    {
+        JsRun run;
+        js_validate_ex(schema, "\"not-an-email\"", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_ERROR_SCHEMA);
+        ASSERT_NE(run.r, nullptr);
+        ASSERT_EQ(yeptris_validate_report_count(run.r), (size_t)1);
+        const yeptris_diagnostic* d = yeptris_validate_report_at(run.r, 0);
+        EXPECT_EQ(d->code, (uint32_t)YEPTRIS_DIAG_FORMAT);
+    }
+    {
+        JsRun run;
+        js_validate_ex(schema, "\"joe.bloggs@example.com\"", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_OK);
+    }
+    // all published formats apply to strings only
+    {
+        JsRun run;
+        js_validate_ex(schema, "12", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_OK);
+    }
+}
+
+TEST(ValidateJsonSchemaFormat, VocabularyDeclarationGatesAssertion) {
+    // a custom metastchema whose $vocabulary includes the format-
+    // assertion vocabulary; the true and false required flags both
+    // assert for an implementation that recognizes the vocabulary
+    const char* meta_true =
+        "{\"$id\":\"http://example.test/meta-fa-true\","
+        "\"$vocabulary\":{\"https://json-schema.org/draft/2020-12/vocab/core\":true,"
+        "\"https://json-schema.org/draft/2020-12/vocab/format-assertion\":true}}";
+    const char* meta_false =
+        "{\"$id\":\"http://example.test/meta-fa-false\","
+        "\"$vocabulary\":{\"https://json-schema.org/draft/2020-12/vocab/core\":true,"
+        "\"https://json-schema.org/draft/2020-12/vocab/format-assertion\":false}}";
+    yeptris_schema_resource res[2];
+    resource_pair("http://example.test/meta-fa-true", meta_true, &res[0]);
+    resource_pair("http://example.test/meta-fa-false", meta_false, &res[1]);
+    yeptris_schema_options o = opts_with(res, 2, 0);
+    const char* schemas[] = {
+        "{\"$schema\":\"http://example.test/meta-fa-true\",\"format\":\"ipv4\"}",
+        "{\"$schema\":\"http://example.test/meta-fa-false\",\"format\":\"ipv4\"}",
+    };
+    for (const char* schema : schemas) {
+        JsRun bad;
+        js_validate_ex(schema, "\"not-an-ipv4\"", &o, &bad);
+        EXPECT_EQ(bad.st, YEPTRIS_ERROR_SCHEMA) << schema;
+        ASSERT_NE(bad.r, nullptr);
+        EXPECT_EQ(yeptris_validate_report_at(bad.r, 0)->code, (uint32_t)YEPTRIS_DIAG_FORMAT);
+        JsRun good;
+        js_validate_ex(schema, "\"127.0.0.1\"", &o, &good);
+        EXPECT_EQ(good.st, YEPTRIS_OK) << schema;
+    }
+    // the standard 2020-12 dialect names format-annotation only: the
+    // same format assertion does not fire without the option
+    {
+        JsRun run;
+        js_validate_ex("{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\","
+                       "\"format\":\"ipv4\"}",
+                       "\"not-an-ipv4\"", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_OK);
+    }
+}
+
+TEST(ValidateJsonSchemaFormat, UnknownFormatOnlyFailsUnderAssertionVocabulary) {
+    const char* meta = "{\"$id\":\"http://example.test/meta-fa\","
+                       "\"$vocabulary\":{\"https://json-schema.org/draft/2020-12/vocab/core\":true,"
+                       "\"https://json-schema.org/draft/2020-12/vocab/format-assertion\":true}}";
+    yeptris_schema_resource res[1];
+    resource_pair("http://example.test/meta-fa", meta, &res[0]);
+    // forced assertion in the annotation dialect: an unrecognized
+    // format is ignored (the suite's unknown.json expects valid)
+    {
+        yeptris_schema_options o = opts_with(nullptr, 0, 1);
+        JsRun run;
+        js_validate_ex("{\"format\":\"unknown\"}", "\"string\"", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_OK);
+    }
+    // the format-assertion vocabulary: an unknown format MUST fail
+    {
+        yeptris_schema_options o = opts_with(res, 1, 0);
+        JsRun run;
+        js_validate_ex("{\"$schema\":\"http://example.test/meta-fa\",\"format\":\"unknown\"}",
+                       "\"string\"", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_ERROR_SCHEMA);
+        ASSERT_NE(run.r, nullptr);
+        EXPECT_EQ(yeptris_validate_report_at(run.r, 0)->code, (uint32_t)YEPTRIS_DIAG_FORMAT);
+    }
+}
+
+TEST(ValidateJsonSchemaVocabulary, CustomMetaschemaVocabularyMasks) {
+    // a dialect that omits the validation vocabulary: applicator
+    // keywords still apply, validation keywords do not assert
+    const char* meta = "{\"$id\":\"http://example.test/meta-no-validation\","
+                       "\"$vocabulary\":{\"https://json-schema.org/draft/2020-12/vocab/core\":true,"
+                       "\"https://json-schema.org/draft/2020-12/vocab/applicator\":true}}";
+    yeptris_schema_resource res[1];
+    resource_pair("http://example.test/meta-no-validation", meta, &res[0]);
+    yeptris_schema_options o = opts_with(res, 1, 0);
+    const char* schema = "{\"$schema\":\"http://example.test/meta-no-validation\","
+                         "\"properties\":{\"bad\":false,\"n\":{\"minimum\":10}}}";
+    {
+        JsRun run;
+        js_validate_ex(schema, "{\"n\": 1}", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_OK); /* minimum is not in the dialect */
+    }
+    {
+        JsRun run;
+        js_validate_ex(schema, "{\"bad\": 1}", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_ERROR_SCHEMA); /* properties still applies */
+    }
+    // an unrecognized optional vocabulary is ignored ...
+    const char* meta_opt =
+        "{\"$id\":\"http://example.test/meta-opt\","
+        "\"$vocabulary\":{\"https://json-schema.org/draft/2020-12/vocab/core\":true,"
+        "\"https://json-schema.org/draft/2020-12/vocab/validation\":true,"
+        "\"http://example.test/vocab/custom\":false}}";
+    const char* meta_req =
+        "{\"$id\":\"http://example.test/meta-req\","
+        "\"$vocabulary\":{\"https://json-schema.org/draft/2020-12/vocab/core\":true,"
+        "\"http://example.test/vocab/custom\":true}}";
+    yeptris_schema_resource r2[2];
+    resource_pair("http://example.test/meta-opt", meta_opt, &r2[0]);
+    resource_pair("http://example.test/meta-req", meta_req, &r2[1]);
+    yeptris_schema_options o2 = opts_with(r2, 2, 0);
+    {
+        JsRun run;
+        js_validate_ex("{\"$schema\":\"http://example.test/meta-opt\",\"type\":\"number\"}",
+                       "\"foobar\"", &o2, &run);
+        EXPECT_EQ(run.st, YEPTRIS_ERROR_SCHEMA);
+    }
+    // ... an unrecognized REQUIRED vocabulary refuses the schema (the
+    // 2020-12 core spec: an implementation must refuse it)
+    {
+        const char* refused = "{\"$schema\":\"http://example.test/meta-req\",\"type\":\"number\"}";
+        yeptris_schema* s2 = yeptris_schema_compile_ex(refused, strlen(refused), &o2);
+        EXPECT_EQ(s2, nullptr);
+        yeptris_schema_free(s2);
+    }
+}
+
+TEST(ValidateJsonSchemaExternal, CallerSuppliedDocumentsResolveReferences) {
+    const char* ext = "{\"$id\":\"http://example.test/ext.json\",\"type\":\"integer\"}";
+    const char* schema = "{\"$ref\":\"http://example.test/ext.json\"}";
+    // without the document the reference resolves nowhere (no I/O)
+    {
+        JsRun run;
+        js_validate_ex(schema, "5", nullptr, &run);
+        EXPECT_EQ(run.st, YEPTRIS_ERROR_SCHEMA);
+        ASSERT_NE(run.r, nullptr);
+        EXPECT_EQ(yeptris_validate_report_at(run.r, 0)->code, (uint32_t)YEPTRIS_DIAG_REF);
+    }
+    // with the document supplied, the reference resolves
+    yeptris_schema_resource res[1];
+    resource_pair("http://example.test/ext.json", ext, &res[0]);
+    yeptris_schema_options o = opts_with(res, 1, 0);
+    {
+        JsRun run;
+        js_validate_ex(schema, "5", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_OK);
+    }
+    {
+        JsRun run;
+        js_validate_ex(schema, "\"x\"", &o, &run);
+        EXPECT_EQ(run.st, YEPTRIS_ERROR_SCHEMA);
+        ASSERT_NE(run.r, nullptr);
+        EXPECT_EQ(yeptris_validate_report_at(run.r, 0)->code, (uint32_t)YEPTRIS_DIAG_TYPE);
+    }
+}
+
+TEST(ValidateJsonSchemaExternal, OptionsAreSizeVersioned) {
+    // an older caller's short options struct reaches only `size`: the
+    // other fields are not read (defaults: no external documents, no
+    // forced format assertion)
+    struct Short {
+        uint32_t size;
+    };
+    Short s;
+    s.size = sizeof(Short);
+    // the compiler warning game of a short struct handed to an API is
+    // the FFI's; the size-versioned read is what the C test pins
+    const void* p = &s;
+    yeptris_schema_options* o = reinterpret_cast<yeptris_schema_options*>(const_cast<void*>(p));
+    JsRun run;
+    js_validate_ex("{\"format\":\"email\"}", "\"not-an-email\"", o, &run);
+    EXPECT_EQ(run.st, YEPTRIS_OK);
+}
+
+TEST(ValidateJsonSchemaFormat, PublishedFormatChecks) {
+    // one valid and one invalid sample per published 2020-12 format
+    // (the full corpus pins live in the JsonSchemaCorpus suite)
+    struct Case {
+        const char* format;
+        const char* good;
+        const char* bad;
+    };
+    const Case cases[] = {
+        {"date-time", "1963-06-19T08:30:06.283185Z", "1990-02-31T15:59:59.123-08:00"},
+        {"date", "2020-02-29", "2021-02-29"},
+        {"time", "08:30:06+00:20", "24:00:00Z"},
+        {"duration", "P4DT12H30M5S", "PT1D"},
+        {"email", "joe.bloggs@example.com", "te..st@example.com"},
+        {"idn-email",
+         "\xec\x8b\xa4\xeb\xa1\x80@\xec\x8b\xa4\xeb\xa1\x80.\xed\x85\x8c\xec\x8a\xa4\xed\x8a\xb8",
+         "2962"},
+        {"hostname", "www.example.com", "-hostname"},
+        {"idn-hostname", "l\xc2\xb7l", "a\xc2\xb7l"},
+        {"ipv4", "192.168.0.1", "256.256.256.256"},
+        {"ipv6", "2001:DB8::1", "12345::"},
+        {"uri", "http://foo.bar/?baz=qux#quux", "//foo.bar/?baz=qux#quux"},
+        {"uri-reference", "//foo.bar/?baz=qux#quux", "\\\\WINDOWS\\fileshare"},
+        {"iri", "http://\xc6\x92\xc3\xb8\xc3\xb8.\xc3\x9f\xc3\xa5r/?q=1", "/abc"},
+        {"iri-reference", "/\xc3\xa2\xcf\x80\xcf\x80", "/%6G"},
+        {"uuid", "2eb8aa08-aa98-11ea-b4aa-73b441d16380", "2eb8aa08-aa98-11ea-b4ga-73b441d16380"},
+        {"uri-template", "http://example.com/dictionary/{term:1}/{term}", "{}"},
+        {"json-pointer", "/foo/bar~0/baz~1/%a", "/foo/bar~"},
+        {"relative-json-pointer", "2/0/baz/1/zip", "01/a"},
+        {"regex", "([abc])+$", "[z-a]"},
+    };
+    yeptris_schema_options o = opts_with(nullptr, 0, 1);
+    for (const Case& c : cases) {
+        std::string schema = std::string("{\"format\":\"") + c.format + "\"}";
+        std::string good = std::string("\"") + c.good + "\"";
+        std::string bad = std::string("\"") + c.bad + "\"";
+        JsRun ok;
+        js_validate_ex(schema, good, &o, &ok);
+        EXPECT_EQ(ok.st, YEPTRIS_OK) << c.format << " should accept " << c.good;
+        JsRun no;
+        js_validate_ex(schema, bad, &o, &no);
+        EXPECT_EQ(no.st, YEPTRIS_ERROR_SCHEMA) << c.format << " should reject " << c.bad;
+        if (no.r != nullptr && yeptris_validate_report_count(no.r) > 0) {
+            EXPECT_EQ(yeptris_validate_report_at(no.r, 0)->code, (uint32_t)YEPTRIS_DIAG_FORMAT);
+        }
+    }
+}
+
+TEST(ValidateJsonSchemaFormat, DiagnosticReportsTheFormatKeyword) {
+    yeptris_schema_options o = opts_with(nullptr, 0, 1);
+    JsRun run;
+    js_validate_ex("{\"properties\":{\"mail\":{\"format\":\"email\"}}}", "{\"mail\":\"nope\"}", &o,
+                   &run);
+    ASSERT_EQ(run.st, YEPTRIS_ERROR_SCHEMA);
+    ASSERT_NE(run.r, nullptr);
+    const yeptris_diagnostic* d = yeptris_validate_report_at(run.r, 0);
+    ASSERT_NE(d, nullptr);
+    EXPECT_STREQ(d->path, "/mail");
+    EXPECT_EQ(d->code, (uint32_t)YEPTRIS_DIAG_FORMAT);
+    EXPECT_STREQ(d->detail, "is not a valid \"email\"");
+    // the structured output face maps the code to the /format keyword
+    char buf[512];
+    size_t n = yeptris_validate_report_write(run.r, buf, sizeof(buf));
+    std::string out(buf, n);
+    EXPECT_NE(out.find("\"/format\""), std::string::npos) << out;
+}

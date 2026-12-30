@@ -1,4 +1,4 @@
-# MATRIX.md — the JSON-Schema-Test-Suite port (draft2020-12), #885 item 2 + the 2020-12 sota sweep
+# MATRIX.md — the JSON-Schema-Test-Suite port (draft2020-12), #885 item 2 + the 2020-12 sota sweep + #1996
 
 The conformance bar for the `yeptris_json_schema_validate` face, exactly as
 yaml-test-suite is the bar for the parse face. The fixtures are vendored from
@@ -8,13 +8,73 @@ the official JSON-Schema-Test-Suite at upstream commit
 - `tests/` — the 46 main test files (committed verbatim);
 - `optional/ecmascript-regex.json` — run as its own honest section;
 - `optional/format/` and the other optional directories are NOT vendored
-  (format-assertion, cross-draft, non-bmp-regex and friends are out of scope
-  for this face and are recorded here as skips), and neither is the upstream
-  `remotes/` tree (see divergence family 1 — it is the reason the remote
-  carries below are what they are).
+  here; they are exercised from the fetched corpus (below). The upstream
+  `remotes/` tree is not vendored either (see divergence family 1).
 
 The suite is MIT (Copyright (c) 2012 Julian Berman) — this notice is the
 attribution the license requires for the vendored fixtures.
+
+## The fetched-corpus compliance runner (#1996)
+
+`scripts/fetch-corpora.sh` pins `json-schema-org/JSON-Schema-Test-Suite` at
+`JSN_PIN=3f05891cac5d51ffa068d7076d1372130e00c829` into
+`test/conformance/data/json-schema-test-suite/` — the whole repository
+(`tests/draft2020-12/` including `optional/format/` and `remotes/`). The
+GoogleTest suites `JsonSchemaCorpus.*` (`test/unit/test_jsonschema_suite.cpp`,
+ctest row `jsonschema-corpus`, skipped when the corpus is absent) run every
+case through the compiled face and pin the counts:
+
+| suite                        | cases | pass  | mode                                                    |
+| ---------------------------- | ----- | ----- | ------------------------------------------------------- |
+| mandatory (`tests/draft2020-12/*.json`) | 1298  | 1298  | vocabulary-driven; remotes + metaschemas supplied externally |
+| optional/ecmascript-regex    | 74    | 74    | vocabulary-driven                                       |
+| optional/format-assertion    | 4     | 4     | vocabulary-driven (format-assertion `$vocabulary`)      |
+| optional/format              | 895   | 895   | `format_assertion = 1` (the suite README's mode)        |
+
+The 24 cases the vendored-fixture driver carries (below) pass in the
+corpus runner because the caller supplies the external documents they
+reference — the library still performs no I/O:
+
+- `remotes/**/*.json` map to `http://localhost:1234/<relative path>`
+  (the suite's remotes tree);
+- `test/conformance/jsonschema/meta/*.json` are the eight draft 2020-12
+  meta-schema documents fetched verbatim from
+  `https://json-schema.org/draft/2020-12/schema` and `.../meta/{core,
+  applicator,unevaluated,validation,meta-data,format-annotation,content}`
+  (2026-12-30), mapped to their published URIs.
+
+### External documents, dialect vocabularies and format assertion
+
+`yeptris_schema_compile_ex` / `yeptris_json_schema_validate_ex` take a
+size-versioned `yeptris_schema_options`: `resources` (retrieval URI + bytes
+per external document, retired into the schema's identifier space at compile
+time — `$id`, anchors, `$ref`/`$dynamicRef`, dynamic scope and `$schema`
+dialects all see them) and `format_assertion` (0: vocabulary-driven; 1: force
+assertion in every dialect — the annotation vocabulary's optional MAY,
+validation spec 7.2.1).
+
+Vocabulary negotiation (core spec §8.1): the standard 2020-12 meta-schema URI
+selects the standard vocabularies; a supplied custom meta-schema's
+`$vocabulary` map switches the recognized 2020-12 vocabulary URIs (an
+unknown required vocabulary refuses the schema, an unknown optional one is
+ignored); a resource without `$schema` inherits its parent's dialect; an
+unresolvable `$schema` keeps the standard dialect. Omitting the validation
+vocabulary turns the validation keywords into non-assertions while the
+applicator/core vocabularies still apply (`vocabulary.json`).
+
+Format assertion (validation spec §7.2, §7.3): `format` is an annotation by
+default; it asserts when the resource's dialect declares the format-assertion
+vocabulary (both the `true` and `false` required flags, per
+`optional/format-assertion.json`) or `format_assertion = 1`. The 19 published
+formats are implemented in `validate/format.c` (RFC 3339 dates/times/duration,
+RFC 5321/6531 email/idn-email, RFC 5890-5893 + UTS 46 hostname/idn-hostname
+with the generated Unicode 13.0.0 IDNA tables in `validate/idna_props.inc`,
+RFC 3986/3987 URI/IRI, RFC 4122 UUID, RFC 6570 URI templates, RFC 6901 JSON
+Pointer, relative JSON Pointer, ECMA-262 regex syntax). Failure emits
+`YEPTRIS_DIAG_FORMAT` (code 36) at the instance pointer; the structured
+output maps it to the `/format` keyword. An unknown format fails under the
+format-assertion vocabulary (spec §7.2.3) and is ignored under forced
+annotation-mode assertion (`optional/format/unknown.json`).
 
 ## How it runs
 
@@ -168,10 +228,14 @@ Skipped optional directories (not vendored): `optional/format/`
    - `vocabulary.json` (1) — vocabulary negotiation requires reading the
      `$vocabulary` of the referenced metaschema, which is itself an external
      document.
-   These are the only carries where the suite tests a capability (fetching an
-   external resource) the face deliberately does not have. Vendoring the
-   remote corpus would test it only against fixtures keyed to one host —
-   the honest boundary is the validator's, not the corpus's.
+   These are the only carries where the suite tests a capability (resolving an
+   external resource) the one-shot `yeptris_json_schema_validate` does not
+   have. Since #1996 the compiled face accepts caller-supplied external
+   documents (`yeptris_schema_options.resources`): the corpus runner hands it
+   the remotes tree and the 2020-12 meta-schemas, so all 24 cases pass there
+   (1298/1298) while the library itself still performs no I/O. The vendored
+   fixture driver (`js_suite.c`, ctest `jsonschema-suite`) passes no external
+   documents and keeps these carries as its honest offline subset.
 
 2. **(Landed in this sweep — recorded for the ledger.)** The pattern
    kernel previously stepped BYTES with ASCII-only classes, which carried
