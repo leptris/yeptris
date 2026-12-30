@@ -88,6 +88,21 @@ out="$("$BIN" fmt --canonical "$dir/messy.yaml")"
 rc=0
 "$BIN" fmt --width 40 "$dir/in.json" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || { echo "cli-smoke: fmt --width on json rc=$rc (want 2)" >&2; exit 1; }
+
+# toml convert / fmt smoke rows (#1997): yaml -> toml, toml -> json,
+# fmt on a .toml file, and the null refusal (exit 1)
+out="$("$BIN" convert --to toml "$dir/in.yaml")"
+[ "$out" = "$(printf 'a = 1\nb = [1, 2]')" ] || { echo "cli-smoke: convert yaml->toml -> '$out'" >&2; exit 1; }
+printf 'a = 1\n[t]\nb = "x"\n' > "$dir/in.toml"
+out="$("$BIN" convert --from toml --to json "$dir/in.toml")"
+[ "$out" = "$(printf '{\n  "a": 1,\n  "t": {\n    "b": "x"\n  }\n}')" ] || { echo "cli-smoke: convert toml->json -> '$out'" >&2; exit 1; }
+out="$("$BIN" fmt "$dir/in.toml")"
+[ "$out" = "$(printf 'a = 1\n\n[t]\nb = "x"')" ] || { echo "cli-smoke: fmt toml -> '$out'" >&2; exit 1; }
+printf 'a: null\n' > "$dir/null.yaml"
+rc=0
+"$BIN" convert --to toml "$dir/null.yaml" >/dev/null 2>"$dir/err" || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: convert null->toml rc=$rc (want 1)" >&2; exit 1; }
+grep -q 'toml emit' "$dir/err" || { echo "cli-smoke: convert null->toml error not reported" >&2; exit 1; }
 # jsonpath query smoke rows (#1978): stdin JSON, a filter with a
 # function, a YAML file, and an invalid-query row
 out="$(printf '{"foo":{"bar":[1,2,3]}}' | "$BIN" jsonpath '$.foo.bar[-1]')"

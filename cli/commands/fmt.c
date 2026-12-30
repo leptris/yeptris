@@ -1,13 +1,14 @@
-/* fmt.c — `yeptris fmt [--width N] [--canonical] [file]`: re-emit a YAML
- * or JSON document in its own format through the canonical emit path
- * (parse -> serialize), honoring the byte-stable round-trip law
+/* fmt.c — `yeptris fmt [--width N] [--canonical] [file]`: re-emit a YAML,
+ * JSON or TOML document in its own format through the canonical emit
+ * path (parse -> serialize), honoring the byte-stable round-trip law
  * serialize(parse(serialize(x))) == serialize(x). The format comes from
  * the file extension; stdin (or "-") sniffs strict JSON first, else
- * YAML. `--width N` sets the YAML fold column (0 = library default 80,
- * negative = never wrap) and `--canonical` selects the fixed canonical
- * YAML form — both apply to YAML output only. JSON output is the pretty
- * 2-space shape. Argument parsing and output formatting only; all work
- * goes through the public API.
+ * YAML (TOML on stdin goes through `convert --from toml`). `--width N`
+ * sets the YAML fold column (0 = library default 80, negative = never
+ * wrap) and `--canonical` selects the fixed canonical YAML form — both
+ * apply to YAML output only. JSON output is the pretty 2-space shape;
+ * TOML output is the TOML 1.0.0 emit face. Argument parsing and output
+ * formatting only; all work goes through the public API.
  *
  * Exit codes: 0 success; 1 read/parse/emit error; 2 usage error. */
 
@@ -24,11 +25,12 @@
 
 static void fmt_usage(FILE* out) {
     fprintf(out, "usage: yeptris fmt [--width N] [--canonical] [file]\n"
-                 "  Re-emits a YAML or JSON document in the same format (format from the\n"
-                 "  extension; stdin sniffs strict JSON, else YAML), indented two spaces.\n"
+                 "  Re-emits a YAML, JSON or TOML document in the same format (format from\n"
+                 "  the extension; stdin sniffs strict JSON, else YAML), indented two spaces.\n"
                  "  --width N    YAML fold column (0 = default 80; negative = never wrap).\n"
                  "  --canonical  YAML fixed canonical form (--width/--canonical are\n"
-                 "               YAML-only; JSON output is the pretty 2-space shape).\n"
+                 "               YAML-only; JSON output is the pretty 2-space shape; TOML\n"
+                 "               output is the TOML 1.0.0 emit face).\n"
                  "  Exit: 0 success, 1 read/parse/emit error, 2 usage error.\n");
 }
 
@@ -106,12 +108,18 @@ int yeptris_cmd_fmt(int argc, char** argv) {
         if (fmt < 0) {
             fprintf(stderr,
                     "yeptris: fmt: cannot infer the format of '%s' from its extension "
-                    "(use .yaml, .yml or .json)\n",
+                    "(use .yaml, .yml, .json or .toml)\n",
                     path);
             return 2;
         }
-        if (fmt != CLI_FMT_YAML && fmt != CLI_FMT_JSON) {
-            fprintf(stderr, "yeptris: fmt: %s input is not supported (fmt handles yaml and json)\n",
+        if (fmt != CLI_FMT_YAML && fmt != CLI_FMT_JSON && fmt != CLI_FMT_TOML) {
+            fprintf(stderr,
+                    "yeptris: fmt: %s input is not supported (fmt handles yaml, json and toml)\n",
+                    cli_format_name((cli_format)fmt));
+            return 2;
+        }
+        if ((cli_format_caps((cli_format)fmt) & CLI_FMT_READ) == 0) {
+            fprintf(stderr, "yeptris: fmt: input format '%s' is not available in this build\n",
                     cli_format_name((cli_format)fmt));
             return 2;
         }
@@ -152,7 +160,7 @@ int yeptris_cmd_fmt(int argc, char** argv) {
             fmt = CLI_FMT_YAML;
         }
     }
-    if (fmt == CLI_FMT_JSON && (canonical || width_set)) {
+    if (fmt != CLI_FMT_YAML && (canonical || width_set)) {
         fprintf(stderr, "yeptris: fmt: --width/--canonical apply to YAML output only\n");
         free(input);
         return 2;

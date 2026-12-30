@@ -12,8 +12,9 @@
 #include <yeptris.h>
 #include <yeptris/json.h>
 
-/* The handled wire formats. TOML and JSON5 are input-only (their parse
- * faces have no emit); the others read and write. */
+/* The handled wire formats. CBOR, MessagePack and TOML compile in only
+ * when the engine was built with their YEPTRIS_WITH_* option; JSON5 is
+ * input-only (its parse face has no emit). */
 typedef enum cli_format {
     CLI_FMT_YAML = 0,
     CLI_FMT_JSON,
@@ -66,9 +67,10 @@ typedef struct cli_emit_options {
 
 /* Serializes `doc` as `fmt` into a malloc'd buffer (caller frees with
  * free()), *out_len receives the byte count. YAML emits the document
- * set; JSON emits the pretty 2-space shape; CBOR/MessagePack encode the
- * first root (callers gate multi-document streams before calling). NULL
- * on failure (yeptris_last_error carries the engine's reason). */
+ * set; JSON emits the pretty 2-space shape; TOML emits the first root
+ * as TOML 1.0.0 text; CBOR/MessagePack encode the first root (callers
+ * gate multi-document streams before calling). NULL on failure
+ * (yeptris_last_error carries the engine's reason). */
 char* cli_emit(YeptrisDocument doc, cli_format fmt, const cli_emit_options* opts, size_t* out_len);
 
 /* Prints "yeptris: <name>[:<line>:<col>]: <message>" for the engine's
