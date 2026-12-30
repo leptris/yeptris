@@ -43,7 +43,7 @@ static const struct {
     const char* name;
     const char* alt;
 } fmt_table[CLI_FMT_COUNT] = {
-    {"yaml", "yml"}, {"json", ""}, {"cbor", ""}, {"msgpack", "mp"}, {"toml", ""},
+    {"yaml", "yml"}, {"json", ""}, {"cbor", ""}, {"msgpack", "mp"}, {"toml", ""}, {"json5", ""},
 };
 
 static int format_matches(int i, const char* token) {
@@ -114,6 +114,8 @@ unsigned cli_format_caps(cli_format fmt) {
 #else
         return 0;
 #endif
+    case CLI_FMT_JSON5:
+        return CLI_FMT_READ;
     default:
         return 0;
     }
@@ -177,6 +179,8 @@ YeptrisDocument cli_load(const char* data, size_t len, cli_format fmt, YeptrisSt
     case CLI_FMT_TOML:
         return yeptris_toml_parse(data, len, 0, st);
 #endif
+    case CLI_FMT_JSON5:
+        return yeptris_json5_parse(data, len, st);
     default:
         break;
     }

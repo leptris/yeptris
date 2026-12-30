@@ -79,6 +79,7 @@ add_executable(test_unit
     unit/test_cbor_marshal.cpp
     unit/test_msgpack.cpp
     unit/test_toml.cpp
+    unit/test_json5.cpp
 )
 target_compile_definitions(test_unit PRIVATE
     TEST_YTAPE_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/conformance/data"
@@ -578,6 +579,22 @@ add_test(
     COMMAND toml_suite ${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/toml-test/tests
 )
 set_tests_properties(toml-suite PROPERTIES SKIP_RETURN_CODE 77)
+
+# the JSON5 1.0 parse face over the official json5-tests vectors (#2000):
+# verdict parity on every listed vector (valid .json/.json5 accepted and
+# emitting strict JSON; invalid .txt/.js rejected with diagnostics), plus
+# the plain-.json differential against yeptris_parse_json; the corpus is
+# fetched on demand, so an absent one skips (77)
+add_executable(json5_suite flow/json5_suite.c)
+target_link_libraries(json5_suite PRIVATE yeptris_static)
+target_include_directories(json5_suite PRIVATE ${CMAKE_SOURCE_DIR}/src/include
+    ${CMAKE_SOURCE_DIR}/src/yeptris)
+yeptris_set_warnings(json5_suite)
+add_test(
+    NAME json5-suite
+    COMMAND json5_suite ${CMAKE_CURRENT_SOURCE_DIR}/conformance/data/json5-tests
+)
+set_tests_properties(json5-suite PROPERTIES SKIP_RETURN_CODE 77)
 
 # ---- emitter differential vs libyaml's own emission (TODO.impl/17B) ---
 add_executable(test_emit_diff port/libyaml/emit_diff.c)

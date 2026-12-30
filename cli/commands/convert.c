@@ -2,10 +2,10 @@
  * document in one wire format and write it in another (stdout; stdin
  * when the file is omitted or "-"). `--from` is inferred from the file
  * extension when omitted (yaml for stdin); `--to` defaults to yaml.
- * YAML/JSON/CBOR/MessagePack/TOML input, YAML/JSON/CBOR/MessagePack
- * output (TOML is parse-only; a format the engine was not built with is
- * reported instead of failing a link). Argument parsing and output
- * formatting only; all work goes through the public API.
+ * YAML/JSON/CBOR/MessagePack/TOML/JSON5 input, YAML/JSON/CBOR/MessagePack
+ * output (TOML and JSON5 are parse-only; a format the engine was not
+ * built with is reported instead of failing a link). Argument parsing
+ * and output formatting only; all work goes through the public API.
  *
  * Exit codes: 0 success; 1 read/parse/emit error; 2 usage error or a
  * format unavailable in this build. */
@@ -21,7 +21,8 @@
 
 static void convert_usage(FILE* out) {
     fprintf(out, "usage: yeptris convert [--from FMT] [--to FMT] [file]\n"
-                 "  Formats: yaml (default), json, cbor, msgpack, toml (input only).\n"
+                 "  Formats: yaml (default), json, cbor, msgpack, toml (input only),\n"
+                 "  json5 (input only).\n"
                  "  --from is inferred from the file extension when omitted; '-' or no file\n"
                  "  reads stdin. Output goes to stdout (JSON is the pretty 2-space shape).\n"
                  "  Exit: 0 success, 1 read/parse/emit error, 2 usage or unavailable format.\n");
@@ -110,6 +111,8 @@ int yeptris_cmd_convert(int argc, char** argv) {
     if ((cli_format_caps((cli_format)to) & CLI_FMT_WRITE) == 0) {
         if (to == CLI_FMT_TOML) {
             fprintf(stderr, "yeptris: convert: toml is parse-only (no TOML emit)\n");
+        } else if (to == CLI_FMT_JSON5) {
+            fprintf(stderr, "yeptris: convert: json5 is parse-only (no JSON5 emit)\n");
         } else {
             fprintf(stderr, "yeptris: convert: output format '%s' is not available in this build\n",
                     cli_format_name((cli_format)to));

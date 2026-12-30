@@ -13,6 +13,7 @@ JPT_PIN=2a928f9044aad35c74e2788d498bcf2c6b91adea # json-patch-tests (RFC 6902 ve
 JMT_PIN=53abcc37901891cf4308fcd910eab287416c4609 # jmespath.test (JMESPath compliance suite, #1945)
 TT_PIN=96fd088448ec0f4d9f061c730ed7854399c46faf # toml-test (TOML 1.0.0 vectors, #1950)
 JCT_PIN=9c3681e0822c4ac3c806c5c9b07c3737bc7d82be # jsonpath-compliance-test-suite (RFC 9535 CTS, #1978)
+J5T_PIN=ceb24d4080137d70833f86c25659c1331b80a387 # json5-tests (JSON5 1.0 vectors, #2000)
 
 mkdir -p "$DATA"
 
@@ -62,4 +63,12 @@ if [ ! -d "$DATA/jsonpath-compliance-test-suite" ]; then
     echo "corpora: fetched jsonpath-compliance-test-suite at $JCT_PIN"
 else
     echo "corpora: $DATA/jsonpath-compliance-test-suite already present"
+fi
+
+if [ ! -d "$DATA/json5-tests" ]; then
+    git -c core.autocrlf=false clone -q https://github.com/json5/json5-tests.git "$DATA/json5-tests"
+    git -C "$DATA/json5-tests" checkout -q "$J5T_PIN"
+    echo "corpora: fetched json5-tests at $J5T_PIN"
+else
+    echo "corpora: $DATA/json5-tests already present"
 fi

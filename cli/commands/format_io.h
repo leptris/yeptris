@@ -12,14 +12,15 @@
 #include <yeptris.h>
 #include <yeptris/json.h>
 
-/* The handled wire formats. TOML is input-only (the parse face has no
- * TOML emit); the others read and write. */
+/* The handled wire formats. TOML and JSON5 are input-only (their parse
+ * faces have no emit); the others read and write. */
 typedef enum cli_format {
     CLI_FMT_YAML = 0,
     CLI_FMT_JSON,
     CLI_FMT_CBOR,
     CLI_FMT_MSGPACK,
     CLI_FMT_TOML,
+    CLI_FMT_JSON5,
     CLI_FMT_COUNT
 } cli_format;
 
@@ -27,8 +28,8 @@ typedef enum cli_format {
 #define CLI_FMT_READ 1u
 #define CLI_FMT_WRITE 2u
 
-/* Name -> format ("yaml"/"yml", "json", "cbor", "msgpack"/"mp", "toml"),
- * case-insensitive; -1 when unknown. */
+/* Name -> format ("yaml"/"yml", "json", "cbor", "msgpack"/"mp", "toml",
+ * "json5"), case-insensitive; -1 when unknown. */
 int cli_format_from_name(const char* name);
 
 /* Canonical lowercase name of a format ("yaml", "json", ...). */

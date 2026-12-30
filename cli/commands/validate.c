@@ -26,9 +26,10 @@ static void validate_usage(FILE* out) {
     fprintf(out, "usage: yeptris validate --schema <schema.json> [--format FMT] [file]\n"
                  "  Validates a document against a JSON Schema (draft 2020-12 subset).\n"
                  "  --schema FILE  the JSON Schema (required).\n"
-                 "  --format FMT   instance format: yaml (default), json, cbor, msgpack, toml;\n"
-                 "                 inferred from the file extension when omitted. cbor/msgpack/\n"
-                 "                 toml instances are validated in their JSON image.\n"
+                 "  --format FMT   instance format: yaml (default), json, cbor, msgpack, toml,\n"
+                 "                 json5; inferred from the file extension when omitted.\n"
+                 "                 cbor/msgpack/toml/json5 instances are validated in their JSON\n"
+                 "                 image.\n"
                  "  '-' or no file reads stdin. Prints the first violation on stderr and\n"
                  "  stays silent when valid.\n"
                  "  Exit: 0 valid, 1 invalid, 2 usage/unreadable input/schema compile error.\n");

@@ -39,6 +39,32 @@ rc=0
 "$BIN" convert --from nope "$dir/in.yaml" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || { echo "cli-smoke: convert bad --from rc=$rc (want 2)" >&2; exit 1; }
 
+# json5 input smoke rows (#2000): the extension is inferred, the
+# comments/trailing commas/hex/identifier keys normalize into JSON,
+# --to json5 is refused (parse-only), and invalid json5 exits 1.
+printf '{a: .5, b: [1,], /* c */ k: 0x10,}\n' > "$dir/in.json5"
+out="$("$BIN" convert --to json "$dir/in.json5")"
+exp5='{
+  "a": 0.5,
+  "b": [
+    1
+  ],
+  "k": 16
+}'
+[ "$out" = "$exp5" ] || { echo "cli-smoke: convert json5->json -> '$out'" >&2; exit 1; }
+out="$(printf '// c\n{v: .5,}\n' | "$BIN" convert --from json5 --to json)"
+exp5='{
+  "v": 0.5
+}'
+[ "$out" = "$exp5" ] || { echo "cli-smoke: convert --from json5 stdin -> '$out'" >&2; exit 1; }
+rc=0
+"$BIN" convert --from json5 --to json5 "$dir/in.json5" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || { echo "cli-smoke: convert --to json5 rc=$rc (want 2)" >&2; exit 1; }
+printf '{a: }\n' > "$dir/bad.json5"
+rc=0
+"$BIN" convert --from json5 --to json "$dir/bad.json5" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: convert invalid json5 rc=$rc (want 1)" >&2; exit 1; }
+
 printf '{"type":"object","required":["a"],"properties":{"a":{"type":"integer","minimum":3}}}\n' > "$dir/schema.json"
 printf 'a: 5\n' > "$dir/ok.yaml"
 printf 'a: 2\n' > "$dir/low.yaml"
