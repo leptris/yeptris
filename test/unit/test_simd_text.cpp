@@ -167,7 +167,9 @@ TEST(SimdText, DispatchPicksATable) {
     EXPECT_NE(k->count3, nullptr);
     EXPECT_NE(k->quote_scan, nullptr);
     /* the pick order: AVX-512 ahead of AVX2 ahead of scalar on x86 */
+#if defined(YEP_ARCH_X86) || defined(YEP_ARCH_AARCH64)
     const yep_cpu_features cpu = yep_cpu_detect();
+#endif
 #if defined(YEP_ARCH_X86)
     if (cpu.avx512) {
         EXPECT_EQ(k, &yep_text_kernels_avx512);
@@ -921,7 +923,9 @@ TEST(SimdText, JsonStage1) {
 static std::vector<const yep_text_kernels*> runnable_slots() {
     std::vector<const yep_text_kernels*> slots;
     slots.push_back(&yep_text_kernels_scalar);
+#if defined(YEP_ARCH_X86) || defined(YEP_ARCH_AARCH64)
     const yep_cpu_features cpu = yep_cpu_detect();
+#endif
 #if defined(YEP_ARCH_X86)
     if (cpu.avx2) {
         slots.push_back(&yep_text_kernels_avx2);
