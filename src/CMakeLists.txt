@@ -33,6 +33,7 @@ set(YEPTRIS_SOURCES
     yeptris/dom/mutate.c
     yeptris/dom/comments.c
     yeptris/parse.c
+    yeptris/json5/parse.c
     yeptris/batch.c
     yeptris/parse/stream_iter.c
     yeptris/build.c
