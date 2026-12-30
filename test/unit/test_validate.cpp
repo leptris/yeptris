@@ -2686,16 +2686,13 @@ TEST(ValidateJsonSchemaExternal, CallerSuppliedDocumentsResolveReferences) {
 TEST(ValidateJsonSchemaExternal, OptionsAreSizeVersioned) {
     // an older caller's short options struct reaches only `size`: the
     // other fields are not read (defaults: no external documents, no
-    // forced format assertion)
-    struct Short {
-        uint32_t size;
-    };
-    Short s;
-    s.size = sizeof(Short);
-    // the compiler warning game of a short struct handed to an API is
-    // the FFI's; the size-versioned read is what the C test pins
-    const void* p = &s;
-    yeptris_schema_options* o = reinterpret_cast<yeptris_schema_options*>(const_cast<void*>(p));
+    // forced format assertion). The storage is aligned for the full
+    // struct (UBSan-clean) but holds only the leading uint32_t.
+    alignas(yeptris_schema_options) unsigned char buf[sizeof(uint32_t)] = {};
+    const uint32_t sz = sizeof(uint32_t);
+    memcpy(buf, &sz, sizeof(sz));
+    const yeptris_schema_options* o =
+        reinterpret_cast<const yeptris_schema_options*>(static_cast<const void*>(buf));
     JsRun run;
     js_validate_ex("{\"format\":\"email\"}", "\"not-an-email\"", o, &run);
     EXPECT_EQ(run.st, YEPTRIS_OK);
