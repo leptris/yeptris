@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **JMESPath/JSONPath result JSON: control-character escapes and non-finite floats stay strict JSON** — `yq_json_str` formatted `\u%04x` into a 6-byte scratch: `snprintf` truncates the 6-character word to 5 plus NUL and the writer emitted all 6 bytes, so `\u0001` came out `\u000` followed by a NUL byte (found by the ts wasm zero-warning gate: emcc `-Wformat-truncation`); and `yq_json_write` printed a non-finite float through `yeptris_d2s_json`, whose bare `inf`/`nan` words are not JSON (`{"a": 1e400}` queried as `a` printed `inf`; `a: .inf` likewise). The escape now writes the full word from an 8-byte buffer and non-finite floats ride the quoted non-finite words (`".inf"` / `"-.inf"` / `".nan"` — the JSON emitter's spelling, #937/#2006). Tests: `JmesPath.ResultJsonEscapesControlsAndNonFinite` (tape and DOM routes, strict-JSON re-parse of the images).
+
 ## [0.6.125] - 2026-12-30
 
 ### Added

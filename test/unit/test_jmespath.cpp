@@ -618,6 +618,39 @@ TEST(JmesPath, ResultAccessorsAndSerialization) {
     EXPECT_TRUE(json_text_equal(s, doc)) << s;
 }
 
+TEST(JmesPath, ResultJsonEscapesControlsAndNonFinite) {
+    /* the JSON image of a result is strict JSON: a control character
+     * below 0x20 outside the short escapes rides a full \u00XX word
+     * (the scratch buffer once held six bytes, so the word lost its
+     * last hex digit and a NUL rode into the output), and a non-finite
+     * float rides the quoted engine word (".inf" / "-.inf" / ".nan"),
+     * never the bare invalid-JSON words. */
+    JmesRun ctrl = run_tape(R"({"a": "\u0001\u001fx"})", "a");
+    ASSERT_EQ(ctrl.st, YEPTRIS_OK);
+    EXPECT_EQ(ctrl.json, "\"\\u0001\\u001fx\"");
+    {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse_json(ctrl.json.data(), ctrl.json.size(), &st);
+        EXPECT_EQ(st, YEPTRIS_OK) << ctrl.json;
+        yeptris_document_free(d);
+    }
+    JmesRun pos = run_tape(R"({"a": 1e400})", "a");
+    ASSERT_EQ(pos.st, YEPTRIS_OK);
+    EXPECT_EQ(pos.json, "\".inf\"");
+    JmesRun neg = run_doc(R"({"a": -1e400})", "a", true, false);
+    ASSERT_EQ(neg.st, YEPTRIS_OK);
+    EXPECT_EQ(neg.json, "\"-.inf\"");
+    JmesRun nan = run_doc("a: .nan\n", "a", true, true);
+    ASSERT_EQ(nan.st, YEPTRIS_OK);
+    EXPECT_EQ(nan.json, "\".nan\"");
+    for (const std::string& j : {pos.json, neg.json, nan.json}) {
+        YeptrisStatus st = YEPTRIS_OK;
+        YeptrisDocument d = yeptris_parse_json(j.data(), j.size(), &st);
+        EXPECT_EQ(st, YEPTRIS_OK) << j;
+        yeptris_document_free(d);
+    }
+}
+
 TEST(JmesPath, ResultOutlivesCompiledExpression) {
     TapeGuard tp;
     const char* doc = R"({"a":"literal-path","xs":[1,2]})";
