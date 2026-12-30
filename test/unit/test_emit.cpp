@@ -1436,6 +1436,57 @@ TEST(EmitCanonical, TypedValuesKeepYamlSpelling937) {
     }
 }
 
+TEST(EmitJson, OverflowDecimalSpellsQuotedNonfinite) {
+    /* the fuzz_json_patch nightly catch (run 52729254644, crash-da252cf3):
+     * a decimal token that overflows to a non-finite double ("2e666…")
+     * rode the finite printer as the bare word inf — not JSON. JSON has
+     * no infinity: the non-finite word rides quoted, the same spelling a
+     * parsed .inf word takes (#937); canonical YAML spells the word
+     * plain (value-true) instead of dropping the value. */
+    const char* in = "{\"x\": 2e666666676666666666666666}";
+    const char* want = "{\"x\": \".inf\"}\n";
+    /* the tape-direct route (un-materialized parse_json) */
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument d = yeptris_parse_json(in, strlen(in), &st);
+    ASSERT_NE(d, nullptr);
+    size_t len = 0;
+    char* out = yeptris_serialize_json(d, &len);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(std::string(out, len), want);
+    /* the DOM route (after materialization) is byte-identical */
+    ASSERT_NE(yeptris_document_root(d, 0), nullptr);
+    size_t len2 = 0;
+    char* out2 = yeptris_serialize_json(d, &len2);
+    ASSERT_NE(out2, nullptr);
+    EXPECT_EQ(std::string(out2, len2), want);
+    yeptris_document_free(d);
+    /* the fixed point: the quoted word re-parses as a JSON string */
+    YeptrisDocument d2 = yeptris_parse_json(out, len, &st);
+    ASSERT_NE(d2, nullptr);
+    size_t len3 = 0;
+    char* out3 = yeptris_serialize_json(d2, &len3);
+    ASSERT_NE(out3, nullptr);
+    EXPECT_EQ(std::string(out3, len3), want);
+    free(out);
+    free(out2);
+    free(out3);
+    yeptris_document_free(d2);
+    /* the sign rides the word */
+    const char* neg = "{\"x\": -2e999}";
+    YeptrisDocument dn = yeptris_parse_json(neg, strlen(neg), &st);
+    ASSERT_NE(dn, nullptr);
+    size_t ln = 0;
+    char* on = yeptris_serialize_json(dn, &ln);
+    ASSERT_NE(on, nullptr);
+    EXPECT_EQ(std::string(on, ln), "{\"x\": \"-.inf\"}\n");
+    free(on);
+    yeptris_document_free(dn);
+    /* canonical YAML: the word plain, and the fixed point holds */
+    EXPECT_EQ(canon("x: 2e999\n"), "---\n{\"x\": .inf}\n");
+    EXPECT_EQ(canon("x: -2e999\n"), "---\n{\"x\": -.inf}\n");
+    EXPECT_EQ(canon("---\n{\"x\": .inf}\n"), "---\n{\"x\": .inf}\n");
+}
+
 TEST(EmitCanonical, OptionsVersioning) {
     yeptris_emit_options opts = {4, 1, 0, 0, 0,
                                  0, 0, 0, 0}; /* too small: the option fields are unread */

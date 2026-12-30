@@ -626,6 +626,36 @@ static void run_corpus_file(const std::string& path, CorpusStats* stats) {
     yeptris_document_free(corpus);
 }
 
+TEST(JsonPatch, OverflowNumberValueSerializesAsJson) {
+    /* the fuzz_json_patch nightly catch (run 52729254644, crash-da252cf3):
+     * a patch value whose decimal overflows to infinity serialized as the
+     * bare word inf — not JSON. The patched image must stay strict JSON
+     * that re-parses and re-serializes byte-stably. */
+    const char* target = "{\"a\":1}";
+    const char* patch = "[{\"op\":\"add\",\"path\":\"/x\",\"vap\":\"test\",\"path\":\"/a\","
+                        "\"value\":2e666666676666666666666666}]";
+    YeptrisStatus st = YEPTRIS_OK;
+    YeptrisDocument doc = yeptris_parse_json(target, strlen(target), &st);
+    ASSERT_NE(doc, nullptr);
+    YeptrisStatus pst = YEPTRIS_OK;
+    ASSERT_EQ(yeptris_json_patch(doc, patch, strlen(patch), &pst), YEPTRIS_OK);
+    size_t len = 0;
+    char* out = yeptris_serialize_json(doc, &len);
+    ASSERT_NE(out, nullptr);
+    std::string s(out, len);
+    yeptris_document_free(doc);
+    EXPECT_EQ(s, "{\"a\": 1, \"x\": \".inf\"}\n");
+    YeptrisDocument d2 = yeptris_parse_json(out, len, &st);
+    ASSERT_NE(d2, nullptr) << s;
+    size_t len2 = 0;
+    char* out2 = yeptris_serialize_json(d2, &len2);
+    ASSERT_NE(out2, nullptr);
+    EXPECT_EQ(std::string(out2, len2), s);
+    free(out);
+    free(out2);
+    yeptris_document_free(d2);
+}
+
 } // namespace
 
 TEST(JsonPatch, JsonPatchTestsCorpus) {
