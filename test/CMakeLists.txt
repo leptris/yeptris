@@ -65,6 +65,7 @@ add_executable(test_unit
     unit/test_validate.cpp
     unit/test_jsonschema_suite.cpp
     unit/test_stream_iter.cpp
+    unit/test_stream_memory.cpp
     unit/test_validate_stream.cpp
     unit/test_validate_output.cpp
     unit/test_schema_sota.cpp

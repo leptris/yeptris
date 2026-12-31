@@ -2541,6 +2541,74 @@ YEPTRIS_API size_t yeptris_tape_convert(yeptris_json_tape* t, size_t from, size_
     return n;
 }
 
+YEPTRIS_API void yeptris_string_view_free(YeptrisStringView* view) {
+    if (view == NULL) {
+        return;
+    }
+    if (view->owned && view->p != NULL) {
+        free((void*)view->p);
+    }
+    memset(view, 0, sizeof(*view));
+}
+
+YEPTRIS_API YeptrisStatus yeptris_tape_string_view(const yeptris_json_tape* tape, size_t rec,
+                                                   YeptrisStringView* out) {
+    if (out == NULL) {
+        return YEPTRIS_ERROR_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    if (tape == NULL || rec >= tape->count) {
+        return YEPTRIS_ERROR_ARG;
+    }
+    /* One record read, whichever storage carries it (the interleaved
+     * record on the record-primary routes, the columns on the strict
+     * route) — never materializes the lazy columns. */
+    uint8_t k;
+    uint32_t off, len;
+    if (tape->recs != NULL && tape->_rec_primary) {
+        yeptris_tape_rec v = tape->recs[rec];
+        k = (uint8_t)(v & 0xFFu);
+        len = (uint32_t)((v >> 8) & 0xFFFFFFu);
+        off = (uint32_t)(v >> 32);
+    } else {
+        if (tape->kinds == NULL) {
+            return YEPTRIS_ERROR_ARG; /* a column-primary tape without columns */
+        }
+        k = tape->kinds[rec];
+        off = tape->offs[rec];
+        len = tape->lens[rec];
+    }
+    if (k != YEP_T_STR) {
+        return YEPTRIS_ERROR_ARG;
+    }
+    if (len == 0) {
+        return YEPTRIS_OK; /* the empty string: p NULL, len 0, borrowed */
+    }
+    const char* src = (const char*)tape->_src;
+    if (src == NULL) {
+        return YEPTRIS_ERROR_ARG;
+    }
+    const char* p = src + off;
+    if (memchr(p, '\\', len) == NULL) {
+        /* no escape: the raw span IS the decoded string — borrowed
+         * zero-copy into the source buffer */
+        out->p = p;
+        out->len = len;
+        return YEPTRIS_OK;
+    }
+    /* an escaped span decodes into a heap buffer the view owns; the
+     * decode only shrinks, so the raw span bounds the output */
+    char* dst = (char*)malloc(len);
+    if (dst == NULL) {
+        return YEPTRIS_ERROR_MEMORY;
+    }
+    uint32_t n = yep_finish_double_into(src, off, off + len, dst, len);
+    out->p = dst;
+    out->len = n;
+    out->owned = 1;
+    return YEPTRIS_OK;
+}
+
 YEPTRIS_API void yeptris_tape_free(yeptris_json_tape* tape) {
     if (tape == NULL) {
         return;

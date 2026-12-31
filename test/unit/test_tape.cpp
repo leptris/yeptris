@@ -1273,3 +1273,153 @@ TEST(JsonTape, OverCapLengthRefusedBeforeAnyRead) {
     ASSERT_NE(d, nullptr);
     yeptris_document_free(d);
 }
+
+/* ---- zero-copy decoded string views (#2022) --------------------------- */
+
+TEST(JsonTapeStringView, UnescapedStringsBorrowTheSource) {
+    const std::string doc = "[\"hello\",\"\",\"caf\xC3\xA9\"]";
+    yeptris_json_tape t{};
+    ASSERT_EQ(yeptris_parse_json_tape(doc.data(), doc.size(), &t), YEPTRIS_OK);
+    ASSERT_EQ(t.count, 6u); /* DOC OPEN STR STR STR CLOSE */
+    ASSERT_EQ(t.kinds[2], YEP_T_STR);
+    ASSERT_EQ(t.kinds[3], YEP_T_STR);
+    ASSERT_EQ(t.kinds[4], YEP_T_STR);
+
+    YeptrisStringView v{};
+    ASSERT_EQ(yeptris_tape_string_view(&t, 2, &v), YEPTRIS_OK);
+    EXPECT_EQ(v.owned, 0);
+    EXPECT_EQ(std::string(v.p, v.len), "hello");
+    EXPECT_EQ(v.p, doc.data() + 2); /* zero-copy: INTO the caller's buffer */
+    yeptris_string_view_free(&v);   /* a borrowed view: no-op, zeroed */
+    EXPECT_EQ(v.p, nullptr);
+    EXPECT_EQ(v.len, 0u);
+    EXPECT_EQ(v.owned, 0);
+
+    /* the empty string: p NULL, len 0, borrowed */
+    ASSERT_EQ(yeptris_tape_string_view(&t, 3, &v), YEPTRIS_OK);
+    EXPECT_EQ(v.p, nullptr);
+    EXPECT_EQ(v.len, 0u);
+    EXPECT_EQ(v.owned, 0);
+
+    /* non-ASCII unescaped content stays a borrowed span */
+    ASSERT_EQ(yeptris_tape_string_view(&t, 4, &v), YEPTRIS_OK);
+    EXPECT_EQ(v.owned, 0);
+    EXPECT_EQ(std::string(v.p, v.len), "caf\xC3\xA9");
+    size_t at = doc.find("caf");
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_EQ(v.p, doc.data() + at);
+    yeptris_tape_free(&t);
+}
+
+TEST(JsonTapeStringView, EscapedStringsDecodeIntoAnOwnedView) {
+    const std::string doc = R"(["a\"b\\c\n\u00e9\uD83D\uDE00"])";
+    yeptris_json_tape t{};
+    ASSERT_EQ(yeptris_parse_json_tape(doc.data(), doc.size(), &t), YEPTRIS_OK);
+    ASSERT_EQ(t.count, 4u); /* DOC OPEN STR CLOSE */
+    YeptrisStringView v{};
+    ASSERT_EQ(yeptris_tape_string_view(&t, 2, &v), YEPTRIS_OK);
+    EXPECT_EQ(v.owned, 1);
+    const std::string want = "a\"b\\c\n\xC3\xA9\xF0\x9F\x98\x80";
+    EXPECT_EQ(std::string(v.p, v.len), want);
+    /* the decoded bytes live in the view's own buffer, not the source */
+    const uintptr_t vp = (uintptr_t)(const void*)v.p;
+    const uintptr_t lo = (uintptr_t)(const void*)doc.data();
+    const uintptr_t hi = lo + doc.size();
+    EXPECT_TRUE(vp < lo || vp >= hi);
+    yeptris_string_view_free(&v);
+    EXPECT_EQ(v.p, nullptr);
+    EXPECT_EQ(v.owned, 0);
+    yeptris_string_view_free(&v); /* idempotent */
+    yeptris_tape_free(&t);
+}
+
+TEST(JsonTapeStringView, LenientRecordPrimaryTapeStaysLazy) {
+    const std::string doc = "{\"k\":\"v\\t\"}";
+    yeptris_json_tape t{};
+    ASSERT_EQ(yeptris_parse_json_tape_lenient(doc.data(), doc.size(), &t), YEPTRIS_OK);
+    ASSERT_NE(t.recs, nullptr);
+    EXPECT_EQ(t.kinds, nullptr); /* columns are the lazy auxiliary */
+
+    /* the accessor reads the interleaved records and never carves the
+     * columns: "k" borrowed, "v\t" decoded */
+    std::string seen;
+    int strs = 0;
+    for (size_t rec = 0; rec < t.count; rec++) {
+        YeptrisStringView v{};
+        YeptrisStatus st = yeptris_tape_string_view(&t, rec, &v);
+        if (st == YEPTRIS_ERROR_ARG) {
+            continue;
+        }
+        ASSERT_EQ(st, YEPTRIS_OK);
+        strs++;
+        if (v.owned) {
+            seen += "owned:";
+            seen.append(v.p, v.len);
+            yeptris_string_view_free(&v);
+        } else {
+            seen += "borrow:";
+            seen.append(v.p, v.len);
+        }
+    }
+    EXPECT_EQ(t.kinds, nullptr); /* still lazy after the views */
+    EXPECT_EQ(strs, 2);
+    EXPECT_EQ(seen, "borrow:kowned:v\t");
+
+    /* the column route answers the same bytes */
+    ASSERT_EQ(yeptris_tape_columns(&t), 0);
+    YeptrisStringView a{};
+    ASSERT_EQ(yeptris_tape_string_view(&t, 2, &a), YEPTRIS_OK);
+    EXPECT_EQ(a.owned, 0);
+    EXPECT_EQ(std::string(a.p, a.len), "k");
+    YeptrisStringView b{};
+    ASSERT_EQ(yeptris_tape_string_view(&t, 3, &b), YEPTRIS_OK);
+    EXPECT_EQ(b.owned, 1);
+    EXPECT_EQ(std::string(b.p, b.len), "v\t");
+    yeptris_string_view_free(&b);
+    yeptris_tape_free(&t);
+}
+
+TEST(JsonTapeStringView, ArgContractAndScalarRoots) {
+    const char* doc = "\"abc\"";
+    yeptris_json_tape t{};
+    ASSERT_EQ(yeptris_parse_json_tape(doc, strlen(doc), &t), YEPTRIS_OK);
+    YeptrisStringView v{};
+    ASSERT_EQ(yeptris_tape_string_view(&t, 1, &v), YEPTRIS_OK);
+    EXPECT_EQ(v.owned, 0);
+    EXPECT_EQ(std::string(v.p, v.len), "abc");
+    EXPECT_EQ(v.p, doc + 1);
+
+    /* a non-STR record, an out-of-range record, NULL handles */
+    memset(&v, 0xAB, sizeof(v));
+    EXPECT_EQ(yeptris_tape_string_view(&t, 0, &v), YEPTRIS_ERROR_ARG); /* DOC */
+    EXPECT_EQ(v.p, nullptr);
+    EXPECT_EQ(v.len, 0u);
+    memset(&v, 0xAB, sizeof(v));
+    EXPECT_EQ(yeptris_tape_string_view(&t, t.count, &v), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(v.p, nullptr);
+    EXPECT_EQ(yeptris_tape_string_view(&t, 1, nullptr), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_tape_string_view(nullptr, 1, &v), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(yeptris_tape_string_view(nullptr, 1, nullptr), YEPTRIS_ERROR_ARG);
+    yeptris_string_view_free(nullptr);
+    yeptris_tape_free(&t);
+
+    yeptris_json_tape num{};
+    ASSERT_EQ(yeptris_parse_json_tape("42", 2, &num), YEPTRIS_OK);
+    EXPECT_EQ(yeptris_tape_string_view(&num, 1, &v), YEPTRIS_ERROR_ARG);
+    yeptris_tape_free(&num);
+}
+
+TEST(JsonTapeStringView, BorrowedViewOutlivesTheTape) {
+    /* the lifetime rule: a borrowed view points into the CALLER's
+     * source buffer, so it stays valid after the tape itself is freed
+     * (the caller keeps the source alive) */
+    const std::string doc = "[\"stable\"]";
+    yeptris_json_tape t{};
+    ASSERT_EQ(yeptris_parse_json_tape(doc.data(), doc.size(), &t), YEPTRIS_OK);
+    YeptrisStringView v{};
+    ASSERT_EQ(yeptris_tape_string_view(&t, 2, &v), YEPTRIS_OK);
+    EXPECT_EQ(v.owned, 0);
+    yeptris_tape_free(&t);
+    EXPECT_EQ(std::string(v.p, v.len), "stable");
+    yeptris_string_view_free(&v);
+}
