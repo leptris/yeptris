@@ -6787,8 +6787,39 @@ PROJECTION): JSON generation medium 0.39 -> ~0.53 of yyjson, large
 ~0.33 -> ~0.42; CBOR parse medium 0.70 -> ~0.88 of tinycbor, large
 ~0.87 -> ~1.17.
 
+### #2013 serialbench cells
+
+The 2026-12-31 SOTA fold leaves 12 losing cells, all yeptris JSON/CBOR
+(leptris/yeptris#2013). This row's cuts move:
+
+- **json generation small / medium / large** — the serialbench-c
+  generation lane is `yeptris_parse_json` + `yeptris_serialize_json` +
+  free; the write half is the tape write measured above (jserhot 1.71x /
+  1.59x / 1.40x), whole lane jgen 1.37x / 1.31x / 1.13x.
+- **cbor parsing small / medium / large** — the decode lane measured
+  above (cparse 1.26x / 1.35x / 1.21x).
+- **cbor generation small / medium / large** — the serialbench-c cbor
+  generation lane is `yeptris_cbor_decode` + `yeptris_cbor_encode` +
+  free, so the same decode cut moves it (the decode is the larger half;
+  no separate lane pair was taken this round).
+- **not moved**: the three json parsing cells (parse_json + free — the
+  escape-bitset change measured neutral, jparse medium control 1.018x;
+  the parse-walk micro-cuts below did not clear the band) and the YAML
+  cells (ygen small control 0.982x).
+
 ### Measured and reverted (the forked lanes)
 
+- **JSON parse micro-cuts (the #2013 json parsing cells).** Three forks
+  on `yep_tape_walk_lenient_fused`, each reverted per measure-and-revert
+  (base = the cut above): (1) the string-scan kernel arms (`quote_scan` +
+  `yep_json_string` + the sweeps) outlined to an out-of-line
+  `lstr_scan_kernel`, the inline rounds 1-4 left in place — jparse medium
+  1.007-1.029 (band straddles 1 at load 150-240) / large 1.016-1.047
+  (band straddles); (2) the map-key >1024 check reading the span from the
+  scan's own length instead of reloading `recs[count - 1]` — 0.988
+  medium / 1.013 large; (3) the colon/after whitespace fast test as one
+  unsigned compare (`v > 0x20`, every JSON whitespace byte is <= 0x20) at
+  the four sites — 1.000 medium / 1.010 large.
 - **The map-key arm hoisted out of the switch** (a `kind == STR && at_key`
   fast path before `tq_rec_ok` and the switch): medium 0.977x [0.847-1.083]
   against the cut before it — inside the band, slightly negative (the
@@ -6853,6 +6884,14 @@ control lanes are unchanged (the YAML materialization is untouched).
   make it a project of its own.
 - **JSON generation's parse leg** is now the larger half of `jgen`
   medium (parse ~120 us vs write ~103 us): `yep_tape_walk_lenient_fused`.
+  The profile is the byte-state-machine's SWAR string rounds plus the map
+  cycle; the micro-cuts above did not clear the band. The larger levers
+  left: a SIMD string-scan kernel in the `simd_text` TUs (the inline SWAR
+  is ~14 instructions per 8-byte round with per-site constant
+  materialization and a spilled cursor), and the small doc's fixed cost
+  (three allocations + three frees + the document mutex are ~35-45% of
+  the 0.19 us small parse — collapsing the lazy document/tape/carve
+  allocations is a document-lifetime redesign).
 - **CBOR's remaining decode** is the grammar loop itself (`cbor_decode_run`
   with the inlined item, ~55% of the lane) and `dom_tape_place` (~15%);
   a fused scalar-pair builder over the grammar's item pairs is the next
