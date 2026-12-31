@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -419,7 +420,10 @@ struct SuiteCase {
 struct SuiteGroup {
     std::string schema;
     yeptris_schema* compiled;
-    std::vector<SuiteCase> cases;
+    /* deque: each case's document borrows its own data buffer, so the
+     * case storage must never move (vector growth would invalidate the
+     * borrowed pointers) */
+    std::deque<SuiteCase> cases;
 };
 
 void run_suite(const std::string& dir, int passes, double budget) {
@@ -439,7 +443,11 @@ void run_suite(const std::string& dir, int passes, double budget) {
     closedir(d);
     std::sort(files.begin(), files.end());
 
-    std::vector<SuiteGroup> groups;
+    /* deque, not vector: a SuiteCase's parsed document borrows the
+     * case's own data buffer, so the strings must never move (vector
+     * growth would invalidate the borrowed pointers — ASan's
+     * stack-use-after-scope on the SSO buffers caught exactly that) */
+    std::deque<SuiteGroup> groups;
     double compile_ns_total = 0;
     for (const std::string& f : files) {
         std::string text;
@@ -513,10 +521,13 @@ void run_suite(const std::string& dir, int passes, double budget) {
                         SuiteCase c;
                         c.data.assign(dp, (size_t)(de - dp));
                         c.valid = ((size_t)(ve - vp) == 4 && memcmp(vp, "true", 4) == 0);
+                        c.doc = nullptr;
+                        g.cases.push_back(std::move(c));
+                        SuiteCase& stored = g.cases.back();
                         YeptrisStatus st = YEPTRIS_OK;
-                        c.doc = parse_instance(c.data, &st);
-                        if (c.doc != nullptr) {
-                            g.cases.push_back(c);
+                        stored.doc = parse_instance(stored.data, &st); /* borrows stored.data */
+                        if (stored.doc == nullptr) {
+                            g.cases.pop_back();
                         }
                     }
                     q = jws(tz, te);
@@ -525,7 +536,7 @@ void run_suite(const std::string& dir, int passes, double budget) {
                     }
                 }
             }
-            groups.push_back(g);
+            groups.push_back(std::move(g));
             p = jws(ge, end);
             if (p < end && *p == ',') {
                 p++;
@@ -573,8 +584,9 @@ void run_suite(const std::string& dir, int passes, double budget) {
             }
         },
         &validate_ns, &validate_ops);
-    // per case for the suite lanes (the pass loop counts passes, not ops)
-    validate_case_ns = cases_n > 0 ? validate_ns / (validate_ops / (double)cases_n) : 0;
+    // measure()'s op is ONE FULL CORPUS PASS here: per case = pass / cases
+    (void)validate_ops;
+    validate_case_ns = cases_n > 0 ? validate_ns / (double)cases_n : 0;
 #endif
 
     double e2e_ns = 0, e2e_ops = 0;
@@ -594,7 +606,8 @@ void run_suite(const std::string& dir, int passes, double budget) {
             }
         },
         &e2e_ns, &e2e_ops);
-    double e2e_case_ns = cases_n > 0 ? e2e_ns / (e2e_ops / (double)cases_n) : 0;
+    (void)e2e_ops;
+    double e2e_case_ns = cases_n > 0 ? e2e_ns / (double)cases_n : 0;
 
     printf("driver=yeptris mode=suite suite=%s cases=%zu groups=%zu mismatches=%zu "
            "compile_ns=%.0f validate_ns=%.0f e2e_ns=%.0f passes=%d\n",
