@@ -115,4 +115,32 @@ if "$BIN" jsonpath '$[?@.a==.1]' "$tmp" >/dev/null 2>&1; then
     echo "cli-smoke: an invalid jsonpath query must exit non-zero" >&2
     exit 1
 fi
+# CBOR deterministic encoding + CDDL validation smoke rows (#2018):
+# convert --canonical and fmt --canonical emit the RFC 8949 s4.2.1 core
+# deterministic form (map keys sorted bytewise on their encodings), and
+# `yeptris cddl` exits 0 valid, 1 invalid with the instance pointer, 2
+# usage/schema error.
+printf '{b: 1, a: 2}\n' > "$dir/unsorted.yaml"
+"$BIN" convert --to cbor --canonical "$dir/unsorted.yaml" > "$dir/in.cbor"
+hex="$(od -An -tx1 "$dir/in.cbor" | tr -d ' \n')"
+[ "$hex" = "a2616102616201" ] || { echo "cli-smoke: convert --to cbor --canonical -> $hex" >&2; exit 1; }
+"$BIN" fmt --canonical "$dir/in.cbor" > "$dir/out.cbor"
+hex="$(od -An -tx1 "$dir/out.cbor" | tr -d ' \n')"
+[ "$hex" = "a2616102616201" ] || { echo "cli-smoke: fmt --canonical cbor -> $hex" >&2; exit 1; }
+rc=0
+"$BIN" convert --to json --canonical "$dir/unsorted.yaml" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || { echo "cli-smoke: convert --canonical --to json rc=$rc (want 2)" >&2; exit 1; }
+printf 'root = {a: uint}\n' > "$dir/schema.cddl"
+printf 'a: 1\n' > "$dir/one.yaml"
+"$BIN" convert --to cbor "$dir/one.yaml" > "$dir/ok.cbor"
+"$BIN" cddl --schema "$dir/schema.cddl" "$dir/ok.cbor" || { echo "cli-smoke: cddl valid doc failed" >&2; exit 1; }
+printf 'a: -1\n' > "$dir/neg.yaml"
+"$BIN" convert --to cbor "$dir/neg.yaml" > "$dir/bad.cbor"
+rc=0
+"$BIN" cddl --schema "$dir/schema.cddl" "$dir/bad.cbor" 2>"$dir/err" || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: cddl invalid rc=$rc (want 1)" >&2; exit 1; }
+grep -q '/a' "$dir/err" || { echo "cli-smoke: cddl violation path not reported" >&2; exit 1; }
+rc=0
+"$BIN" cddl "$dir/ok.cbor" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || { echo "cli-smoke: cddl missing --schema rc=$rc (want 2)" >&2; exit 1; }
 echo "cli-smoke: OK"

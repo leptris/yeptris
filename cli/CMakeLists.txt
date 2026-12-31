@@ -10,6 +10,7 @@ add_executable(yeptris_cli
     commands/fmt.c
     commands/format_io.c
     commands/jsonpath.c
+    commands/cddl.c
     commands/registry.c
 )
 

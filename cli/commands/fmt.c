@@ -1,14 +1,17 @@
 /* fmt.c — `yeptris fmt [--width N] [--canonical] [file]`: re-emit a YAML,
- * JSON or TOML document in its own format through the canonical emit
- * path (parse -> serialize), honoring the byte-stable round-trip law
- * serialize(parse(serialize(x))) == serialize(x). The format comes from
- * the file extension; stdin (or "-") sniffs strict JSON first, else
- * YAML (TOML on stdin goes through `convert --from toml`). `--width N`
- * sets the YAML fold column (0 = library default 80, negative = never
- * wrap) and `--canonical` selects the fixed canonical YAML form — both
- * apply to YAML output only. JSON output is the pretty 2-space shape;
- * TOML output is the TOML 1.0.0 emit face. Argument parsing and output
- * formatting only; all work goes through the public API.
+ * JSON, TOML, CBOR or MessagePack document in its own format through the
+ * canonical emit path (parse -> serialize), honoring the byte-stable
+ * round-trip law serialize(parse(serialize(x))) == serialize(x). The
+ * format comes from the file extension; stdin (or "-") sniffs strict
+ * JSON first, else YAML (binary/TOML on stdin goes through `convert
+ * --from`). `--width N` sets the YAML fold column (0 = library default
+ * 80, negative = never wrap) and `--canonical` selects the deterministic
+ * output form — the fixed canonical YAML form, the CBOR RFC 8949
+ * section 4.2.1 core deterministic encoding, or MessagePack canonical
+ * map ordering; `--width` is YAML-only. JSON output is the pretty
+ * 2-space shape; TOML output is the TOML 1.0.0 emit face. Argument
+ * parsing and output formatting only; all work goes through the public
+ * API.
  *
  * Exit codes: 0 success; 1 read/parse/emit error; 2 usage error. */
 
@@ -25,12 +28,13 @@
 
 static void fmt_usage(FILE* out) {
     fprintf(out, "usage: yeptris fmt [--width N] [--canonical] [file]\n"
-                 "  Re-emits a YAML, JSON or TOML document in the same format (format from\n"
-                 "  the extension; stdin sniffs strict JSON, else YAML), indented two spaces.\n"
+                 "  Re-emits a YAML, JSON, TOML, CBOR or MessagePack document in the same\n"
+                 "  format (format from the extension; stdin sniffs strict JSON, else YAML).\n"
                  "  --width N    YAML fold column (0 = default 80; negative = never wrap).\n"
-                 "  --canonical  YAML fixed canonical form (--width/--canonical are\n"
-                 "               YAML-only; JSON output is the pretty 2-space shape; TOML\n"
-                 "               output is the TOML 1.0.0 emit face).\n"
+                 "  --canonical  Deterministic output: YAML fixed canonical form, CBOR\n"
+                 "               RFC 8949 s4.2.1 core deterministic encoding, or MessagePack\n"
+                 "               canonical map ordering (--width is YAML-only; JSON output is\n"
+                 "               the pretty 2-space shape; TOML output is the TOML 1.0.0 emit).\n"
                  "  Exit: 0 success, 1 read/parse/emit error, 2 usage error.\n");
 }
 
@@ -112,9 +116,11 @@ int yeptris_cmd_fmt(int argc, char** argv) {
                     path);
             return 2;
         }
-        if (fmt != CLI_FMT_YAML && fmt != CLI_FMT_JSON && fmt != CLI_FMT_TOML) {
+        if (fmt != CLI_FMT_YAML && fmt != CLI_FMT_JSON && fmt != CLI_FMT_TOML &&
+            fmt != CLI_FMT_CBOR && fmt != CLI_FMT_MSGPACK) {
             fprintf(stderr,
-                    "yeptris: fmt: %s input is not supported (fmt handles yaml, json and toml)\n",
+                    "yeptris: fmt: %s input is not supported (fmt handles yaml, json, toml, "
+                    "cbor and msgpack)\n",
                     cli_format_name((cli_format)fmt));
             return 2;
         }
@@ -160,8 +166,13 @@ int yeptris_cmd_fmt(int argc, char** argv) {
             fmt = CLI_FMT_YAML;
         }
     }
-    if (fmt != CLI_FMT_YAML && (canonical || width_set)) {
-        fprintf(stderr, "yeptris: fmt: --width/--canonical apply to YAML output only\n");
+    if (fmt != CLI_FMT_YAML && width_set) {
+        fprintf(stderr, "yeptris: fmt: --width applies to YAML output only\n");
+        free(input);
+        return 2;
+    }
+    if (canonical && fmt != CLI_FMT_YAML && fmt != CLI_FMT_CBOR && fmt != CLI_FMT_MSGPACK) {
+        fprintf(stderr, "yeptris: fmt: --canonical applies to yaml, cbor or msgpack output\n");
         free(input);
         return 2;
     }

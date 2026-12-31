@@ -77,6 +77,7 @@ add_executable(test_unit
     unit/test_jsonpath.cpp
     unit/test_cbor.cpp
     unit/test_cbor_diag.cpp
+    unit/test_cddl.cpp
     unit/test_cbor_marshal.cpp
     unit/test_msgpack.cpp
     unit/test_toml.cpp

@@ -6896,3 +6896,102 @@ control lanes are unchanged (the YAML materialization is untouched).
   with the inlined item, ~55% of the lane) and `dom_tape_place` (~15%);
   a fused scalar-pair builder over the grammar's item pairs is the next
   shape if the per-item dispatch is worth duplicating the grammar for.
+
+## 2026-12-31 — CBOR: the fused definite-map scalar-pair arm, plus CDDL validation (#2018)
+
+The #1935 row's "what remains" named CBOR's decode front: the grammar
+loop (`cbor_decode_run` with the inlined item, ~55% of the lane) and
+`dom_tape_place` (~15%), with a fused scalar-pair builder over the
+grammar's item pairs as the next shape. This round lands that arm and
+the CDDL validation surface (#2018).
+
+### The cut
+
+**The fused definite-map pair (`cbor/decode.c`, `dom/dom.c`).**
+`cbor_fused_pair` runs in the decode loop when the top frame is a
+definite map at a key position (non-strict, DOM sink, two DOM nodes in
+hand): `cbor_plain_scalar` parses the text key and the scalar value
+ahead — definite strings/bytes, ints, simple values, floats, no tag,
+no container, no indefinite length, no arena touch — and `dom_raw_pair`
+(the new DOM builder beside `dom_raw_scalar_span/_text`) writes both
+nodes whole with the generic sink arms' style/implicit/tag ledger and
+links the pair under the mapping top in one pass, stepping the frame's
+`consumed`/`rem` by two. Anything outside the plain shape (non-text
+key, container or tagged value, malformed input, strict mode) declines
+untouched and the unchanged grammar loop answers it — the tree and the
+bytes are the generic path's by construction.
+
+### Measured (process-CPU, A = base e526ed57, B = cut; interleaved alternating pairs)
+
+Base = e526ed57 (tag v0.6.127), rebuilt in /tmp (`BUILD_TESTING=OFF`,
+Release+LTO); `cbor_probe.c` compiled against each static lib (median of
+5 internal rounds per invocation; 9 alternating base/cut pairs per
+lane). The box ran at load ~360 throughout (shared), so the bands are
+wide — the per-pair ratios in the small lanes span 0.54-1.52.
+
+Fixtures: serialbench `{small,medium,large}.cbor` (103 B / 145,838 B /
+1,820,974 B). `cparse` = `yeptris_cbor_decode` + free; `cgen` = decode +
+`yeptris_cbor_encode` + free (the serialbench-c CBOR generation lane).
+
+| lane | base | cut | ratio [band] | pairs |
+|---|---:|---:|---|---:|
+| cparse medium | 334.5 us | 299.4 us | **1.119x** [0.925-1.293] | 9 |
+| cparse large | 3,389.7 us | 3,146.0 us | **1.085x** [0.996-1.250] | 9 |
+| cparse small | 0.434 us | 0.420 us | 1.014x [0.542-1.086] | 9 |
+| cgen medium | 932.1 us | 841.0 us | **1.108x** [0.967-1.195] | 9 |
+| cgen large | 10,800.7 us | 10,718.0 us | 1.005x [0.930-1.128] | 9 |
+| cgen small | 1.102 us | 0.982 us | 1.020x [0.863-1.519] | 9 |
+
+The medium/large decode medians sit ~1.09-1.12x with the low ends of
+the bands touching ~1.0 at this load; the large `cgen` composite is
+decode + encode (the decode share is ~30%) and reads neutral inside
+its band. The small lanes are noise (0.42 us: the fixed allocation
+cost dominates the fused arm). This does NOT reach the #2018 cells'
+1.25x margin on its own — see "What remains".
+
+### Parity and the gates
+
+- **DOM parity, base against cut:** FNV-1a64 over `yeptris_serialize_json`,
+  `yeptris_serialize_json_pretty`, `yeptris_serialize_ex` (YAML),
+  `yeptris_cbor_encode` (insertion and canonical), `yeptris_cbor_diag`
+  and the root count, on the three serialbench fixtures plus all 102
+  CBOR fuzz-corpus files, lenient and strict: **210 rows, 0 diffs**.
+- **CDDL validation (#2018):** `yeptris_cddl_compile` /
+  `yeptris_cddl_validate` + CLI `yeptris cddl`; `Cddl*` unit suite (29
+  tests) and `scripts/cli-smoke.sh` rows; the Ruby `cddl` gem's
+  122-file `test-data` corpus compiles 72; the 50 rejects are 35
+  documented omissions (32 unsupported controls, 3 RFC 9682
+  head-number forms), 8 intentionally-invalid/ABNF files, 2 unkeyed-map
+  files the gem rejects, 2 undefined-name files and 3 root-is-group
+  files.
+- **ctest (Release+LTO, with the local corpora):** 1170 tests —
+  1158 passed, 12 skipped (the un-fetched jsonschema/toml/json5/
+  jmespath/jsonpath corpora, as in every local run), 0 failed.
+- **ASan+UBSan** (Debug lib, `-fno-sanitize-recover=all`): the CDDL
+  driver, the compile sweep over the 122-file corpus, and the CBOR
+  parity probe over the 3 fixtures + 102 corpus files (both decodes, all
+  serialize/encode faces): **0 reports**.
+- **leaks --atExit:** 0 leaks on the CDDL CLI x3, `convert --canonical`
+  x3, and the CDDL driver x3.
+- clang-format 18 and 22 clean; `-Wall -Wextra` clean.
+
+### Verdict
+
+KEPT. The fused pair arm moves CBOR medium decode ~1.12x and large
+decode ~1.09x over 0.6.127 (process-CPU medians; wide bands at load
+360), taking the #1935 remainder's first suggested shape; CDDL
+validation lands alongside it.
+
+### What remains
+
+- **CBOR decode's grammar loop** is still the bulk of the lane: the
+  fused arm covers text-key → scalar map pairs only (containers, tagged
+  values and non-text keys still walk the generic item path), and
+  arrays of scalars (the large fixture's `nested` arrays) still build
+  one item per loop round. A fused definite-array scalar run and a
+  fused map-open pair (`key` → `{`) are the next shapes; the #2018
+  cells' 1.25x margin needs more than this row's ~1.1x.
+- **CDDL's documented omissions** stand: RFC 9165 `.abnf`/`.abnfb`,
+  RFC 9682 non-literal head-number type expressions (`#6.<t>`,
+  `#7.<t>`), CDDL modules/directives, cross-product `.plus`/`.cat`/
+  `.det` over ranges, and XSD character-class subtraction in `.regexp`.
