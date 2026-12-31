@@ -256,6 +256,13 @@ Corpora are fetched pinned by `scripts/fetch-corpora.sh`. Unit +
 port + flow suites run beside them; TSAN enforces the one-document-
 per-thread contract.
 
+The three-axis YAML 1.2.2 matrix (verdict / event stream / JSON value)
+with its failure ratchet, the per-gate corpus list and the reproduce
+steps are in [`docs/CONFORMANCE-MATRIX.md`](docs/CONFORMANCE-MATRIX.md);
+`scripts/conformance-matrix.sh` regenerates the aggregate report, and
+ctest `conformance-matrix` gates the committed baseline
+`test/conformance/matrix-baseline.json`.
+
 The fuzz nightly is the safety campaign: 360+ rounds so far, every
 catch drilled the same day — genuine engine fixes are rare and loudly
 reported (the latest: r358's roundtrip-guarantee repair, #1584,

@@ -19,6 +19,9 @@ typedef struct {
     char* tree;  /* expected event tree */
     char* fail;  /* "true" when the input must fail to parse */
     char* error; /* legacy expected-error marker */
+    char* json;  /* expected JSON value (suite's json field, inherited
+                  * from the previous entry when absent — the suite's
+                  * own data-branch cache rule, #2019) */
 } yts_case;
 
 /* Loads every src/<id>.yaml case; returns count, *out malloc'd array

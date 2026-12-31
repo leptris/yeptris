@@ -165,8 +165,11 @@ long yts_load(const char* src_dir, yts_case** out) {
             continue;
         }
         /* One file may hold several test entries ("- name:" / "- fail:");
-         * each becomes its own case; later ids gain a #N suffix. */
+         * each becomes its own case; later ids gain a #N suffix. The
+         * remaining fields (json) inherit from the previous entry when
+         * absent — YAMLTestSuite.pm's per-file cache rule (#2019). */
         long entry = 0;
+        char* last_json = NULL;
         const char* p = text;
         while (p != NULL && *p != '\0') {
             const char* eol = strchr(p, '\n');
@@ -222,6 +225,13 @@ long yts_load(const char* src_dir, yts_case** out) {
                 c->tree = extract_field(slice, "tree");
                 c->fail = extract_field(slice, "fail");
                 c->error = extract_field(slice, "error");
+                c->json = extract_field(slice, "json");
+                if (c->json != NULL) {
+                    free(last_json);
+                    last_json = strdup(c->json);
+                } else if (last_json != NULL) {
+                    c->json = strdup(last_json);
+                }
                 free(slice);
                 if (c->yaml != NULL && (c->tree != NULL || c->error != NULL || c->fail != NULL)) {
                     n++;
@@ -230,12 +240,14 @@ long yts_load(const char* src_dir, yts_case** out) {
                     free(c->tree);
                     free(c->fail);
                     free(c->error);
+                    free(c->json);
                 }
                 p = (end < text + strlen(text)) ? end : NULL;
             } else {
                 p = (*eol == '\0') ? NULL : eol + 1;
             }
         }
+        free(last_json);
         free(text);
     }
     closedir(d);
@@ -250,6 +262,7 @@ void yts_free(yts_case* cases, long n) {
         free(cases[i].tree);
         free(cases[i].fail);
         free(cases[i].error);
+        free(cases[i].json);
     }
     free(cases);
 }
