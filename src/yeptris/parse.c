@@ -572,7 +572,13 @@ static YeptrisDocument parse_impl(const char* buf, size_t len, const YeptrisPars
     if (lazy) {
         /* #378: the recorder rides the SAME engine run — the fused
          * arms stay hot, the builders' node lane defers to replay */
-        if (ytap_init(&yt, data, data_len, 0) != 0) {
+        /* the parse option's depth cap reaches the fused tape routes
+         * too (issue #2020): 0 = the library default (1000) */
+        int tape_depth = 0;
+        if (opts != NULL && opts->max_depth > 0) {
+            tape_depth = opts->max_depth > YEP_DOM_MAX_DEPTH ? YEP_DOM_MAX_DEPTH : opts->max_depth;
+        }
+        if (ytap_init(&yt, data, data_len, tape_depth) != 0) {
             yep_free(sys, transcoded);
             st = YEPTRIS_ERROR_MEMORY;
             goto fail;

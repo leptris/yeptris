@@ -5077,19 +5077,39 @@ TEST(Parse, FlowKeyLookaheadRestoresTheLineState) {
 }
 
 TEST(Parse, BreakNormalizationKeepsTheInputLength) {
-    /* catch 91 (the nightly's run 38524928004): the NEL/LS/PS break
-     * normalizer copies the input and null-terminates the copy, and
-     * the run measured that copy with strlen() — an input carrying a
-     * NUL byte of its own was truncated at it. "\0\n---\r<U+2028>"
-     * whole-parsed as an empty stream (the LS triggered the copy, the
-     * NUL cut it), while a chunked feed cut before the LS and never
-     * copied: 2 records vs 8, on the same bytes. The copied length is
-     * the normalizer's own count now. */
-    const char y[] = "\0\n---\r\xE2\x80\xA8";
+    /* catch 91 (the nightly's run 38524928004): the NUL/LS/PS break
+     * normalizer's copy was measured with strlen(), so an input with a
+     * NUL was truncated at it. The charset gate now refuses a raw NUL
+     * up front (issue #2020): both the whole and the chunked feeds
+     * answer YEPTRIS_ERROR_ENCODING with zero records — never the old
+     * truncated empty stream — and a valid LS-multibyte stream still
+     * records identically whole vs byte-chunked. */
     typedef struct {
         uint16_t type;
         uint32_t line, col;
     } pin_rec;
+    const char nul_y[] = "\0\n---\r\xE2\x80\xA8";
+    const size_t nul_len = sizeof(nul_y) - 1;
+    {
+        YeptrisRecorder rec = yeptris_recorder_new();
+        ASSERT_NE(rec, nullptr);
+        EXPECT_EQ(yeptris_recorder_feed(rec, nul_y, nul_len, 1), YEPTRIS_ERROR_ENCODING);
+        size_t n = 99;
+        (void)yeptris_recorder_records(rec, &n);
+        EXPECT_EQ(n, 0u);
+        yeptris_recorder_free(rec);
+
+        YeptrisRecorder rec2 = yeptris_recorder_new();
+        ASSERT_NE(rec2, nullptr);
+        YeptrisStatus st = YEPTRIS_OK;
+        for (size_t off = 0; off < nul_len && st == YEPTRIS_OK; off++) {
+            st = yeptris_recorder_feed(rec2, nul_y + off, 1, 0);
+        }
+        EXPECT_EQ(st, YEPTRIS_ERROR_ENCODING);
+        yeptris_recorder_free(rec2);
+    }
+    const char y[] = "a: 1\n---\r\xE2\x80\xA8"
+                     "b: 2\n";
     pin_rec acc[2][64];
     size_t an[2] = {0, 0};
     const size_t len = sizeof(y) - 1;
@@ -5806,10 +5826,16 @@ TEST(Parse, FusedNestedFlowOpenMarkIsTheOpener) {
      * marked the inner SEQ_START 1:3 (whole) vs 1:2 (chunked). The
      * chunking identity cannot pin it (byte chunks cut the span the
      * same way both sides), so assert the mark itself. */
-    const char y[] = "[[]   ]\x05\x00\x00\x00 b\n--- !pre: fb[0.1,0.4e999%98:";
+    /* the spaces pad the span past the 24-byte fused threshold without
+     * changing the tree; printable bytes only (the recorder's charset
+     * gate now refuses the raw 0x05/0x00 controls the old fuzz artifact
+     * carried — issue #2020) */
+    std::string y = "[[]";
+    y.append(20, ' ');
+    y += "]";
     YeptrisRecorder rec = yeptris_recorder_new();
     ASSERT_NE(rec, nullptr);
-    (void)yeptris_recorder_feed(rec, y, sizeof(y) - 1, 1);
+    (void)yeptris_recorder_feed(rec, y.data(), y.size(), 1);
     size_t n = 0;
     const YeptrisEventRecord* rs = yeptris_recorder_records(rec, &n);
     ASSERT_GE(n, (size_t)4);
