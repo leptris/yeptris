@@ -1,0 +1,9 @@
+{
+  "tool": "search",
+  "arguments": {
+    "query": "",
+    "limit": 1000,
+    "extra": true
+  },
+  "id": "call_zz"
+}

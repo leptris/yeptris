@@ -19,6 +19,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **YAML generation: the direct ytape emit (#2017)** — a YAML-parsed document's serializers no longer materialize the DOM tree to emit: `emit/ytape_emit.c` turns the lazy document's `yep_ytape` record stream into the writer's bytes in two no-DOM tiers, and the DOM route stays the fallback for every shape they decline. **Tier 1 — the direct record walks**: `yep_ytape_yaml_direct` and `yep_ytape_json_direct` write the single-document block shapes the serialbench fixtures are made of (plain keys with plain / flat single-quoted / clean double-quoted / typed scalars, nested block collections, empty collections, aliases; the YAML walk reproduces the writer's `emit_block_map_n` fast loop, `emit_block_seq_n` scalar arm, fold-inert checks and column arithmetic, the JSON walk `emit_json_flow_p`'s separators and `json_typed_token`'s spellings) straight from the records with nothing built. **Tier 2 — the lightweight tree** (`yep_ytree_build`): every other record shape the replay owns (anchors, tags, aliases, flow spans as event streams, unicode, odd keys, multi-document) is built into a stack-first node array carrying exactly the replay's node fields — no `yep_dom_create`, no pool, no map index, no memo — and the writer's own DOM walk over it emits the DOM route's bytes by construction; a `YTP_FLOW` record, a pool span or a broken tape declines to the materializer. `yeptris_serialize` / `yeptris_serialize_ex` (default options) and `yeptris_serialize_json` / `yeptris_serialize_json_ex` (wide and compact) route a fresh YAML parse under the lazy lock; non-default options, pretty JSON and the caller-buffer routes keep the DOM walk. **`yep_scan_scalar_facts_bounded`** (`scan/scan.h`): the inlined short-span (<= 8 B) shape of the plain-safety/no-exotic facts walk — bounded word loads over the input window, the SSOT's own accept rules for `len < 8` (byte loop) and `len == 8` (the SWAR word verbatim), falling back to `yep_scan_scalar_facts` for anything else; the tree builder and direct walks price keys and values through it (and the JSON tier skips the YAML-only facts altogether). `wr_dq_clean_run` is exported from `writer.c` for the direct YAML tier's DQ class. Measured with process CPU time, interleaved alternating pairs, medians with min/max band (base e526ed57 = v0.6.127): YAML generation (`yeptris_parse` + `yeptris_serialize` + free) small 1.93x [1.89-2.03] over base (844 ns vs 1,671 ns; the serialbench-c rapidyaml rival sat at ~1.28 us — a projected ~1.5x ahead), medium 1.14x [1.10-1.17], large 1.26x [1.24-1.27]; YAML-to-JSON generation (`yeptris_serialize_json`) small 2.33x [2.08-2.41], medium 1.32x [1.25-1.54], large 1.40x [1.30-1.48]. Unit pins: `YTapeEmit.*` (`test/unit/test_ytape_emit.cpp`: the small fixture's exact bytes with no materialization, the block shape route, the flow-root decline, the non-default option fallback, the bounded-facts differential and the psych-pure + yaml-test-suite corpus parity).
 
+- **JSON Schema 2020-12 streaming / early-fail validation (#2021)** —
+  `yeptris_schema_validate_stream` runs a compiled schema on the parser's
+  event walk and aborts the parse at the FIRST violation (one diagnostic;
+  the eager face's code rail, JSON-pointer paths and line/col/offset
+  law). `yeptris_schema_streamable(s)` answers 1 for the deterministic
+  keyword subset it runs (type, scalar const/enum, numeric/string bounds,
+  pattern, format, properties/patternProperties/additionalProperties/
+  required/min-maxProperties/dependentRequired, items/prefixItems/
+  min-maxItems, allOf, statically resolved `$ref`, boolean schemas);
+  every other schema (anyOf/oneOf/not/if-then-else, dependentSchemas,
+  unevaluated*, uniqueItems, contains, propertyNames, `$dynamicRef`, a
+  non-scalar const/enum, an unresolvable or same-location-cyclic `$ref`)
+  and every input shape the event walk cannot reproduce (YAML aliases,
+  complex mapping keys, a duplicate mapping key, a multi-document
+  stream) falls back to the eager route — verdicts are always the eager
+  evaluator's. The suite differential gate
+  (`JsonSchemaCorpus.StreamDifferential`: 705 cases over 193 streamable
+  groups) reports 0 mismatches.
+- **Document and CBOR instance faces (#2021)** —
+  `yeptris_schema_validate_document` validates an already-parsed
+  document (or stream) against a compiled schema (compile once, validate
+  many); `yeptris_schema_validate_cbor` validates a CBOR (RFC 8949)
+  instance through the same evaluator, report shape and paths, with
+  `YEPTRIS_CBOR_STRICT` as the deterministic-profile input gate and
+  byte-offset positions (line/col 0 — a binary buffer has no lines).
+
+### Performance
+
+- **JSON Schema 2020-12 validation: compiled keyword plan, static `$ref`
+  cache, regex frontier list, JSON instance fast path (#2021)** — the
+  compiled schema lowers each schema node's keyword set at compile time
+  (`validate/kwindex.c`: presence mask + present-keyword slab +
+  pre-resolved vocabulary mask, first-occurrence-wins matching the old
+  DOM walk) so the evaluator no longer walks the schema mapping per
+  keyword; static `$ref` targets are resolved once at compile (a
+  `$ref` target is a property of the schema text — no dynamic scope);
+  the shared Pike-VM regex kernel iterates the frontier's consumer pcs
+  instead of scanning all `RE_MAX_INST` slots per input position and
+  skips the unanchored restart when the program's entry is `^`; strict
+  JSON instances parse through `yeptris_parse_json`'s tape route (with
+  the eager YAML parse as fallback). Measured against the base commit
+  (interleaved process pairs, process CPU time) and the field
+  (jsonschema-rs 0.67 / ajv 8.20) with `benchmarks/schema/`: see
+  `benchmarks/PERF-LEDGER.md`.
+
+
 ## [0.6.127] - 2026-12-31
 
 ### Performance

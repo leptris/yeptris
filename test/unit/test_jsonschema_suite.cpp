@@ -543,4 +543,83 @@ TEST(JsonSchemaCorpus, OptionalFormat) {
     report_and_pin("optional/format", stats, 895, 895, 0);
 }
 
+// The streaming face's verdict gate (#2021): for every group whose
+// compiled schema is streamable, the streaming/early-fail route must
+// reach the SAME verdict (and the same status class) as the eager
+// route on every test datum. Non-streamable groups are the eager
+// route's by design and are counted, not compared.
+TEST(JsonSchemaCorpus, StreamDifferential) {
+    if (!corpus_present()) {
+        GTEST_SKIP() << kCorpusAbsent;
+    }
+    RunOpts opts;
+    opts.resources = load_resources();
+    opts.format_assertion = 0;
+    std::vector<yeptris_schema_resource> view;
+    yeptris_schema_options o = make_opts(opts, view);
+    fs::path dir = fs::path(TEST_JSONSCHEMA_SUITE_DIR) / "tests" / "draft2020-12";
+    std::vector<fs::path> files;
+    for (auto& ent : fs::directory_iterator(dir)) {
+        if (ent.is_regular_file() && ent.path().extension() == ".json") {
+            files.push_back(ent.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    long streamable_groups = 0, eager_groups = 0, streamed_cases = 0, mismatches = 0;
+    for (const auto& f : files) {
+        std::string text = read_file(f);
+        if (text.empty()) {
+            continue;
+        }
+        Span root{text.data(), text.size()};
+        for (const auto& g : array_items(root)) {
+            Span schema = member(g, "schema");
+            if (!schema.ok()) {
+                continue;
+            }
+            yeptris_schema* compiled = yeptris_schema_compile_ex(schema.p, schema.n, &o);
+            if (compiled == nullptr) {
+                continue;
+            }
+            int stream = yeptris_schema_streamable(compiled);
+            if (stream) {
+                streamable_groups++;
+            } else {
+                eager_groups++;
+            }
+            for (const auto& t : array_items(member(g, "tests"))) {
+                Span data = member(t, "data");
+                if (!data.ok() || !stream) {
+                    continue;
+                }
+                streamed_cases++;
+                yeptris_validate_report* er = nullptr;
+                YeptrisStatus est = yeptris_schema_validate(compiled, data.p, data.n, &er);
+                yeptris_validate_report_free(er);
+                yeptris_validate_report* sr = nullptr;
+                YeptrisStatus sst = yeptris_schema_validate_stream(compiled, data.p, data.n, &sr);
+                yeptris_validate_report_free(sr);
+                int e_verdict = est == YEPTRIS_OK ? 1 : (est == YEPTRIS_ERROR_SCHEMA ? 0 : -1);
+                int s_verdict = sst == YEPTRIS_OK ? 1 : (sst == YEPTRIS_ERROR_SCHEMA ? 0 : -1);
+                if (e_verdict < 0 || s_verdict < 0 || e_verdict != s_verdict) {
+                    mismatches++;
+                    if (mismatches <= 10) {
+                        printf("STREAM DIFF: %s :: %s :: %s (eager %d/%d stream %d/%d)\n",
+                               f.filename().string().c_str(),
+                               unquote(member(g, "description")).c_str(),
+                               unquote(member(t, "description")).c_str(), (int)est, e_verdict,
+                               (int)sst, s_verdict);
+                    }
+                }
+            }
+            yeptris_schema_free(compiled);
+        }
+    }
+    printf("stream differential: %ld cases over %ld streamable groups; %ld eager-only groups; "
+           "%ld mismatches\n",
+           streamed_cases, streamable_groups, eager_groups, mismatches);
+    EXPECT_GT(streamed_cases, 0L);
+    EXPECT_EQ(mismatches, 0L);
+}
+
 } // namespace
