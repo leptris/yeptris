@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StructuredOutput",
+  "type": "object",
+  "$defs": {
+    "sku": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}-[0-9]{4}$"
+    },
+    "money": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "USD",
+            "EUR",
+            "GBP",
+            "JPY"
+          ]
+        }
+      },
+      "required": [
+        "amount",
+        "currency"
+      ],
+      "additionalProperties": false
+    },
+    "contact": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "pattern": "^\\+[0-9 ()-]{6,20}$"
+        }
+      },
+      "required": [
+        "name",
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "address": {
+      "type": "object",
+      "properties": {
+        "line1": {
+          "type": "string",
+          "minLength": 1
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1
+        },
+        "country": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
+        },
+        "coordinates": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            },
+            {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "line1",
+        "city",
+        "country"
+      ],
+      "additionalProperties": false
+    },
+    "line_item": {
+      "type": "object",
+      "properties": {
+        "sku": {
+          "$ref": "#/$defs/sku"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999
+        },
+        "unit_price": {
+          "$ref": "#/$defs/money"
+        },
+        "discount": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "sku",
+        "description",
+        "quantity",
+        "unit_price"
+      ],
+      "additionalProperties": false
+    },
+    "status": {
+      "oneOf": [
+        {
+          "const": "draft"
+        },
+        {
+          "const": "submitted"
+        },
+        {
+          "const": "approved"
+        },
+        {
+          "const": "cancelled"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "pattern": "^ORD-[0-9]{6}$"
+    },
+    "status": {
+      "$ref": "#/$defs/status"
+    },
+    "customer": {
+      "$ref": "#/$defs/contact"
+    },
+    "billing": {
+      "$ref": "#/$defs/address"
+    },
+    "shipping": {
+      "$ref": "#/$defs/address"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/line_item"
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32
+      },
+      "uniqueItems": true,
+      "maxItems": 16
+    },
+    "total": {
+      "$ref": "#/$defs/money"
+    },
+    "priority": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        {
+          "const": "urgent"
+        }
+      ]
+    },
+    "notes": {
+      "allOf": [
+        {
+          "type": "string",
+          "maxLength": 1024
+        },
+        {
+          "not": {
+            "const": ""
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "order_id",
+    "status",
+    "customer",
+    "billing",
+    "shipping",
+    "items",
+    "total"
+  ],
+  "additionalProperties": false,
+  "dependentRequired": {
+    "discount_code": [
+      "notes"
+    ]
+  }
+}

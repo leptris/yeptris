@@ -55,11 +55,13 @@ set(YEPTRIS_SOURCES
     yeptris/validate/validate.c
     yeptris/validate/compile.c
     yeptris/validate/resources.c
+    yeptris/validate/kwindex.c
     yeptris/validate/jsonschema.c
     yeptris/validate/registry.c
     yeptris/validate/output.c
     yeptris/validate/format.c
     yeptris/validate/stream.c
+    yeptris/validate/jsstream.c
     yeptris/tape.c
     yeptris/plan.c
 

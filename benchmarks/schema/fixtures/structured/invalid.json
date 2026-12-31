@@ -1,0 +1,592 @@
+{
+  "order_id": "ORD-12",
+  "status": "submitted",
+  "customer": {
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "phone": "+44 20 7946 0958"
+  },
+  "billing": {
+    "line1": "12 Analytical Engine Way",
+    "city": "London",
+    "country": "GB",
+    "coordinates": [
+      -0.1278,
+      51.5074
+    ]
+  },
+  "shipping": {
+    "line1": "12 Analytical Engine Way",
+    "city": "London",
+    "country": "GB"
+  },
+  "items": [
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "IJ-5210",
+      "description": "Spring washer",
+      "quantity": 25,
+      "unit_price": {
+        "amount": 0.75,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "KL-6088",
+      "description": "Rubber gasket",
+      "quantity": 8,
+      "unit_price": {
+        "amount": 2.1,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "MN-7102",
+      "description": "Alloy lever",
+      "quantity": 5,
+      "unit_price": {
+        "amount": 11.0,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "OP-8456",
+      "description": "Calibration weight",
+      "quantity": 2,
+      "unit_price": {
+        "amount": 33.3,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "IJ-5210",
+      "description": "Spring washer",
+      "quantity": 25,
+      "unit_price": {
+        "amount": 0.75,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "KL-6088",
+      "description": "Rubber gasket",
+      "quantity": 8,
+      "unit_price": {
+        "amount": 2.1,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "MN-7102",
+      "description": "Alloy lever",
+      "quantity": 5,
+      "unit_price": {
+        "amount": 11.0,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "OP-8456",
+      "description": "Calibration weight",
+      "quantity": 2,
+      "unit_price": {
+        "amount": 33.3,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "IJ-5210",
+      "description": "Spring washer",
+      "quantity": 25,
+      "unit_price": {
+        "amount": 0.75,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "KL-6088",
+      "description": "Rubber gasket",
+      "quantity": 8,
+      "unit_price": {
+        "amount": 2.1,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "MN-7102",
+      "description": "Alloy lever",
+      "quantity": 5,
+      "unit_price": {
+        "amount": 11.0,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "OP-8456",
+      "description": "Calibration weight",
+      "quantity": 2,
+      "unit_price": {
+        "amount": 33.3,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "IJ-5210",
+      "description": "Spring washer",
+      "quantity": 25,
+      "unit_price": {
+        "amount": 0.75,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "KL-6088",
+      "description": "Rubber gasket",
+      "quantity": 8,
+      "unit_price": {
+        "amount": 2.1,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "MN-7102",
+      "description": "Alloy lever",
+      "quantity": 5,
+      "unit_price": {
+        "amount": 11.0,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "OP-8456",
+      "description": "Calibration weight",
+      "quantity": 2,
+      "unit_price": {
+        "amount": 33.3,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "IJ-5210",
+      "description": "Spring washer",
+      "quantity": 25,
+      "unit_price": {
+        "amount": 0.75,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "KL-6088",
+      "description": "Rubber gasket",
+      "quantity": 8,
+      "unit_price": {
+        "amount": 2.1,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "MN-7102",
+      "description": "Alloy lever",
+      "quantity": 5,
+      "unit_price": {
+        "amount": 11.0,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "OP-8456",
+      "description": "Calibration weight",
+      "quantity": 2,
+      "unit_price": {
+        "amount": 33.3,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "IJ-5210",
+      "description": "Spring washer",
+      "quantity": 25,
+      "unit_price": {
+        "amount": 0.75,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "KL-6088",
+      "description": "Rubber gasket",
+      "quantity": 8,
+      "unit_price": {
+        "amount": 2.1,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "MN-7102",
+      "description": "Alloy lever",
+      "quantity": 5,
+      "unit_price": {
+        "amount": 11.0,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "OP-8456",
+      "description": "Calibration weight",
+      "quantity": 2,
+      "unit_price": {
+        "amount": 33.3,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "IJ-5210",
+      "description": "Spring washer",
+      "quantity": 25,
+      "unit_price": {
+        "amount": 0.75,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "KL-6088",
+      "description": "Rubber gasket",
+      "quantity": 8,
+      "unit_price": {
+        "amount": 2.1,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "MN-7102",
+      "description": "Alloy lever",
+      "quantity": 5,
+      "unit_price": {
+        "amount": 11.0,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "OP-8456",
+      "description": "Calibration weight",
+      "quantity": 2,
+      "unit_price": {
+        "amount": 33.3,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "AB-1001",
+      "description": "Precision gear",
+      "quantity": 12,
+      "unit_price": {
+        "amount": 19.95,
+        "currency": "GBP"
+      },
+      "discount": 0.05
+    },
+    {
+      "sku": "CD-2044",
+      "description": "Brass bracket",
+      "quantity": 3,
+      "unit_price": {
+        "amount": 4.5,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "EF-3300",
+      "description": "Copper bushing",
+      "quantity": 40,
+      "unit_price": {
+        "amount": 1.25,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "GH-4123",
+      "description": "Steel pin",
+      "quantity": 100,
+      "unit_price": {
+        "amount": 0.4,
+        "currency": "GBP"
+      }
+    },
+    {
+      "sku": "bad",
+      "description": "",
+      "quantity": 0,
+      "unit_price": {
+        "amount": -1,
+        "currency": "XXX"
+      }
+    }
+  ],
+  "tags": [
+    "dup",
+    "dup"
+  ],
+  "total": {
+    "amount": 497.53,
+    "currency": "GBP"
+  },
+  "priority": 2,
+  "notes": "Deliver before the end of the quarter."
+}

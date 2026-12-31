@@ -1,0 +1,9 @@
+{
+  "tool": "search",
+  "arguments": {
+    "query": "yaml conformance",
+    "limit": 20,
+    "recursive": false
+  },
+  "id": "call_1a2b3c4d"
+}

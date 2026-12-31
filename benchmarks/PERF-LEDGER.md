@@ -7189,3 +7189,113 @@ per-call facts against the already-cached DOM walk by design.
 - **The caller-buffer routes** (`yeptris_serialize_into`,
   `yeptris_serialize_stream`, the trusted route) still take the DOM
   walk; the malloc lanes are the serialbench lanes.
+## 2027-01-01 — JSON Schema 2020-12: the compiled keyword plan, the static $ref cache, the regex frontier list, the JSON instance fast path and the streaming face (#2021)
+
+Issue #2021 (JSON Schema 2020-12 SOTA: compile-once plans, streaming
+validation, benchmark vs jsonschema-rs/ajv). Survey first: the compiled
+handle (`yeptris_schema_compile`/`_validate`/`_free`), the 2020-12
+keyword set + annotation model, `$defs`/`$ref`/`$anchor`/`$dynamicRef`,
+external documents/vocabulary negotiation, format assertion and the
+1298-case suite corpus were already in main (#885, #1996). The open
+fronts were evaluation speed, streaming/early fail, CBOR/document
+instance faces, and any measurement against the field. This row covers
+what shipped.
+
+### The cuts
+
+1. **The compiled keyword plan** (`validate/kwindex.c`) — every schema
+   node's keyword set is lowered at compile time into a presence
+   bitmask + the slab of PRESENT keyword -> value GLOBAL node ids
+   (first-occurrence-wins, the old `kw_get` law) + the node's resolved
+   vocabulary mask (the crawl's `js_res_vocab` pre-read once).
+   `kw_get`/`vocab_has` read the plan; the one-shot and compiled faces
+   share it. The same TU lowers the stream plan (per-node layer
+   expansion through `$ref`/`allOf` for the streaming evaluator).
+2. **Static `$ref` cache** (same TU) — a `$ref` target is a property of
+   the schema text (no dynamic scope), so every readable `$ref` site
+   resolves once at compile through the same static resolver; the
+   evaluator skips the identifier-map walk per application.
+   `$dynamicRef` and unresolved sites keep the old path.
+3. **Regex VM frontier consumer list + `^`-entry restart skip**
+   (`common/regexp.c`) — the Pike VM scanned all `RE_MAX_INST` (320)
+   program slots per input position and re-seeded the entry at every
+   code-point boundary even for a BOL-anchored program. Closures now
+   record their CHAR/BYTE consumer pcs in a per-frontier list (iterated
+   instead of the 320-slot scan), and a program whose entry is the `^`
+   assert skips the unanchored restart (every path from the entry
+   passes the BOL assert, so a later start cannot match). Shared kernel:
+   gated by the suite's 74-case ecmascript-regex section, the 1298-case
+   corpus and the JSONPath tests.
+4. **JSON instance fast path** (`validate/compile.c`) — the byte face
+   parses strict-JSON instances through `yeptris_parse_json` (the gate
+   proves pure JSON; the tape-derived DOM carries the same values and
+   positions) and falls back to the eager core12 YAML parse for
+   anything else. The 1298-case corpus and the ValidateJsonSchema
+   position pins are unchanged.
+
+### Measured — interleaved alternating process pairs, base (e526ed57) vs cut
+
+Instrument: `benchmarks/schema/bench_schema` (the same harness built
+against the base lib with `-DYEP_BENCH_BASE_NO_INSTANCE_FACES`), CPU
+time (`CLOCK_PROCESS_CPUTIME_ID`), pairs=3, passes=3, 4 ms budget;
+speedup = base_ns / cut_ns on the e2e lane (bytes -> verdict). Shared
+box, load ~260-490.
+
+| fixture (schema / instance) | e2e speedup median | band |
+|---|---|---|
+| tool-call (942 B / 143 B) | **3.99x** | [3.36-4.56] |
+| structured (4.3 KB / 11.5 KB) | **2.87x** | [2.25-3.02] |
+| catalog (5.0 KB / 419 KB) | **3.33x** | [2.49-3.48] |
+
+### Measured — the field (pairs=2 medians, passes=3, 4 ms budget, CPU time)
+
+Drivers: `benchmarks/schema/refs/rs` (jsonschema crate 0.67,
+default features off) and `refs/js` (ajv 8.20 `ajv/dist/2020.js`,
+`strict:false`); `scripts/bench-schema.py` interleaves the processes.
+The box is shared and loaded: the JS/V8 lanes are the noisiest (ajv's
+e2e read below its own validate_doc lane on two fixtures — JIT tier
+state); the Rust lane is the stable reference.
+
+| fixture | lane | yeptris | jsonschema-rs | ajv |
+|---|---|---|---|---|
+| tool-call | validate (parsed doc) | 2.0 us | 0.46 us | 0.74 us |
+| | parse (bytes -> value) | 0.51 us | 0.83 us | 1.33 us |
+| | e2e (bytes -> verdict) | 2.49 us | 0.97 us | 1.65 us |
+| | compile (once) | 27 us | 21 us | 4.6 ms |
+| structured | validate | 135 us | 7.8 us | 67 us |
+| | parse | 11.4 us | 39.8 us | 35.9 us |
+| | e2e | 198 us | 47.5 us | 26.9 us |
+| | compile | 94 us | 74 us | 13.3 ms |
+| catalog | validate | 4.60 ms | 0.27 ms | 1.05 ms |
+| | parse | 0.29 ms | 1.61 ms | 1.70 ms |
+| | e2e | 6.42 ms | 2.01 ms | 1.14 ms |
+| | compile | 129 us | 123 us | 12.5 ms |
+
+e2e ratios (yeptris / reference): jsonschema-rs tool-call 0.39x,
+structured 0.24x, catalog 0.31x; ajv 0.66x / 0.14x / 0.18x.
+Compile-once: yeptris compiles in the tens of microseconds (parity
+with jsonschema-rs on medium/large; ajv's codegen is 100-190x slower).
+The JSON parse leg is 1.6-5.5x faster than serde_json's.
+
+### What the numbers say is left
+
+The e2e gap is ENTIRELY the evaluator on large object graphs: on the
+catalog fixture the cut parse is 0.29 ms (5.5x faster than
+serde_json) while validate is 4.60 ms vs 0.27 ms. Variant runs (the
+catalog schema with keywords stripped one at a time, validating the
+same instance) price the remainder: patterns ~0.3 ms after cut 3,
+`required` ~1.0 ms, `additionalProperties` ~1.0 ms, the `properties`
+walk and the per-node fixed cost the rest of ~2.5 ms — all three are
+linear scans (schema properties x instance pairs, and `inst_find_key`
+over the instance pairs) that a compiled properties table + the DOM's
+lazy map index (`mapindex.c`) replace with hashed lookups. That is the
+next cut (not in this PR). Verdicts: 1298/1298 mandatory, 74/74
+ecmascript-regex, 4/4 format-assertion, 895/895 optional/format; the
+streaming differential (705 cases over 193 streamable groups) 0
+mismatches; full unit binary 1110 passed / 0 failed.
+
+### Verdict
+
+KEPT. Base -> cut e2e 2.9-4.0x on the three canonical fixtures; the
+face is measured against the field and the remaining gap is a named,
+bounded evaluation cut (indexed properties/required matching).
