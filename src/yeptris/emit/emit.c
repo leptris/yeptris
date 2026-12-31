@@ -422,7 +422,7 @@ static int yep_yaml_ytape_route(yeptris_document* doc, const yeptris_emit_option
         return 0;
     }
     int answered = 0;
-    yep_mutex_lock(&doc->lazy_mu);
+    yep_lazy_mutex_lock(&doc->lazy_mu);
     if (doc->dom == NULL && doc->lazy_tape != NULL && doc->lazy_kind == 1) {
         const yep_ytape* t = (const yep_ytape*)doc->lazy_tape;
         /* the malloc route's ONE growable wet pass (yeptris_serialize_ex's
@@ -433,7 +433,7 @@ static int yep_yaml_ytape_route(yeptris_document* doc, const yeptris_emit_option
         }
         char* buf = (char*)malloc(est);
         if (buf == NULL) {
-            yep_mutex_unlock(&doc->lazy_mu);
+            yep_lazy_mutex_unlock(&doc->lazy_mu);
             return 1; /* answered: memory failure (*out stays NULL) */
         }
         yeptris_document fdoc;
@@ -487,7 +487,7 @@ static int yep_yaml_ytape_route(yeptris_document* doc, const yeptris_emit_option
             answered = 1;
         } else if (rc == 2) {
             free(buf);
-            yep_mutex_unlock(&doc->lazy_mu);
+            yep_lazy_mutex_unlock(&doc->lazy_mu);
             return 1; /* memory failure */
         } else {
             yep_ytree tr;
@@ -539,7 +539,7 @@ static int yep_yaml_ytape_route(yeptris_document* doc, const yeptris_emit_option
             free(buf); /* declined: the tree route below owns its buffers */
         }
     }
-    yep_mutex_unlock(&doc->lazy_mu);
+    yep_lazy_mutex_unlock(&doc->lazy_mu);
     return answered;
 }
 
@@ -815,7 +815,7 @@ static void yep_json_emitter_bind(yep_emitter* em, const yep_dom* dom) {
 static int yep_json_tape_route(yeptris_document* doc, yep_emitter* em, size_t* len, char** out) {
     int answered = 0;
     *out = NULL;
-    yep_mutex_lock(&doc->lazy_mu);
+    yep_lazy_mutex_lock(&doc->lazy_mu);
     if (doc->dom == NULL && doc->lazy_tape != NULL) {
         if (doc->lazy_kind == 0) {
             const yeptris_json_tape* t = (const yeptris_json_tape*)doc->lazy_tape;
@@ -915,7 +915,7 @@ static int yep_json_tape_route(yeptris_document* doc, yep_emitter* em, size_t* l
             }
         }
     }
-    yep_mutex_unlock(&doc->lazy_mu);
+    yep_lazy_mutex_unlock(&doc->lazy_mu);
     return answered;
 }
 

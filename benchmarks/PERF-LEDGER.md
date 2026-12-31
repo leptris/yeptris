@@ -7311,3 +7311,157 @@ supplies them and reads 1298/1298.
 KEPT. Base -> cut e2e 2.9-4.0x on the three canonical fixtures; the
 face is measured against the field and the remaining gap is a named,
 bounded evaluation cut (indexed properties/required matching).
+## 2026-12-31 — JSON parse: the small-document single slab, the lazy document lock and the SIMD string-stop kernel (#2016, the #2013 json parsing cells): jparse small 1.35x, long-string JSON 1.46x; medium/large at parity (WIN: small; kernel serves the declined long spans)
+
+### What landed
+
+- **The small-document single slab (`parse.c`, `memory/carve.[ch]`,
+  `tape.c`).** `yeptris_parse_json`'s lazy route builds a document of at
+  most `YEP_JSON_SLAB_MAX` (64 KiB) in ONE allocation: the
+  `yeptris_document`, its `yeptris_json_tape`, the tape's per-record
+  escape bits (immediately after the tape struct —
+  `yep_lazy_esc_bits`'s layout) and the record carve
+  (`yep_carve_init_inline`: a caller-owned carve whose release frees the
+  aux chain but never the base, `yep_carve_header_size` = 32 bytes kept
+  16-aligned) all live in the slab and die in one `yep_free(doc)`.
+  `yep_json_tape_embedded` (the carve's `inline_storage` flag) keeps the
+  materialization and free paths from `yep_free`ing the embedded tape;
+  `tape_carve` binds a pre-carved inline block instead of reserving
+  (the block size is `yep_json_tape_block_bytes`, one formula in
+  `tape.c`). Documents over the cap keep the separate carve, so
+  materialization still releases the record block before the tree is
+  built (the slab is bounded so a materialized small document's slab
+  stays under ~0.6 MB). The non-slab route's tape allocation is now
+  zeroed (`memset(t, 0, sizeof(*t) + esc_bytes)`): `tape_carve` reads
+  `_block` for the inline probe, and an uninitialized field there was a
+  scribble-heap crash the parity harness caught.
+- **The lazy document lock (`common/mutex.h`, `common/yep_atomic.h`,
+  `doc.h` and the constructors/lock sites).** `yep_lazy_mutex`
+  initializes the document's materialization `pthread_mutex_t` on the
+  first lock (state word 0 = uninit, 1 = initializing, 2 = ready; CAS
+  one-time init, release store publishes; contenders spin only for the
+  `pthread_mutex_init` window and then block on the real mutex). A
+  parse+free document never locks, so it pays no `pthread_mutex_init` /
+  `pthread_mutex_destroy` (~12 ns of the 0.19 us lane, measured 1.13x
+  over the slab-only build). Every document constructor
+  (`parse.c` ×3, `build.c`, `cbor`, `json5`, `msgpack`, `toml`) and
+  every lock site (`parse.c`, `emit/emit.c`, `query/{ptr,jsonpath_eval,
+  jmes_eval}.c`) goes through `yep_lazy_mutex_*`; semantics under
+  contention are the pthread mutex's unchanged.
+- **The SIMD string-stop kernel (`common/simd_text*.{c,h}`,
+  `tape.c`).** `json_str_find(s, len, reject_high)` — the first `"`,
+  `\` or C0, plus any byte >= 0x80 when `reject_high` — in the scalar,
+  AVX2 (32-byte chunks, sign-bit movemask fold), AVX-512BW/VL
+  (64-byte, `VPMOVB2M` fold), NEON (16-byte) and a new
+  `simd_text_wasm.c` (`__wasm_simd128__`, exported for the emscripten
+  build when the bundle passes `-msimd128`; the CMake emscripten leg
+  compiles it via `if(EMSCRIPTEN)`). The fused string arm's fallback
+  block — spans past the inline 32-byte SWAR rounds, or carrying an
+  escape/C0/high in the window — now calls it instead of `quote_scan`
+  plus the content c0/high sweep: one vector pass finds close, escape
+  and C0 together (`reject_high = cl` in the record walk,
+  `reject_high = 1` in the columns walk so non-ASCII content declines
+  to `yep_json_string`'s UTF-8 DFA). On a 201-byte span the old pair
+  measured 37.2 ns vs 19.3 ns for the kernel (microbenchmark).
+
+### Measured (process-CPU, A = base e526ed57 = v0.6.127, B = cut; one run, interleaved alternating pairs)
+
+| lane | base | cut | ratio [band] | pairs |
+|---|---:|---:|---|---:|
+| jparse small (`parse_json` + free) | 203.4 ns | 151.2 ns | **1.347x** [1.043-1.535] | 11 |
+| jgen small (parse + write + free) | 377.2 ns | 342.3 ns | 1.159x [0.945-1.300] | 11 |
+| jparse medium | 138.8 us | 132.8 us | 1.053x [0.951-1.122] | 9 |
+| jgen medium | 250.2 us | 249.3 us | 1.014x [0.966-1.060] | 9 |
+| jserhot medium (control) | 109.2 us | 105.1 us | 1.011x [0.965-1.091] | 7 |
+| jparse large | 1,621.4 us | 1,527.8 us | 1.051x [0.955-1.129] | 9 |
+| jgen large | 3,065.9 us | 3,163.2 us | 0.996x [0.919-1.040] | 9 |
+| jserhot large (control) | 1,523.1 us | 1,542.9 us | 0.987x [0.821-1.085] | 7 |
+| jparse long-string JSON (930 KB, 4,800 strings of 140-300 B) | 298.4 us | 205.9 us | **1.464x** [1.323-1.634] | 9 |
+| jparse small: slab-only build vs slab + lazy lock | 167.6 ns | 143.2 ns | **1.128x** [1.071-1.306] | 9 |
+
+The box ran at load 210-500 throughout (shared), which is why the bands
+are wide; the medium/large lanes and the `jserhot` controls straddle 1
+(unchanged hot loop — the slab only covers <= 64 KiB documents and the
+lazy lock is one atomic store on a non-locking lane). The long-string
+fixture is the kernel cut's own referee (`jbench` over
+`longstrings.json`: records of 140-300-byte path/description/blob
+strings, so every string takes the kernel fallback the fixtures never
+reach).
+
+### Measured and reverted
+
+- **The kernel in the hot string arm.** First shape: keep inline SWAR
+  round 1 and call `json_str_find(p + j_ + 8, len - j_ - 8, cl)` for
+  every span with no stop in the first 8 bytes (all 9-20-byte strings
+  here). jparse medium 180.7 us vs base 132.8 us (single-run probe,
+  0.74x; +48 us over 5,001 strings = ~9.6 ns per call). Microbenchmark:
+  a called kernel hitting at byte 12 costs 2.43 ns vs 0.44 ns for the
+  inlined SWAR rounds, and the walk's live state spills across the
+  call. REVERTED to the declined-span role; the same argument retires
+  the earlier outlined-`lstr_scan_kernel` dead end in the #2013 row —
+  the hot loop must stay call-free.
+- **Everything else from the #2013 row still stands** (the forked parse
+  micro-cuts there were all reverted).
+
+### Parity and the gates
+
+- **Face parity, base against cut:** FNV-1a64 per file over the parse
+  verdicts (strict JSON, YAML, strict tape, lenient tape) and five
+  serialize faces (JSON, compact JSON, pretty JSON, YAML, CBOR encode)
+  on the lazy document and again after materialization, plus the tape's
+  materialized record columns: **785 files, 0 diffs** — yaml-test-suite
+  src (351), psych-pure (67), json-test-suite test_parsing +
+  test_transform (340), the 18 serialbench fixtures, `longstrings.json`,
+  four hand-built escape-heavy JSON documents, a >1024-byte key
+  document, and two documents straddling the 64 KiB slab cap.
+- **ctest (Release+LTO, with the yaml-test-suite and json-test-suite
+  corpora): 1142/1142 passed, 0 failed** (12 corpus-dependent entries
+  skipped: the unfetched json-schema / json-patch / jmespath /
+  jsonpath / toml / json5 corpora). The new `SimdText.JsonStrFind`
+  passes, and the first run's `JsonTape.OverCapLengthRefusedBeforeAnyRead`
+  failure (the slab success path did not write `*status`) is fixed.
+- **ASan+UBSan** (`-fsanitize=address,undefined
+  -fsanitize=float-cast-overflow -fno-sanitize-recover=undefined`,
+  Debug lib): the probe lanes (jparse / jgen / jserhot on small, medium,
+  large, `longstrings.json`) clean, and the 785-file corpus sweep
+  **0 reports**. `MallocScribble`/`MallocPreScribble` runs of the large
+  fixture pair pass after the tape-memset fix.
+- **leaks --atExit: 0 leaks** on the nine fixture lanes and the
+  escape-heavy / boundary documents.
+- clang-format 18 and 22 clean; `-Wall -Wextra` clean; the AVX2 and
+  AVX-512 TUs cross-compiled (`-target x86_64-apple-macos11`) and the
+  wasm TU compiled with `emcc -msimd128` and without.
+- **fuzz_diff:** the ctest differential entries pass; the sweep over
+  yaml-test-suite src + psych-pure + the escape/boundary/long-string
+  documents reports 0 divergences. Scanning json-test-suite
+  test_parsing as YAML surfaces the same 40 YAML-vs-JSON divergences
+  (raw NUL, DEL, surrogate/noncharacter cases) on the base library —
+  pre-existing, outside this cut.
+
+### Verdict
+
+KEPT. The small JSON parse lane moves 203 ns -> 151 ns (1.35x), the
+long-string parse 1.46x, and medium/large stay at parity. The #2016
+acceptance bars are not all met: small is ~1.35x base (the 0.19 us lane
+is now ~0.15 us; simdjson's reusable-parser harness is the rest of the
+gap), jgen small is 1.16x (1.25x bar), and medium/large remain ~1.0x
+base rather than 1.0x yyjson.
+
+### What remains
+
+- **The medium/large walk is instruction-throughput bound.** The fused
+  walk spends ~40 instructions per token (~2.8 ns/token, 46k tokens in
+  the 131 us medium parse): the SWAR rounds (~23% of the profile), the
+  map colon/ws chain (~22%) and the after-comma fast path (~13%). The
+  hot loop must stay call-free (see the reverted kernel arm), so the
+  next lever is a structural one — a mask-driven stage-2 tape builder
+  over `json_stage1_masks` (NEON/AVX2/AVX-512 tables already exist) with
+  the grammar validated per token from the masks — not a micro-cut.
+- **The small lane's remaining cost** is the walk (~30 tokens) plus one
+  malloc/free pair; the simdjson-harness shape (a reusable parser /
+  document handle that skips both) is a public-API addition, and the
+  serialbench lane (`parse_json` + `free`) would not use it without a
+  harness change.
+- **jgen small** is now write-half bound (the writer's shrink-to-fit
+  realloc on the 159-byte output and the lazy lock's first-lock init
+  stay in the jgen lane).

@@ -147,6 +147,14 @@ elseif((CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" OR
     list(APPEND YEPTRIS_SOURCES yeptris/common/simd_text_neon.c)
 endif()
 
+# wasm SIMD128 TU (issue #2016): the emscripten build compiles it with
+# -msimd128 (__wasm_simd128__) to expose the wasm kernel table; without
+# the flag the TU is guard-empty and the dispatch stays scalar. The
+# yeptris-ts bundle globs the sources and picks the file up either way.
+if(EMSCRIPTEN)
+    list(APPEND YEPTRIS_SOURCES yeptris/common/simd_text_wasm.c)
+endif()
+
 set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/api.h
