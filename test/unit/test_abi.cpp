@@ -17,7 +17,9 @@
 #include <yeptris/jmespath.h>
 #include <yeptris/json.h>
 #include <yeptris/jsonpath.h>
+#include <yeptris/plan.h>
 #include <yeptris/query.h>
+#include <yeptris/tape.h>
 
 /* ---- Handle sizes: opaque, pointer-sized — by construction and by test. */
 static_assert(sizeof(YeptrisDocument) == sizeof(void*), "YeptrisDocument must be pointer-sized");
@@ -103,6 +105,15 @@ static_assert(offsetof(YeptrisPointerView, str) == 8, "pointer view layout pinne
 static_assert(offsetof(YeptrisPointerView, i64) ==
                   offsetof(YeptrisPointerView, str) + sizeof(const char*) + sizeof(size_t),
               "pointer view: the 64-bit payload follows str/str_len with no padding");
+
+/* ---- Zero-copy decoded string view (#2022): layout pinned. */
+static_assert(offsetof(YeptrisStringView, len) == sizeof(const char*),
+              "string view layout pinned: len follows p with no gap");
+static_assert(offsetof(YeptrisStringView, owned) == sizeof(const char*) + sizeof(size_t),
+              "string view layout pinned: owned follows len with no gap");
+#if UINTPTR_MAX == UINT64_MAX
+static_assert(sizeof(YeptrisStringView) == 24, "string view layout pinned");
+#endif
 
 /* ---- Node kind / scalar style enums: pinned (TODO.impl/11). */
 static_assert(YEPTRIS_NODE_SCALAR == 0, "pinned ABI value");
