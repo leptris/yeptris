@@ -6665,3 +6665,195 @@ it ahead of AVX2 and never on a partial feature set. `bench_matrix`'s
   `benchmarks/results/kernel-ab.md`. After the revert the five AVX2
   lanes read ~1.0x (same kernel both sides), which is the expected
   re-measurement.
+
+## 2026-12-31 — the JSON tape write's loop and the CBOR DOM build (#1935 remainder, cut 2): the producer's per-record escape bits, the branchless over-copy and slack cursor, the fused CBOR scalar/collection builders, the direct DOM sink and the inlined item walk (WIN: JSON write medium 1.71x / large 1.59x / small 1.40x, JSON generation medium 1.37x / large 1.31x / small 1.13x; CBOR parse medium 1.26x / large 1.35x / small 1.21x)
+
+The 0.6.126 handoff's two open cells: JSON generation still ~2.5x behind
+yyjson (the #1943 row left the write at ~1.5x a stripped walk's floor,
+the per-string clean probe and the per-token copy's branch ladder named
+as the rest), and CBOR medium/large per-item DOM-build costs (the #1943
+row had cut the pre-size and the ASCII gate; `dom_open_node` + `dom_place`
+were ~40% of the medium decode). Base = main 1699c425 (tag v0.6.126).
+Everything below is process-CPU time (`CLOCK_PROCESS_CPUTIME_ID`),
+interleaved alternating pairs, the median of per-pair ratios with the
+min/max band. The box ran at load 150-240 throughout (shared), which is
+why the bands are wide; the same-binary floor read jserhot medium
+0.95-1.01 and cparse medium 0.91-1.03 across rounds.
+
+Fixtures: serialbench `{small,medium,large}.json` (142 / 185,757 /
+2,304,753 B; 26 / 24,006 / 300,018 tape records) and `.cbor` (103 B /
+145,838 B / 1.8 MB). Probe lanes: `jserhot` = parse once, then serialize
+the un-materialized document in a loop; `jgen` = parse + serialize + free;
+`cparse` = CBOR decode + free; `jparse` and `ygen` = controls.
+
+### The profiles (base, before this round)
+
+- **jserhot medium** (LTO): `yep_emit_json_tape` self 88%; no line
+  attribution in the LTO binary, so a no-LTO probe build gave the line
+  split: key spell (the probe) 27%, value put (copy) 33% (incl. 9%
+  `_platform_memmove` for the 17-21 B strings), separator 11%, key put
+  8.5%, value spell 5.6%. The no-probe experiment (the probe `if (1)`,
+  unshippable) measured **1.34x medium / 1.31x large** — the window-shaped
+  probe was still the single biggest item in the loop.
+- **cparse medium** (LTO): `dom_open_node` 38%, `cbor_item` 20%,
+  `yeptris_cbor_decode` (inlined sink pieces) 12%, `dom_sink_open` 8%,
+  `dom_sink_int` 5.5%, `dom_place` 5%, `dom_sink_span` 3.5%,
+  `yep_utf8_span_ok` 2.6% + `yep_utf8_validate` 0.7%.
+
+### The cuts
+
+**JSON — the tape write (`emit/tape_json.c`, `tape.c`, `parse.c`).**
+- **The producer's escape bits.** `yeptris_parse_json` appends a
+  one-bit-per-record bitset to the lazy tape struct (`(len + 16) / 8 + 1`
+  zeroed bytes; `yep_lazy_esc_bits` in doc.h/parse.c derives it from the
+  tape pointer — no public struct change). `yep_tape_walk_lenient_fused`
+  gains an optional `esc_bits` parameter; its record-walk escape arm
+  (the only arm a backslash can reach — the SWAR arms close on the first
+  unescaped quote, the `quote_scan` arm requires `esc == 0`) sets the
+  bit. The tape write's fast arm trusts a clear bit and runs **no
+  probe**; a set bit rides `tq_spell_slow` (the SSOT decode + verdict, as
+  before); a tape without the bitset declines to the tree walk. The
+  `yep_span_has_short` probe (0.6.120) and its
+  `LineShape.SpanHasShortMatchesTheExtern` test are deleted with their
+  only caller; `TapeJsonRoute.EscapeBitsPinTheProducer` pins the bits
+  against the span bytes over every escape shape (and the routed bytes
+  against the materialized tree walk).
+- **The branchless over-copy and the slack cursor.** `yep_tq_tok` gains
+  a `wide` flag (the source window holds 16 bytes); `tq_put` copies a
+  short wide span with one 16-byte store and advances by the real length
+  — the spill lands in `TQ_SLACK` (16 bytes) the cursor's `q_end` holds
+  back (`tq_refit` requests `total + TQ_SLACK` from `wr_grow`). Spans of
+  17..32 bytes copy twice from within the span itself (`[0,16)` and
+  `[len-16,len)`) — no call, no slack; longer spans and the slow arm's
+  scratch take `wr_copy`. The literals live in 16-byte padded arrays so
+  the over-read is in-bounds. The old length ladder branched 2..5 ways
+  per span.
+- **Branchless separator/colon** — one two-byte store, the cursor
+  advancing by `sep_len`/`colon_len` (the compact byte sits in the slack
+  and the next write overwrites it).
+- **The scalar-root test** moved from the loop head to the scalar arm
+  (it priced every record).
+
+**CBOR — the DOM build (`cbor/decode.c`, `dom/dom.c`, `encoding.h`).**
+- **Fused scalar/collection builders.** `dom_raw_scalar_span` /
+  `dom_raw_scalar_text` (the `dom_tape_*` compose-whole law: template,
+  bitfields, borrowed or arena value, `dom_tape_place`; declines
+  untouched when the array, depth or an arena grow refuses) and the tape
+  replay's `dom_tape_start` for untagged collections. The sinks call
+  them first; the generic `dom_open_node` + `dom_place` path stays for
+  the declined shapes (roots, tagged items, growth).
+- **The direct sink seam.** `cbor_decode_run` takes a `dom` flag (set
+  only by `yep_cbor_decode_dom_sink`): the sink helpers call the DOM
+  functions directly when it is set — the vtable's indirect call plus
+  the str/bytes wrappers were a tenth of the medium decode. The SAX
+  face and the native ext keep the vtable path unchanged.
+- **`cbor_item` force-inlined** into the run loop (the loop keeps its
+  cursor/stack in registers instead of reloading the struct per item).
+- **The UTF-8 gate's 17..32-byte arm.** `yep_utf8_span_ok` answers a
+  17..32-byte span from its own head and tail 16-byte windows (both
+  inside the span, so the unmasked high-bit test is exact) — the old
+  form sent every span past 16 bytes (the corpus's timestamps and
+  e-mails) to `yep_utf8_validate`. Spans <= 16 keep the masked lanes: the
+  bytes past a short CBOR string are binary heads that carry high bits
+  (an unmasked window test there fell back to the validator — profiled
+  and reverted). Force-inlined (`always_inline`) after LTO outlined it.
+
+### Measured (process-CPU, A = base 1699c425, B = cut; one run, interleaved pairs)
+
+| lane | base | cut | ratio [band] | pairs |
+|---|---:|---:|---|---:|
+| jserhot medium (the tape write) | 172.3 us | 102.5 us | **1.709x** [1.630-1.860] | 11 |
+| jserhot large | 2,291.7 us | 1,412.0 us | **1.593x** [1.435-1.765] | 9 |
+| jserhot small | 0.20 us | 0.14 us | **1.396x** [1.382-1.535] | 9 |
+| jgen medium (parse+write+free) | 288.6 us | 215.4 us | **1.365x** [1.201-1.531] | 11 |
+| jgen large | 3,893.6 us | 2,943.2 us | **1.314x** [1.089-1.514] | 9 |
+| jgen small | 0.39 us | 0.34 us | 1.134x [0.972-1.180] | 9 |
+| cparse medium | 416.3 us | 337.5 us | **1.261x** [1.067-1.344] | 11 |
+| cparse large | 4,358.2 us | 3,326.4 us | **1.347x** [1.069-1.765] | 9 |
+| cparse small | 0.55 us | 0.45 us | **1.214x** [1.055-1.400] | 9 |
+| jparse medium (control) | 124.8 us | 120.0 us | 1.018x [0.996-1.190] | 7 |
+| ygen small (control) | 1.75 us | 1.72 us | 0.982x [0.920-1.073] | 7 |
+| y2jgen small (control) | 1.90 us | 1.99 us | 0.991x [0.938-1.062] | 7 |
+
+`jgen small`'s band straddles 1 because its unchanged parse leg dominates
+that composite lane; its write component (`jserhot small`) is 1.396x
+[1.382-1.535].
+
+Against yyjson's write figures from the #1943 row (medium 61 us / large
+1,075 us on this box, a cross-round projection, not a same-run pair):
+the write is now ~1.7x yyjson's medium and ~1.3x its large (was 2.8x /
+1.36x). Projected onto the issue's serialbench-c table (a different box;
+PROJECTION): JSON generation medium 0.39 -> ~0.53 of yyjson, large
+~0.33 -> ~0.42; CBOR parse medium 0.70 -> ~0.88 of tinycbor, large
+~0.87 -> ~1.17.
+
+### Measured and reverted (the forked lanes)
+
+- **The map-key arm hoisted out of the switch** (a `kind == STR && at_key`
+  fast path before `tq_rec_ok` and the switch): medium 0.977x [0.847-1.083]
+  against the cut before it — inside the band, slightly negative (the
+  switch dispatch was well-predicted and the hoist grew the loop body).
+  Reverted.
+- **`always_inline` on the small CBOR helpers** (`cbor_text_node`,
+  `cbor_span_node`, `cbor_int_node`, `cbor_float_node`, `cbor_open`):
+  medium 1.004x [0.928-1.094] — a wash. Reverted (only `cbor_item` is
+  force-inlined).
+- **A byte-loop arena copy for the 1-5 byte bool/int renders**
+  (`dom_copy_span` for n <= 16 in `dom_raw_scalar_text`): medium 0.970x
+  / large 0.938x — the loop lost to the libc memcpy call it replaced.
+  Reverted.
+- **The unmasked UTF-8 window test for <= 16-byte CBOR strings** (the
+  JSON-side shape): CBOR's adjacent bytes are binary heads (>= 0x80), so
+  the window hit the validator (`yep_utf8_validate` still 108 samples of
+  the profile) — the masked lanes stay for <= 16, the unmasked head/tail
+  windows apply to 17..32 only.
+
+### Parity and the gates
+
+- **Face parity, base against cut:** FNV-1a64 per file over the parse
+  verdict of each face and five serialize faces (JSON, compact JSON,
+  pretty JSON, YAML, CBOR encode) on the lazy document, then the same
+  five after materialization — 1,082 files: yaml-test-suite src (351),
+  psych-pure, json-test-suite test_parsing + test_transform (both as JSON
+  and as YAML), the nine serialbench fixtures (CBOR fixtures on both the
+  lenient and strict decodes): **0 diffs**. Two hand-built escape-heavy
+  JSON documents (every escape class, a >32-byte escaped string, a
+  trailing backslash string, DEL) byte-identical.
+- **ctest (Release+LTO): 1141/1141** with the fetched corpora
+  (yaml-test-suite, json-test-suite; 12 corpus-dependent entries for the
+  unfetched jsonschema/toml/json5/jmespath/jsonpath corpora skipped, as
+  in every local run). The new `TapeJsonRoute.EscapeBitsPinTheProducer`
+  passes.
+- **leaks --atExit: 0 leaks** on jgen small x3, jgen medium, jserhot
+  medium, cparse medium, ygen small, and the escape-heavy document.
+- **ASan+UBSan** (Debug build of the lib, `-fno-sanitize-recover=all`):
+  the probe lanes (jgen / jserhot / cparse on small, medium, large, the
+  escape-heavy JSON docs, ygen small) clean, and the corpus sweep —
+  yaml-test-suite src + psych-pure + json-test-suite test_parsing (as
+  JSON and as YAML) + the CBOR fixtures on both decodes, 739 runs —
+  **0 reports**.
+- clang-format 18 and 22 clean; `-Wall -Wextra` clean.
+
+### Verdict
+
+KEPT. JSON generation moves from ~1.9x behind yyjson (the #1943 row's
+projection) to ~1.4x on medium (the write from 2.8x to ~1.7x) and
+~1.17x on large; CBOR parse medium is
+~1.3x faster and large ~1.35x faster than the 0.6.126 base, on top of
+the #1943 pre-size and ASCII-gate cuts. The `ygen`/`y2jgen` small
+control lanes are unchanged (the YAML materialization is untouched).
+
+### What remains
+
+- **The YAML generation small leg is still materialization-bound**
+  (`dom_from_ytape` ~55% of the 1.8 us lane): a YAML emitter reading the
+  ytape records directly (the #1815 cut-1 twin) is the next shape; the
+  ytape record stream (OPEN/PAIR/SCALAR/ITEM/EVENT/FLOW/EV_COMPACT plus
+  the phantom-map semantics) and its byte-identical spelling contract
+  make it a project of its own.
+- **JSON generation's parse leg** is now the larger half of `jgen`
+  medium (parse ~120 us vs write ~103 us): `yep_tape_walk_lenient_fused`.
+- **CBOR's remaining decode** is the grammar loop itself (`cbor_decode_run`
+  with the inlined item, ~55% of the lane) and `dom_tape_place` (~15%);
+  a fused scalar-pair builder over the grammar's item pairs is the next
+  shape if the per-item dispatch is worth duplicating the grammar for.

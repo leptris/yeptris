@@ -6,6 +6,13 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Performance
+
+- **JSON generation: the flat-tape write's loop and the producer's escape bits (#1935 remainder)** — the lazy JSON document's tape write (`emit/tape_json.c`) no longer probes each string span for escapes: `yeptris_parse_json` appends a one-bit-per-record escape bitset to the lazy tape (`yep_tape_walk_lenient_fused`'s optional `esc_bits`, set by its escape arm alone — the SWAR arms close on the first unescaped quote), so a clear bit proves the span needs no escape and the fast arm trusts it (the per-string probe measured 1.34x of the medium write); a tape without the bitset declines to the tree walk. The span copy is a branchless 16-byte over-copy for short wide spans (the cursor's `q_end` holds back a 16-byte `TQ_SLACK`), two in-span 16-byte copies for 17..32 bytes and `wr_copy` beyond; the literals live in 16-byte padded arrays; the separator and colon write their two-byte form by one store and advance by the compact length; the scalar-root test moved from the loop head to the scalar arm. Measured with process CPU time, interleaved alternating pairs, medians with min/max band: the tape write medium 1.71x [1.63-1.86] / large 1.59x [1.44-1.77] / small 1.40x [1.38-1.54]; JSON generation (parse+write+free) medium 1.37x [1.20-1.53] / large 1.31x [1.09-1.51] / small 1.13x [0.97-1.18]. Unit pin: `TapeJsonRoute.EscapeBitsPinTheProducer`. The `yep_span_has_short` probe and its `LineShape.SpanHasShortMatchesTheExtern` differential test are removed with their only caller.
+- **CBOR decode: fused DOM scalar/collection builders, direct sink calls and the inlined item walk (#1935 remainder)** — `cbor/decode.c` builds untagged scalars through `dom_raw_scalar_span`/`dom_raw_scalar_text` (compose-whole + place under the stack top, declining untouched to the generic path) and untagged collections through the tape replay's `dom_tape_start`; the DOM sink is called directly when it drives the grammar (`cbor_decode_run`'s `dom` flag — the vtable dispatch and the str/bytes wrappers were a tenth of the medium decode); `cbor_item` is force-inlined into the run loop; `yep_utf8_span_ok` answers 17..32-byte spans from their own head/tail windows (each inside the span, so exact — the old masked form sent every span past 16 bytes to the validator). Measured (same protocol): CBOR parse medium 1.26x [1.07-1.34] / large 1.35x [1.07-1.77] / small 1.21x [1.06-1.40]. Dead end (ledger): a byte-loop copy for the 1-5 byte bool/int arena renders (0.97x medium / 0.94x large).
+
 ## [0.6.126] - 2026-12-30
 
 ### Fixed
