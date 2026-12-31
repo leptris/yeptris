@@ -367,5 +367,6 @@ accept. A binding-only fix on ruby/py bumps the fourth component
 (`0.6.62.1`); on rs/ts it rides the next engine patch release.
 
 Architecture: `PLAN.md`. FFI contract: `docs/FFI.md`. ABI pins:
-`docs/ABI.md`. Streaming & zero-copy faces: `docs/STREAMING.md`.
-Board: `TODO.md` (+ `TODO.impl/`, `TODO.restructure/`).
+`docs/ABI.md`. Streaming & zero-copy faces: `docs/STREAMING.md`. Security &
+resource bounds: `docs/security.md` (policy: `SECURITY.md`). Board: `TODO.md`
+(+ `TODO.impl/`, `TODO.restructure/`).

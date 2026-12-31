@@ -143,4 +143,54 @@ grep -q '/a' "$dir/err" || { echo "cli-smoke: cddl violation path not reported" 
 rc=0
 "$BIN" cddl "$dir/ok.cbor" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || { echo "cli-smoke: cddl missing --schema rc=$rc (want 2)" >&2; exit 1; }
+# adversarial resource-bound rows (#2020): the CLI carries the engine's
+# guards — exit 1 with the guard's message on depth / charset / tag-
+# expansion bombs, and bounded output on a billion-laughs document
+i=0
+while [ "$i" -lt 1001 ]; do printf -- '- '; i=$((i + 1)); done > "$dir/deep.yaml"
+printf 'leaf\n' >> "$dir/deep.yaml"
+rc=0
+"$BIN" fmt "$dir/deep.yaml" >/dev/null 2>"$dir/err" || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: fmt deep nesting rc=$rc (want 1)" >&2; exit 1; }
+grep -q 'depth' "$dir/err" || { echo "cli-smoke: deep nesting error not reported" >&2; exit 1; }
+
+cat > "$dir/bl.yaml" <<'YAML'
+a: &a [l,l,l,l,l,l,l,l,l]
+b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]
+c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]
+d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]
+e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d]
+f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e]
+g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f]
+h: &h [*g,*g,*g,*g,*g,*g,*g,*g,*g]
+YAML
+"$BIN" fmt "$dir/bl.yaml" > "$dir/bl.out" 2>"$dir/err" || { echo "cli-smoke: fmt billion laughs failed" >&2; exit 1; }
+bl_size=$(wc -c < "$dir/bl.out" | tr -d ' ')
+[ "$bl_size" -lt 4096 ] || { echo "cli-smoke: billion laughs emit grew to $bl_size bytes" >&2; exit 1; }
+"$BIN" convert --to json "$dir/bl.yaml" > "$dir/bl.json" 2>"$dir/err" || { echo "cli-smoke: convert billion laughs failed" >&2; exit 1; }
+grep -q 'null' "$dir/bl.json" || { echo "cli-smoke: alias not projected as null" >&2; exit 1; }
+blj_size=$(wc -c < "$dir/bl.json" | tr -d ' ')
+[ "$blj_size" -lt 8192 ] || { echo "cli-smoke: billion laughs json grew to $blj_size bytes" >&2; exit 1; }
+
+printf '\377\376a\0:\0 \0\0\330' > "$dir/bad16.yaml"
+rc=0
+"$BIN" fmt "$dir/bad16.yaml" >/dev/null 2>"$dir/err" || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: fmt malformed utf16 rc=$rc (want 1)" >&2; exit 1; }
+
+printf 'a: 1\0b: 2\n' > "$dir/nul.yaml"
+rc=0
+"$BIN" fmt "$dir/nul.yaml" >/dev/null 2>"$dir/err" || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: fmt NUL injection rc=$rc (want 1)" >&2; exit 1; }
+grep -q 'UTF-8' "$dir/err" || { echo "cli-smoke: NUL injection error not reported" >&2; exit 1; }
+
+awk 'BEGIN { printf "%%TAG !e! tag:example.com,2026:"; for (i = 0; i < 2000; i++) printf "x"; printf "\n"; for (i = 0; i < 8000; i++) print "k: !e! v" }' > "$dir/tagbomb.yaml"
+rc=0
+"$BIN" fmt "$dir/tagbomb.yaml" >/dev/null 2>"$dir/err" || rc=$?
+[ "$rc" = 1 ] || { echo "cli-smoke: fmt tag expansion bomb rc=$rc (want 1)" >&2; exit 1; }
+grep -q 'bounded-parse' "$dir/err" || { echo "cli-smoke: tag expansion cap error not reported" >&2; exit 1; }
+
+awk 'BEGIN { printf "["; for (i = 0; i < 100000; i++) { if (i) printf ","; printf "0" } printf "]\n" }' > "$dir/wide.yaml"
+"$BIN" fmt "$dir/wide.yaml" > "$dir/wide.out" 2>"$dir/err" || { echo "cli-smoke: fmt wide flow failed" >&2; exit 1; }
+wide_size=$(wc -c < "$dir/wide.out" | tr -d ' ')
+[ "$wide_size" -gt 100000 ] || { echo "cli-smoke: wide flow output truncated ($wide_size)" >&2; exit 1; }
 echo "cli-smoke: OK"

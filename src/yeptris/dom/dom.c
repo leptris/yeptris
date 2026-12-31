@@ -16,17 +16,21 @@
 #include "resolve/resolver.h" /* yep_tag_id + the resolver vtable (the tape
                                  replay's fused builders type through it) */
 
+#include "memory/bounded.h" /* the bounded-parse caps' arithmetic (SSOT) */
+
 /* The bounded-parse caps: each node consumes at least one input byte
  * (the grammar guarantees it), so len + 1024 is airtight for valid
  * documents; docs and anchors are sparser still. The arena copies
  * content the input already paid for (folds, tags, anchors) — generous
  * 128x covers pathological tag expansion while still bounding any
- * loop bug linearly in the input. */
+ * loop bug linearly in the input. The arithmetic lives in
+ * memory/bounded.h so the engine's tag-composition budget reads the
+ * same constants (docs/security.md). */
 static int cap_nodes(const yep_dom* d) {
-    return d->input_len == 0 || (size_t)d->ncount <= d->input_len + 1024;
+    return yep_bound_nodes_ok(d->input_len, d->ncount);
 }
 static int cap_arena(const yep_dom* d, uint32_t need) {
-    return d->input_len == 0 || (size_t)(d->str_len + need) <= d->input_len * 128 + (1u << 20);
+    return yep_bound_bytes_ok(d->input_len, d->str_len, need);
 }
 
 /* Doubling with the uint32 ceiling (the audit's wrap finding): the old
@@ -1135,7 +1139,7 @@ int dom_reserve_total(yep_dom* d, uint32_t total) {
         return 1;
     }
     /* the bounded-parse cap, on the target: a node consumes an input byte */
-    if (d->input_len != 0 && (size_t)total > d->input_len + 1024) {
+    if (!yep_bound_nodes_ok(d->input_len, total)) {
         return 0;
     }
     const uint32_t cap = total > UINT32_MAX - 63u ? UINT32_MAX : (total + 63u) & ~63u;

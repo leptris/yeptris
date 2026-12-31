@@ -55,6 +55,7 @@ add_executable(test_unit
     unit/test_mutate.cpp
     unit/test_mapindex.cpp
     unit/test_limits.cpp
+    unit/test_adversarial.cpp
     unit/test_yaml_compat.cpp
     unit/test_marshal.cpp
     unit/test_marshal_json.cpp
@@ -14125,6 +14126,20 @@ add_test(
     target_include_directories(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/include)
     target_link_libraries(gen_emitter_golden PRIVATE ${YEPTRIS_LIBYAML_ROOT}/build/libyaml.a)
     yeptris_set_warnings(gen_emitter_golden)
+endif()
+
+# ---- adversarial resource-bound evidence gate (issue #2020) ------------
+# The suite's functional pins live in test/unit/test_adversarial.cpp; this
+# driver is the resource contract's evidence gate: each case parses in a
+# fresh child, judging 2x input < 3.5x CPU time and peak RSS within the
+# bounded-parse arena cap. POSIX only (fork/wait4/rusage).
+if(UNIX)
+    add_executable(security_probe security_probe.c)
+    target_link_libraries(security_probe PRIVATE yeptris_static)
+    target_include_directories(security_probe PRIVATE ${CMAKE_SOURCE_DIR}/src/include)
+    yeptris_set_warnings(security_probe)
+    add_test(NAME security-probe COMMAND security_probe)
+    set_tests_properties(security-probe PROPERTIES TIMEOUT 1500)
 endif()
 
 # ---- grammar-derived differential generator (issue #1980) ------------
