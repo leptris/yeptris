@@ -166,6 +166,7 @@ TEST(SimdText, DispatchPicksATable) {
     EXPECT_NE(k->find, nullptr);
     EXPECT_NE(k->count3, nullptr);
     EXPECT_NE(k->quote_scan, nullptr);
+    EXPECT_NE(k->json_str_find, nullptr);
     /* the pick order: AVX-512 ahead of AVX2 ahead of scalar on x86 */
 #if defined(YEP_ARCH_X86) || defined(YEP_ARCH_AARCH64)
     const yep_cpu_features cpu = yep_cpu_detect();
@@ -483,6 +484,80 @@ TEST(SimdText, QbcFind) {
         }
         EXPECT_EQ(k->qbc_find(b.data(), b.size()), naive(b.data(), b.size()));
         EXPECT_EQ(yep_text_qbc_find_scalar(b.data(), b.size()), naive(b.data(), b.size()));
+    }
+}
+
+TEST(SimdText, JsonStrFind) {
+    /* #2016: the JSON string-arm stop kernel — qbc_find's classes
+     * ('"', '\\', C0) plus the optional high-byte stop (reject_high=1).
+     * Every stop byte alone at every lane position, high bytes that
+     * only reject under reject_high, chunk boundaries, an all-prefix
+     * sweep, and a randomized mixed corpus — active() vs scalar vs
+     * naive, on both reject_high settings. */
+    const yep_text_kernels* k = yep_text_active();
+    auto naive = [](const char* s, size_t len, int reject_high) -> ptrdiff_t {
+        for (size_t i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)s[i];
+            if (c == '"' || c == '\\' || c < 0x20 || (reject_high && c >= 0x80))
+                return (ptrdiff_t)i;
+        }
+        return -1;
+    };
+    for (int low = 0; low < 2; low++) {
+        for (int c : {0x00, 0x01, 0x09, 0x0A, 0x1F, (int)'"', (int)'\\', 0x80, 0xC3, 0xFF}) {
+            for (size_t pos = 0; pos < 72; pos++) {
+                std::string b(72, 'x');
+                b[pos] = (char)c;
+                ptrdiff_t want = naive(b.data(), b.size(), low);
+                EXPECT_EQ(k->json_str_find(b.data(), b.size(), low), want)
+                    << "c=" << c << " pos=" << pos << " reject_high=" << low;
+                EXPECT_EQ(yep_text_json_str_find_scalar(b.data(), b.size(), low), want);
+            }
+        }
+        /* non-stop bytes never hit (DEL 0x7F is legal in JSON on both
+         * settings; high bytes are legal when reject_high == 0) */
+        for (int c : {(int)'a', (int)' ', 0x7F, 0x80, 0xFF}) {
+            std::string b(100, (char)c);
+            ptrdiff_t want = (low == 1 && (c == 0x80 || c == 0xFF)) ? 0 : -1;
+            EXPECT_EQ(k->json_str_find(b.data(), b.size(), low), want)
+                << "c=" << c << " reject_high=" << low;
+        }
+        /* exactly at chunk boundaries (15/16, 31/32, 47/48, 63/64) — both
+         * the vector chunks and the scalar tail own a hit there */
+        for (size_t pos : {(size_t)15, (size_t)16, (size_t)31, (size_t)32, (size_t)47, (size_t)48,
+                           (size_t)63, (size_t)64}) {
+            for (int c : {0x0A, (int)'"', (int)'\\', 0xE2}) {
+                std::string b(80, 'x');
+                b[pos] = (char)c;
+                EXPECT_EQ(k->json_str_find(b.data(), b.size(), low), naive(b.data(), b.size(), low))
+                    << "c=" << c << " pos=" << pos << " reject_high=" << low;
+            }
+        }
+        /* all-prefix sweep: a stop at pos, every length 0..pos+1 */
+        for (size_t pos = 0; pos < 70; pos++) {
+            std::string b(70, 'x');
+            b[pos] = (char)(pos % 3 == 0 ? 0xC3 : (pos % 3 == 1 ? '"' : 0x07));
+            for (size_t l = 0; l <= 70; l++) {
+                ptrdiff_t want = naive(b.data(), l, low);
+                EXPECT_EQ(k->json_str_find(b.data(), l, low), want)
+                    << "pos=" << pos << " len=" << l << " reject_high=" << low;
+                EXPECT_EQ(yep_text_json_str_find_scalar(b.data(), l, low), want);
+            }
+        }
+        std::mt19937 rng(2016);
+        for (int t = 0; t < 500; t++) {
+            size_t len = rng() % 200;
+            std::string b(len, '\0');
+            for (size_t i = 0; i < len; i++) {
+                unsigned char c = rng() % 256;
+                if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\')
+                    c = 'a' + (rng() % 26);
+                b[i] = (char)c;
+            }
+            EXPECT_EQ(k->json_str_find(b.data(), b.size(), low), naive(b.data(), b.size(), low));
+            EXPECT_EQ(yep_text_json_str_find_scalar(b.data(), b.size(), low),
+                      naive(b.data(), b.size(), low));
+        }
     }
 }
 
@@ -1035,6 +1110,8 @@ TEST(SimdText, EveryRunnableSlotMatchesScalar) {
             ref->scan_stats(d, n, &sb);
             EXPECT_EQ(0, memcmp(&sa, &sb, sizeof(sa))) << "scan_stats len=" << n;
             EXPECT_EQ(k->qbc_find(d, n), ref->qbc_find(d, n));
+            EXPECT_EQ(k->json_str_find(d, n, 0), ref->json_str_find(d, n, 0));
+            EXPECT_EQ(k->json_str_find(d, n, 1), ref->json_str_find(d, n, 1));
             EXPECT_EQ(k->gate_scan(d, n), ref->gate_scan(d, n));
             for (size_t pos = 0; pos <= n; pos += 13) {
                 yep_line_facts la, lb;

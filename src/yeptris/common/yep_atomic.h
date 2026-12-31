@@ -46,4 +46,32 @@
 #define yep_atomic_store(p, v) atomic_store_explicit((p), *(v), memory_order_release)
 #endif
 
+/* Int atomics for the lazy document lock's one-time init protocol
+ * (issue #2016): load (acquire), store (release), and a strong
+ * compare-and-swap (acq_rel on success, acquire on failure) that
+ * returns nonzero when the swap happened. */
+#ifdef YEP_ATOMIC_GCC_BUILTINS
+static inline int yep_atomic_int_load(yep_atomic(int) * p) {
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+}
+static inline void yep_atomic_int_store(yep_atomic(int) * p, int v) {
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);
+}
+static inline int yep_atomic_int_cas(yep_atomic(int) * p, int expected, int desired) {
+    return __atomic_compare_exchange_n(p, &expected, desired, 0, __ATOMIC_ACQ_REL,
+                                       __ATOMIC_ACQUIRE) != 0;
+}
+#else
+static inline int yep_atomic_int_load(yep_atomic(int) * p) {
+    return atomic_load_explicit(p, memory_order_acquire);
+}
+static inline void yep_atomic_int_store(yep_atomic(int) * p, int v) {
+    atomic_store_explicit(p, v, memory_order_release);
+}
+static inline int yep_atomic_int_cas(yep_atomic(int) * p, int expected, int desired) {
+    return atomic_compare_exchange_strong_explicit(p, &expected, desired, memory_order_acq_rel,
+                                                   memory_order_acquire) != 0;
+}
+#endif
+
 #endif /* YEP_ATOMIC_H */
