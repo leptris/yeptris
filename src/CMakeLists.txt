@@ -89,7 +89,8 @@ set(YEPTRIS_SOURCES
 
 if(YEPTRIS_WITH_CBOR)
     list(APPEND YEPTRIS_SOURCES yeptris/cbor/decode.c yeptris/cbor/encode.c
-        yeptris/cbor/from_marshal.c yeptris/cbor/diag.c yeptris/cbor/diag_parse.c)
+        yeptris/cbor/from_marshal.c yeptris/cbor/diag.c yeptris/cbor/diag_parse.c
+        yeptris/cddl/parse.c yeptris/cddl/validate.c)
 endif()
 
 if(YEPTRIS_WITH_MSGPACK)

@@ -20,11 +20,14 @@
 #include "format_io.h"
 
 static void convert_usage(FILE* out) {
-    fprintf(out, "usage: yeptris convert [--from FMT] [--to FMT] [file]\n"
+    fprintf(out, "usage: yeptris convert [--from FMT] [--to FMT] [--canonical] [file]\n"
                  "  Formats: yaml (default), json, cbor, msgpack, toml,\n"
                  "  json5 (input only).\n"
                  "  --from is inferred from the file extension when omitted; '-' or no file\n"
                  "  reads stdin. Output goes to stdout (JSON is the pretty 2-space shape).\n"
+                 "  --canonical selects the deterministic output profile: YAML fixed\n"
+                 "  canonical form, CBOR RFC 8949 section 4.2.1 core deterministic encoding,\n"
+                 "  or MessagePack canonical map-key ordering (YAML/CBOR/MessagePack only).\n"
                  "  Exit: 0 success, 1 read/parse/emit error, 2 usage or unavailable format.\n");
 }
 
@@ -33,12 +36,17 @@ int yeptris_cmd_convert(int argc, char** argv) {
     const char* to_arg = NULL;
     const char* path = "-";
     int have_file = 0;
+    int canonical = 0;
 
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
         if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
             convert_usage(stdout);
             return 0;
+        }
+        if (strcmp(a, "--canonical") == 0) {
+            canonical = 1;
+            continue;
         }
         if (strcmp(a, "--from") == 0 || strcmp(a, "--to") == 0) {
             if (i + 1 >= argc) {
@@ -117,6 +125,10 @@ int yeptris_cmd_convert(int argc, char** argv) {
         }
         return 2;
     }
+    if (canonical && to != CLI_FMT_YAML && to != CLI_FMT_CBOR && to != CLI_FMT_MSGPACK) {
+        fprintf(stderr, "yeptris: convert: --canonical applies to yaml, cbor or msgpack output\n");
+        return 2;
+    }
 
     const char* display = strcmp(path, "-") == 0 ? "<stdin>" : path;
     FILE* in = stdin;
@@ -154,7 +166,10 @@ int yeptris_cmd_convert(int argc, char** argv) {
             rc = 1;
         } else {
             size_t out_len = 0;
-            out = cli_emit(doc, (cli_format)to, NULL, &out_len);
+            cli_emit_options eo;
+            memset(&eo, 0, sizeof(eo));
+            eo.canonical = canonical;
+            out = cli_emit(doc, (cli_format)to, &eo, &out_len);
             if (out == NULL) {
                 cli_print_error(display, NULL, 0);
                 rc = 1;

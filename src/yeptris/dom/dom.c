@@ -905,6 +905,67 @@ int dom_raw_scalar_text(yep_dom* d, const char* s, uint32_t n, uint8_t style, ui
     return dom_raw_scalar_place(d, sv, style, implicit, tag_id);
 }
 
+int dom_raw_pair(yep_dom* d, const unsigned char* kp, uint32_t kn, const unsigned char* vp,
+                 uint32_t vn, int v_borrowed, uint8_t v_style, uint8_t v_implicit,
+                 uint8_t v_tag_id) {
+    if (!dom_tape_room(d, 2)) {
+        return 0;
+    }
+    const uint32_t top = d->stack[d->depth - 1];
+    if (d->nodes[top].kind != YEP_DOM_MAPPING || d->map_pending_key[d->depth - 1]) {
+        return 0;
+    }
+    yep_sview ksv, vsv;
+    if (kn == 0) {
+        ksv.off = 0;
+        ksv.len = 0;
+    } else {
+        if (d->input_base == NULL ||
+            (size_t)((const char*)kp - d->input_base) + kn > d->input_len) {
+            return 0;
+        }
+        ksv.off = (uint32_t)((const char*)kp - d->input_base);
+        ksv.len = kn;
+    }
+    if (vn == 0) {
+        vsv.off = 0;
+        vsv.len = 0;
+    } else if (v_borrowed) {
+        if (d->input_base == NULL ||
+            (size_t)((const char*)vp - d->input_base) + vn > d->input_len) {
+            return 0;
+        }
+        vsv.off = (uint32_t)((const char*)vp - d->input_base);
+        vsv.len = vn;
+    } else {
+        char* dst = yep_dom_str_tail(d, vn);
+        if (dst == NULL) {
+            return 0;
+        }
+        memcpy(dst, vp, vn);
+        vsv = yep_dom_str_commit(d, vn);
+    }
+    const uint32_t kid = d->ncount;
+    const uint32_t vid = kid + 1;
+    yep_dnode knode = dom_tape_node(ksv, 0, YEP_STYLE_DOUBLE_QUOTED, 0, 0, 0);
+    yep_dnode vnode = dom_tape_node(vsv, 0, v_style, v_implicit, 0, v_tag_id);
+    knode.next_sibling = vid;
+    d->nodes[kid] = knode;
+    d->nodes[vid] = vnode;
+    d->ncount = vid + 1;
+    yep_dnode* p = &d->nodes[top];
+    if (p->count == 0) {
+        p->first_child = kid;
+    } else {
+        d->nodes[p->last_child].next_sibling = kid;
+    }
+    p->last_child = vid;
+    p->count += 2;
+    d->child_cache_id = UINT32_MAX;
+    d->child_cache_len = 0;
+    return 1;
+}
+
 int dom_tape_open(yep_dom* d, const yep_view* key, const int memo) {
     if (!dom_tape_room(d, 2) || d->depth >= YEP_DOM_MAX_DEPTH) {
         return 0;
