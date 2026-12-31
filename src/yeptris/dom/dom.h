@@ -25,6 +25,7 @@
 #include "common/nametab.h"
 #include "dom/mapindex.h"
 #include "memory/allocator.h"
+#include "memory/bounded.h" /* the bounded-parse caps (the DOM and the engine share them) */
 #include "memory/pool.h"
 #include "parse/events.h"
 

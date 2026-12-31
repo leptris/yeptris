@@ -515,9 +515,15 @@ TEST(Events, IterparseResumeSurvivesEncodingFrontEnd) {
  * returns the slot). The TLS channel carries "out of memory"; the
  * public statuses must agree. */
 TEST(Events, EngineMemoryLimitsReportMemoryNotParse) {
-    std::string big;
-    for (int i = 0; i < 9000; i++) {
-        big += "x\n";
+    /* the bounded-parse byte cap's engine failure (issue #2020): a
+     * %TAG prefix composed once per node crosses 128 x input + 1 MiB
+     * (the old 9000-line scalar only tripped the removed fixed
+     * 8192-line fold array, which is dynamic now) */
+    std::string big = "%TAG !e! tag:example.com,2026:";
+    big += std::string(2000, 'x');
+    big += '\n';
+    for (int i = 0; i < 8000; i++) {
+        big += "k: !e! v\n";
     }
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument d = yeptris_parse(big.data(), big.size(), &st);
@@ -538,7 +544,7 @@ TEST(Events, EngineMemoryLimitsReportMemoryNotParse) {
     YeptrisPullParser p = yeptris_pull_new(big.data(), big.size());
     uint32_t line = 0, col = 0;
     EXPECT_EQ(yeptris_pull_status(p, &line, &col), YEPTRIS_ERROR_MEMORY) << "pull";
-    EXPECT_GT(line, 0u); /* the engine's e_fail carries 8193:1 */
+    EXPECT_GT(line, 0u); /* the engine's e_fail carries the cap position */
     yeptris_pull_free(p);
 
     YeptrisRecorder r = yeptris_recorder_new();
