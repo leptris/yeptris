@@ -996,3 +996,173 @@ TEST(PlanNested, ListColumnCrossesSingleRecordMap) {
         yeptris_plan_result_free(r);
     }
 }
+
+/* ---- zero-copy decoded string views (#2022) --------------------------- */
+
+namespace {
+
+struct JDocGuard {
+    YeptrisDocument d{};
+
+    ~JDocGuard() {
+        yeptris_document_free(d);
+    }
+
+    void parse(const char* doc) {
+        YeptrisStatus st = YEPTRIS_OK;
+        d = yeptris_parse_json(doc, strlen(doc), &st);
+        ASSERT_EQ(st, YEPTRIS_OK) << doc;
+        ASSERT_NE(d, nullptr) << doc;
+    }
+};
+
+} // namespace
+
+TEST(PlanStrView, DecodedBytesAgreeOnBothLegs) {
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"id","kind":"int"},{"name":"s","kind":"str"}]})";
+    const char* doc =
+        R"([{"id":1,"s":"a\nb\tc\\d"},{"id":2,"s":"plain"},{"id":3,"s":""},{"id":4,"s":null}])";
+    const std::string decoded0 = "a\nb\tc\\d";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    JDocGuard jdoc;
+    jdoc.parse(doc);
+
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        ASSERT_EQ(yeptris_plan_result_rows(r), 4u);
+        EXPECT_EQ(yeptris_plan_result_kind(r, 1), YEP_PLAN_STR);
+        EXPECT_EQ(yeptris_plan_result_nulls(r, 1)[3], 1);
+
+        YeptrisStringView v{};
+        ASSERT_EQ(yeptris_plan_result_str_view(r, 1, 0, &v), YEPTRIS_OK);
+        EXPECT_EQ(std::string(v.p, v.len), decoded0);
+        if (leg == 0) {
+            /* escaped: decoded into the view's own heap buffer */
+            EXPECT_EQ(v.owned, 1);
+            const uint32_t* offs = yeptris_plan_result_str_offs(r, 1);
+            const uint32_t* lens = yeptris_plan_result_str_lens(r, 1);
+            /* the raw span still carries the escape sequences (10 raw
+             * bytes for 7 decoded ones) */
+            EXPECT_EQ(lens[0], 10u);
+            EXPECT_NE(lens[0], (uint32_t)decoded0.size());
+            EXPECT_EQ(std::string((const char*)tape.t._src + offs[0], lens[0]), "a\\nb\\tc\\\\d");
+        } else {
+            EXPECT_EQ(v.owned, 0); /* the document's own decoded scalar */
+            const yeptris_plan_str* views = yeptris_plan_result_strs(r, 1);
+            ASSERT_NE(views, nullptr);
+            EXPECT_EQ(v.p, views[0].p);
+            EXPECT_EQ(v.len, views[0].len);
+        }
+        yeptris_string_view_free(&v);
+
+        /* unescaped: borrowed zero-copy on BOTH legs */
+        ASSERT_EQ(yeptris_plan_result_str_view(r, 1, 1, &v), YEPTRIS_OK);
+        EXPECT_EQ(v.owned, 0);
+        EXPECT_EQ(std::string(v.p, v.len), "plain");
+        if (leg == 0) {
+            const char* src = (const char*)tape.t._src;
+            const uint32_t* offs = yeptris_plan_result_str_offs(r, 1);
+            EXPECT_EQ(v.p, src + offs[1]);
+        }
+        yeptris_string_view_free(&v);
+
+        /* empty string: p NULL, len 0, borrowed */
+        ASSERT_EQ(yeptris_plan_result_str_view(r, 1, 2, &v), YEPTRIS_OK);
+        EXPECT_EQ(v.p, nullptr);
+        EXPECT_EQ(v.len, 0u);
+        EXPECT_EQ(v.owned, 0);
+
+        /* a null slot answers the empty borrowed view (nulls bitmap
+         * tells it from the empty string) */
+        ASSERT_EQ(yeptris_plan_result_str_view(r, 1, 3, &v), YEPTRIS_OK);
+        EXPECT_EQ(v.p, nullptr);
+        EXPECT_EQ(v.len, 0u);
+        EXPECT_EQ(v.owned, 0);
+        yeptris_plan_result_free(r);
+    }
+}
+
+TEST(PlanStrView, ListColumnEntriesDecodePerEntry) {
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"tags","path":"tags[]","kind":"str"}]})";
+    const char* doc = R"([{"tags":["x\ty","z"]},{"tags":[]},{"tags":["\u00e9"]}])";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    JDocGuard jdoc;
+    jdoc.parse(doc);
+
+    for (int leg = 0; leg < 2; leg++) {
+        YeptrisStatus st = YEPTRIS_OK;
+        yeptris_plan_result* r = leg == 0 ? yeptris_tape_plan_walk(&tape.t, plan.p, &st)
+                                          : yeptris_document_plan_walk(jdoc.d, plan.p, &st);
+        ASSERT_EQ(st, YEPTRIS_OK);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(yeptris_plan_result_rows(r), 3u);
+        const uint32_t* so = yeptris_plan_result_seq_offs(r, 0);
+        const uint32_t* sl = yeptris_plan_result_seq_lens(r, 0);
+        ASSERT_NE(so, nullptr);
+        ASSERT_NE(sl, nullptr);
+        EXPECT_EQ(so[0], 0u);
+        EXPECT_EQ(sl[0], 2u);
+        EXPECT_EQ(so[1], 2u);
+        EXPECT_EQ(sl[1], 0u);
+        EXPECT_EQ(so[2], 2u);
+        EXPECT_EQ(sl[2], 1u);
+
+        YeptrisStringView v{};
+        ASSERT_EQ(yeptris_plan_result_str_view(r, 0, so[0], &v), YEPTRIS_OK);
+        EXPECT_EQ(std::string(v.p, v.len), "x\ty");
+        EXPECT_EQ(v.owned, leg == 0 ? 1 : 0);
+        yeptris_string_view_free(&v);
+
+        ASSERT_EQ(yeptris_plan_result_str_view(r, 0, so[0] + 1, &v), YEPTRIS_OK);
+        EXPECT_EQ(v.owned, 0);
+        EXPECT_EQ(std::string(v.p, v.len), "z");
+        yeptris_string_view_free(&v);
+
+        ASSERT_EQ(yeptris_plan_result_str_view(r, 0, so[2], &v), YEPTRIS_OK);
+        EXPECT_EQ(std::string(v.p, v.len), "\xC3\xA9");
+        EXPECT_EQ(v.owned, leg == 0 ? 1 : 0);
+        yeptris_string_view_free(&v);
+        yeptris_plan_result_free(r);
+    }
+}
+
+TEST(PlanStrView, ArgContract) {
+    const char* spec = R"({"kind":"seq","children":[
+        {"name":"id","kind":"int"},{"name":"s","kind":"str"}]})";
+    const char* doc = R"([{"id":1,"s":"x"}])";
+    PlanGuard plan;
+    plan.compile(spec);
+    TapeGuard tape;
+    tape.parse(doc);
+    YeptrisStatus st = YEPTRIS_OK;
+    yeptris_plan_result* r = yeptris_tape_plan_walk(&tape.t, plan.p, &st);
+    ASSERT_EQ(st, YEPTRIS_OK);
+    ASSERT_NE(r, nullptr);
+
+    YeptrisStringView v{};
+    memset(&v, 0xAB, sizeof(v));
+    EXPECT_EQ(yeptris_plan_result_str_view(nullptr, 0, 0, &v), YEPTRIS_ERROR_ARG);
+    EXPECT_EQ(v.p, nullptr);
+    EXPECT_EQ(v.len, 0u);
+    EXPECT_EQ(yeptris_plan_result_str_view(r, 0, 0, &v), YEPTRIS_ERROR_ARG); /* int column */
+    EXPECT_EQ(yeptris_plan_result_str_view(r, 2, 0, &v), YEPTRIS_ERROR_ARG); /* col range */
+    EXPECT_EQ(yeptris_plan_result_str_view(r, 1, 1, &v), YEPTRIS_ERROR_ARG); /* entry range */
+    EXPECT_EQ(yeptris_plan_result_str_view(r, 1, 0, nullptr), YEPTRIS_ERROR_ARG);
+    ASSERT_EQ(yeptris_plan_result_str_view(r, 1, 0, &v), YEPTRIS_OK);
+    EXPECT_EQ(v.owned, 0);
+    yeptris_string_view_free(&v); /* borrowed: no-op */
+    yeptris_plan_result_free(r);
+    yeptris_plan_result_free(nullptr);
+}

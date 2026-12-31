@@ -52,6 +52,14 @@
   answer as an allocation failure, never as an empty tape.
 - `yeptris_schema_column` / `yeptris_desc_node` (`schema.h`): gated
   by `YEPTRIS_DESC_ABI` (see docs/schema-abi.md).
+- `yeptris_string_view` (`tape.h`, #2022): the decoded string view a
+  consumer reads after `yeptris_tape_string_view` or
+  `yeptris_plan_result_str_view` — `p`/`len`/`owned` (pinned by
+  offsets in `test_abi.cpp`). Never reorder; only append. `owned ==
+  0` borrows the tape's source buffer (or the document for the DOM
+  plan leg); `owned == 1` is a heap decode released with
+  `yeptris_string_view_free`. The two view accessors are appended
+  exports — the symbol set grows, no existing entry changes.
 - `yeptris_pointer_view` (`query.h`, #1944): the JSON Pointer answer a
   binding reads after `yeptris_tape_at_pointer` /
   `yeptris_document_at_pointer` — `kind`/`owned`/`exact`/`b` then
