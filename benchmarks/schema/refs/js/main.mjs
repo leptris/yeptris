@@ -132,7 +132,16 @@ function runSuite(dir, passes, budgetMs) {
             compileTotal += cpuSeconds() - t0;
             const cases = [];
             for (const t of g.tests) {
-                cases.push({ data: t.data, dataStr: JSON.stringify(t.data), valid: t.valid === true });
+                const c = { data: t.data, dataStr: JSON.stringify(t.data), valid: t.valid === true };
+                // a generated validator can throw at runtime (the suite's
+                // self-recursive schemas overflow ajv's stack): drop the
+                // case rather than abort the whole run
+                try {
+                    validate(c.data);
+                } catch {
+                    continue;
+                }
+                cases.push(c);
             }
             groups.push({ validate, cases });
         }

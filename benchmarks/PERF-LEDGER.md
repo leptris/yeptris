@@ -7294,6 +7294,18 @@ ecmascript-regex, 4/4 format-assertion, 895/895 optional/format; the
 streaming differential (705 cases over 193 streamable groups) 0
 mismatches; full unit binary 1110 passed / 0 failed.
 
+### Suite (draft2020-12 corpus, `bench_schema suite`, passes=3, 10 ms budget)
+
+| driver | cases | mismatches | validate ns/case | e2e ns/case | compile (all groups) |
+|---|---|---|---|---|---|
+| yeptris | 1298 | 24 (the documented offline remote-ref carries) | 730 | 946 | 9.03 ms |
+| jsonschema-rs | 1249 (49 groups unbuildable without external docs) | 0 | 52 | 290 | 7.65 ms |
+| ajv | 1223 (self-recursive groups throw) | 30 | 3052 | 3898 | 287.7 ms |
+
+Suite mode supplies no external documents (the drivers' standing
+offline contract); the corpus gate `JsonSchemaCorpus.MandatorySuite`
+supplies them and reads 1298/1298.
+
 ### Verdict
 
 KEPT. Base -> cut e2e 2.9-4.0x on the three canonical fixtures; the
