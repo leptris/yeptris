@@ -348,7 +348,7 @@ TEST(AllocFail, EmitScratchInjectable) {
             continue;
         }
         memset(doc, 0, sizeof(*doc));
-        yep_mutex_init(&doc->lazy_mu);
+        yep_lazy_mutex_init(&doc->lazy_mu);
         doc->dom = dom;
         doc->sys = &a;
         doc->input = kDoc;
@@ -378,7 +378,7 @@ TEST(AllocFail, EmitScratchInjectable) {
             free(out);
         }
 
-        yep_mutex_destroy(&doc->lazy_mu);
+        yep_lazy_mutex_destroy(&doc->lazy_mu);
         yep_free(&a, doc);
         yep_dom_destroy(dom);
         yep_engine_destroy(eng);
