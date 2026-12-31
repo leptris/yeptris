@@ -70,6 +70,7 @@ add_executable(test_unit
     unit/test_tape.cpp
     unit/test_ytape.cpp
     unit/test_tape_json.cpp
+    unit/test_ytape_emit.cpp
     unit/test_plan.cpp
     unit/test_json_pointer.cpp
     unit/test_json_patch.cpp

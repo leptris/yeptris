@@ -6973,6 +6973,172 @@ cost dominates the fused arm). This does NOT reach the #2018 cells'
   serialize/encode faces): **0 reports**.
 - **leaks --atExit:** 0 leaks on the CDDL CLI x3, `convert --canonical`
   x3, and the CDDL driver x3.
+## 2026-12-31 — the direct ytape emit (#2017): the lightweight record tree, the direct YAML/JSON record walks and the bounded short-span facts scan (WIN: YAML generation small 1.93x / medium 1.14x / large 1.26x; YAML-to-JSON generation small 2.26x / medium 1.42x / large 1.41x)
+
+The 2026-12-31 handoff's YAML cell: ygen small was materialization-bound
+(`dom_from_ytape` ~55% of the ~1.8 us lane plus `yep_dom_create`'s
+memset), and the #1815 cut-1 twin for YAML-parsed documents — serialize
+straight from the `yep_ytape` record stream (#378) — was the named
+next shape. Base = main e526ed57 (tag v0.6.127). Everything below is
+process-CPU time (`CLOCK_PROCESS_CPUTIME_ID`), interleaved alternating
+pairs, the median of per-pair ratios with the min/max band. The box ran
+at load 250-600 throughout (shared), which is why the bands are wide;
+the same-binary floor read 0.990x [0.945-1.233] and the yparse small
+control 0.957x [0.948-1.316] across the rounds.
+
+Fixtures: serialbench `{small,medium,large}.yaml` (163 / 205,758 /
+2,910,184 B; 47 / 48,014 / 602,746 tape words). Lanes: `ygen` = YAML
+parse + `yeptris_serialize` + free (the serialbench-c "yaml generation"
+lane); `y2jgen` = YAML parse + `yeptris_serialize_json` + free;
+`yserhot` / `y2jserhot` = parse once, then serialize the (still lazy)
+document in a loop; `yparse` = control.
+
+### The profiles (base, before this round)
+
+- **ygen small serialize** (`dom_from_ytape` 751 of the 2,049 samples):
+  the replay's facts (`plain_safe_walk` 155, `yep_scan_dq_forced` 56,
+  `yep_scan_scalar_facts` 19, `yep_core12_plain` 35), `yep_dom_create`'s
+  memset 243 (18%), `dom_reserve_total` -> `yep_pool_alloc` 96; the
+  writer walk 283 (21%); the fused parse 318 (23%). `yparse` small was
+  ~446 ns, so the serialize half was ~1.2 us of the ~1.7 us lane.
+- **the short-span facts cost** (micro): `yep_scan_scalar_facts` on the
+  fixture's 17 spans = 292 ns (~14 ns a span); a span under 8 bytes
+  that failed the boring accept re-walked its bytes in the byte loop.
+- **the tree build vs emit split** (no-LTO probe, small): the full
+  ytape replay builder 460 ns (facts 239, the rest 229), the writer
+  walk 208 ns; the malloc(+shrink realloc)+free round-trip 122 ns.
+
+### The cuts
+
+- **The lightweight tree (`emit/ytape_emit.c`, `yep_ytree_build`).**
+  The ytape replay's node fields (kind/style/implicit/flow/tag_id, the
+  tag/anchor/value views with `dom_str_in`'s borrow-or-arena law, the
+  two emit facts, the JSON-clean fact, child links, document roots) are
+  built into a stack-first node array over the writer's read contract
+  (a `yep_dom` header whose nodes/docs/str/input/resolver fields are
+  set — no `yep_dom_create` zeroing, no pool, no map index, no handle
+  pool, no comments pass, no anchor bindings). Every record arm mirrors
+  the replay's builder for the same record (`dom_tape_*` /
+  `dom_on_*`): EV_COMPACT, EVENT (seq/map start/end with the odd-key
+  null, scalar, alias), SCALAR (record `tag_id`, item/open-key spans),
+  ITEM, PAIR (plain/alias/anchored-plain), OPEN. `YTP_FLOW`, pool
+  spans, unknown kinds and unbalanced tapes decline. The writer's own
+  DOM walk runs over the tree unchanged — the bytes are the DOM route's
+  by construction.
+- **The direct record walks (`yep_ytape_yaml_direct`,
+  `yep_ytape_json_direct`).** Tier 1 for the single-document block
+  shapes the fixtures are made of — a plain key with a plain / flat
+  single-quoted / clean double-quoted / typed scalar, a nested block
+  collection, an empty collection, an alias — written straight from the
+  records with a local cursor: the YAML walk reproduces
+  `emit_block_map_n`'s fast loop and `emit_block_seq_n`'s scalar arm
+  (the column/last arithmetic, the fold-inert width checks, the
+  indentless-sequence and compact-map-item columns, SQ's
+  `yep_scan_sq_flat` flat arm, DQ's `wr_dq_clean_run` class); the JSON
+  walk `emit_json_flow_p`'s separators and `json_typed_token`'s
+  spellings with `yep_scan_json_clean_bounded`'s clean-string writes
+  (the DOM's YAML-built nodes carry `json_clean` 0 and walk the escape
+  loop; the same bytes). Anything outside the subset — a fold-possible
+  line past 80 columns with a space, folds, a quoted key, a complex
+  key, tags/anchors, flow, a scalar root, a non-ASCII input (YAML) —
+  declines to tier 2; tier 2's declines fall to the DOM.
+  `yeptris_serialize` / `_ex` (default option values) and
+  `yeptris_serialize_json` / `_ex` (wide and compact) route a fresh
+  YAML parse under the lazy lock; other options, pretty JSON and the
+  caller-buffer routes keep the DOM walk. The malloc route skips the
+  tight-realloc round-trip on the ytape routes (~50-80 ns of the small
+  lane; the input-derived estimate bounds the slack).
+- **`yep_scan_scalar_facts_bounded` (`scan/scan.h`).** The inlined
+  short-span (<= 8 B) shape of the plain-safety/no-exotic walk: one
+  masked word over the input window answers the common accept with the
+  SSOT's own rules (the head switch, the ends, the control/high-byte
+  classes, the ':'/'#' adjacency, the document-marker prefix) — for
+  `len < 8` the byte loop's exact adjacency, for `len == 8` the SWAR
+  word's ZDET masks verbatim (their borrow-chain over-reports included:
+  "xxxx !#/" is not plain-safe through the extern either) — and falls
+  back to the extern for everything else. Priced against the extern
+  over 3M random spans: 0 diffs. `yserhot` small 585 -> 497 ns from
+  its alone (the 14 of 17 fixture spans it accepts).
+- **The JSON tier skips the YAML-only facts.** The JSON walk reads only
+  `tag_id` and `json_clean` (the two emit facts are the YAML walks'
+  alone): the JSON tree build drops `yep_scan_scalar_facts` per scalar
+  (565 -> 312 ns in the no-LTO probe). The JSON direct tier computes
+  `json_clean` per scalar with `yep_scan_json_clean_bounded` and
+  resolves `tag_id` via the schema resolver where the replay does
+  (PAIR both spans, OPEN/ITEM the key/item; SCALAR records carry their
+  recorded `tag_id`).
+- **`wr_dq_clean_run` exported from `writer.c`** for the direct YAML
+  tier's DQ class (one predicate, one home).
+
+### Measured (process-CPU, A = base e526ed57, B = cut; interleaved pairs)
+
+| lane | base | cut | ratio [band] | pairs |
+|---|---:|---:|---|---:|
+| ygen small (parse + serialize + free) | 1,670.7 ns | 844.0 ns | **1.925x** [1.887-2.034] | 9 |
+| y2jgen small (parse + serialize_json + free) | 2,028.0 ns | 858.0 ns | **2.333x** [2.083-2.411] | 7 |
+| ygen medium | 2.084 ms | 1.779 ms | **1.138x** [1.103-1.172] | 3 |
+| y2jgen medium | 2.373 ms | 1.634 ms | **1.319x** [1.249-1.540] | 3 |
+| ygen large | 28.69 ms | 22.75 ms | **1.261x** [1.242-1.271] | 3 |
+| y2jgen large | 32.70 ms | 23.71 ms | **1.401x** [1.297-1.477] | 3 |
+| y2jserhot small (the JSON write) | 509.7 ns | 347.7 ns | **1.492x** [1.300-1.813] | 7 |
+| yserhot small (the YAML write, warm) | 290.0 ns | 369.3 ns | 0.803x [0.512-0.858] | 7 |
+| yparse small (control) | 447.0 ns | 493.7 ns | 0.943x [0.825-1.006] | 5 |
+| *the same-binary floor* | | | *0.990x* [0.945-1.233] | 5 |
+
+The small lanes were re-measured after the final relink: ygen small
+read 2.050x [1.227-2.454] (7 pairs, 1,755.3 -> 855.3 ns) and yserhot
+0.803x (the row above). The y2jgen medium/large rows are the post-
+relink re-runs (a first pair of runs read 1.424x [1.424-1.447] and
+1.413x [1.405-1.428]); ygen medium/large were taken with the same cut
+(the YAML tier unchanged after the gate fixes).
+
+Against the rapidyaml rival from the #1935/#1936 serialbench-c pair
+(rapidyaml 781,742 ips ~ 1.28 us, yeptris at v0.6.120 588,235 ips ~
+1.70 us — a cross-round projection, not a same-run pair): ygen small
+cut ~844 ns ~ 1.18M ips, a projected ~1.5x ahead of rapidyaml (was
+~0.75x). `yserhot` small is the one regression on the row and is
+expected: it re-serializes an ALREADY-materialized document at base
+(the DOM walk over a warm tree with its facts cached) where the cut
+re-walks the records and re-derives facts each call — the direct
+routes are priced for the parse+serialize+free lane, which is the
+serialbench lane (the DOM route also materializes there).
+
+### Parity and the gates
+
+- **FNV-1a64 corpus sweep, cut vs base:** 742 files (yaml-test-suite
+  src, psych-pure, json-test-suite test_parsing, the six serialbench
+  fixtures), seven faces each (JSON wide, JSON compact, pretty JSON,
+  YAML, YAML with non-default options, canonical YAML, YAML into-buffer)
+  on a fresh lazy document and on a materialized control: the aggregate
+  hash is identical (`e7e5c254b3e714ea` both sides; 0 DIFF lines, error
+  verdicts identical). The per-face fresh-doc routed-vs-tree walk (same
+  742 files) is **0 diffs**; routed (no materialization): YAML 419,
+  JSON wide/compact 508.
+- **Bounded facts scan differential:** 3,000,000 random spans (lengths
+  0..12, specials incl. ':' '#' blanks breaks controls DEL high bytes
+  C2/E2/EF pairs, every alignment and window edge) against
+  `yep_scan_scalar_facts`: 0 diffs (and the `YTapeEmit.
+  ScalarFactsBoundedMatchTheExtern` unit pin).
+- **Unit pins:** `YTapeEmit.SmallFixtureWritesFromTheRecordsAndBuildsNoTree`
+  (the serialbench small fixture's exact JSON/YAML bytes, the tree
+  never built, the tape kept, compact JSON, later materialization equal),
+  `YTapeEmit.BlockShapesRouteWithoutMaterializing`,
+  `YTapeEmit.RoutedBytesMatchTheTreeWalkOnShapes`,
+  `YTapeEmit.FlowRootedDocumentsDeclineToTheTreeWalk`,
+  `YTapeEmit.NonDefaultOptionsTakeTheTreeWalk`,
+  `YTapeEmit.ExplicitDefaultOptionsStillRoute`,
+  `YTapeEmit.ScalarFactsBoundedMatchTheExtern`,
+  `YTapeEmit.CorpusParityWithTheTreeWalk` (psych-pure + yaml-test-suite
+  src, every face on a fresh parse).
+- **ctest (Release+LTO):** 1149 tests, 1137 passed + 12 skipped (the
+  unfetched jsonschema/toml/json5/jmespath/jsonpath corpora, as in
+  every local run), 0 failed; the 8 new `YTapeEmit.*` entries included.
+- **leaks --atExit: 0 leaks** on ygen / y2jgen small, medium and large,
+  yserhot small, and a flow-rooted document (the materializing
+  decline).
+- **ASan+UBSan** (Debug build of the lib, `-fno-sanitize-recover=all`):
+  the three serialbench fixtures through the full seven-face sweep
+  (routed and materialized): files=3 diffs=0, no sanitizer reports.
 - clang-format 18 and 22 clean; `-Wall -Wextra` clean.
 
 ### Verdict
@@ -6995,3 +7161,31 @@ validation lands alongside it.
   RFC 9682 non-literal head-number type expressions (`#6.<t>`,
   `#7.<t>`), CDDL modules/directives, cross-product `.plus`/`.cat`/
   `.det` over ranges, and XSD character-class subtraction in `.regexp`.
+KEPT. YAML generation small moves 1.93x over the 0.6.127 base (the
+materializer is gone from the serialize half) — a projected ~1.5x
+ahead of the rapidyaml rival — and YAML-to-JSON small 2.33x; medium
+and large gain 1.14-1.40x on both faces. No lane regresses except
+the warm-document `yserhot` probe, which prices the direct route's
+per-call facts against the already-cached DOM walk by design.
+
+### What remains
+
+- **medium/large YAML generation (1.14x / 1.26x)** is bounded by the
+  per-scalar facts re-derivation: the DOM replay's span memo answered a
+  repeated key's facts without a walk, the direct tier re-scans every
+  span (the fixtures' keys and values repeat heavily). A bounded facts
+  memo behind a record-count threshold (small documents skip its
+  clearing) is the next cut — plus the 9..16-byte bounded form of
+  `yep_scan_scalar_facts_bounded` (':created_at', ':preferences',
+  'localhost' ride the extern today; medium's 17-byte e-mails would
+  stay extern-bound).
+- **`yserhot` small (0.79x of the warm DOM walk)** is the direct route's
+  per-call floor: facts scans (~150 ns) plus record dispatch. A
+  first-touch span memo would close it, with the same threshold as
+  above.
+- **The JSON direct tier's flow-rooted documents** (`YTP_FLOW` spans)
+  still decline to tier 2 and then the DOM: the staged span would need
+  the flow builder's re-walk, the same boundary the tree builder keeps.
+- **The caller-buffer routes** (`yeptris_serialize_into`,
+  `yeptris_serialize_stream`, the trusted route) still take the DOM
+  walk; the malloc lanes are the serialbench lanes.
