@@ -989,9 +989,8 @@ TEST(JsonTape, SixteenMiBSpanNeverMasks) {
         uint32_t packed_len = 0xFFFFFFFFu;
         {
             yeptris_json_tape t{};
-            wrc =
-                yep_tape_walk_lenient_fused(in.data(), in.size(), 0, &t, 1, 1, 0, &overflow,
-                                            NULL, 0, NULL);
+            wrc = yep_tape_walk_lenient_fused(in.data(), in.size(), 0, &t, 1, 1, 0, &overflow, NULL,
+                                              0, NULL);
             if (wrc == YEPTRIS_OK) {
                 packed_len = (uint32_t)((t.recs[2] >> 8) & 0xFFFFFFu); /* DOC, OPEN, STR */
             }
