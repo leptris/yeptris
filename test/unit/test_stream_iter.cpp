@@ -336,3 +336,64 @@ TEST(StreamIter, BomOnlyUtf16SourceIsAnEmptyStream) {
     EXPECT_EQ(bl, 0u);
     yeptris_stream_iter_free(it);
 }
+
+/* The boundary probe stops at the first DOCUMENT_END without gating the
+ * whole remaining buffer's UTF-8: a valid document BEFORE an ill-formed
+ * UTF-8 document still yields (v0.6.128 regressed this — the one-shot
+ * whole-buffer charset gate failed the FIRST document with ENCODING,
+ * stream-fatal). The ill-formed document reports ENCODING on its own
+ * step and the iterator resyncs past it. */
+TEST(StreamIter, WellFormedDocumentBeforeIllFormedUtf8StillYields) {
+    const std::string src = std::string("--- a\n--- \xFF\n--- c\n");
+    yeptris_stream_iter* it = yeptris_stream_iter_new(src.data(), src.size(), nullptr);
+    ASSERT_NE(it, nullptr);
+    YeptrisDocument doc = nullptr;
+    size_t index = 999;
+    ASSERT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(index, 0u);
+    EXPECT_EQ(root_scalar(doc), "a");
+    yeptris_document_free(doc);
+
+    doc = nullptr;
+    index = 999;
+    EXPECT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_ERROR_ENCODING);
+    EXPECT_EQ(doc, nullptr);
+    EXPECT_EQ(index, 1u);
+
+    doc = nullptr;
+    index = 999;
+    ASSERT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(index, 2u);
+    EXPECT_EQ(root_scalar(doc), "c");
+    yeptris_document_free(doc);
+
+    doc = nullptr;
+    EXPECT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
+    EXPECT_EQ(doc, nullptr);
+    yeptris_stream_iter_free(it);
+}
+
+/* The chunked-window shape: a complete document, a marker, and the cut
+ * landing inside a multi-byte UTF-8 character (the transport window
+ * ends mid-sequence). The complete document must still yield; the
+ * truncated remainder is the next step's own failure. */
+TEST(StreamIter, WindowEndingInsideMultibyteCharStillYieldsTheCompleteDocument) {
+    const std::string win = std::string("--- a\n--- \"\xC3");
+    yeptris_stream_iter* it = yeptris_stream_iter_new(win.data(), win.size(), nullptr);
+    ASSERT_NE(it, nullptr);
+    YeptrisDocument doc = nullptr;
+    size_t index = 999;
+    ASSERT_EQ(yeptris_stream_iter_next(it, &doc, &index), YEPTRIS_OK);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(index, 0u);
+    EXPECT_EQ(root_scalar(doc), "a");
+    yeptris_document_free(doc);
+
+    doc = nullptr;
+    index = 999;
+    EXPECT_NE(yeptris_stream_iter_next(it, &doc, nullptr), YEPTRIS_OK);
+    EXPECT_EQ(doc, nullptr);
+    yeptris_stream_iter_free(it);
+}
