@@ -572,10 +572,10 @@ TEST(StrictJson, BomTranscodeAllWidths) {
         YeptrisJsonParseOptions o = opts_with(0);
         o.bom_policy = YEPTRIS_JSON_BOM_TRANSCODE;
         std::string bad;
-        bad.push_back((char)0xFF);
-        bad.push_back((char)0xFE);
+        bad.push_back((char)-1); /* 0xFF: BOM FE-less first byte */
+        bad.push_back((char)-2); /* 0xFE */
         bad.push_back(0x00);
-        bad.push_back((char)0xD8); /* U+D800, lone high surrogate */
+        bad.push_back((char)-40); /* 0xD8: U+D800, lone high surrogate */
         bad.push_back('}');
         bad.push_back(0x00);
         Doc r = parse_ex(bad, &o);
