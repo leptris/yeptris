@@ -1,6 +1,6 @@
 # YAML Semantics Adjudication
 
-Status: **published** (issue #1954, `TODO.sota.md` T3). One ruling per
+Status: **published** (issue #1954, conformance track T3). One ruling per
 YAML ambiguity family the engine carries, each anchored to the test that
 pins it. The companion artifacts are `scripts/consensus-matrix.sh` (the
 cross-implementation consensus table) and
