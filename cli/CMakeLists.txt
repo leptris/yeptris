@@ -4,6 +4,7 @@
 add_executable(yeptris_cli
     main.c
     commands/version.c
+    commands/capabilities.c
     commands/query.c
     commands/convert.c
     commands/validate.c

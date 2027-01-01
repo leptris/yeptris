@@ -6,6 +6,7 @@
 
 set(YEPTRIS_SOURCES
     yeptris/version.c
+    yeptris/capabilities.c
     yeptris/common/cpu.c
     yeptris/common/chartype.c
     yeptris/common/string_view.c
@@ -25,6 +26,8 @@ set(YEPTRIS_SOURCES
     yeptris/scan/scan.c
     yeptris/scan/comment.c
     yeptris/parse/scalars.c
+    yeptris/parse/keydup.c
+    yeptris/parse/strict_json.c
     yeptris/parse/engine.c
     yeptris/dom/dom.c
     yeptris/dom/ytape.c
@@ -158,6 +161,7 @@ endif()
 set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/api.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/capabilities.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/dom.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/error.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/events.h

@@ -8,6 +8,7 @@
 #define YEPTRIS_H
 
 #include <yeptris/api.h>
+#include <yeptris/capabilities.h>
 #include <yeptris/dom.h>
 #include <yeptris/emit.h>
 #include <yeptris/error.h>

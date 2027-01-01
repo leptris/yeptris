@@ -5,6 +5,15 @@ set -euo pipefail
 BIN="${1:?usage: cli-smoke.sh <path-to-yeptris-cli>}"
 "$BIN" version
 
+# capabilities manifest smoke row (#2032): one JSON line naming the build
+out="$("$BIN" capabilities)"
+printf '%s' "$out" | grep -q '"library":"yeptris","version":"' || {
+    echo "cli-smoke: capabilities manifest -> '$out'" >&2; exit 1;
+}
+printf '%s' "$out" | grep -q '"json.strict":true' || {
+    echo "cli-smoke: capabilities manifest lacks json.strict -> '$out'" >&2; exit 1;
+}
+
 # jmespath query smoke rows (#1945): stdin JSON, a filter, a YAML file,
 # and a compile-error row
 out="$(printf '{"foo":{"bar":[1,2,3]}}' | "$BIN" query 'foo.bar[1]')"

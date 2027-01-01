@@ -54,6 +54,23 @@ static_assert(YEPTRIS_ERROR_JSONPATH_UNKNOWN_FUNCTION == 18, "pinned ABI value (
 static_assert(YEPTRIS_ERROR_JSONPATH_ARITY == 19, "pinned ABI value (#1978)");
 static_assert(YEPTRIS_ERROR_JSONPATH_TYPE == 20, "pinned ABI value (#1978)");
 static_assert(YEPTRIS_ERROR_JSONPATH_VALUE == 21, "pinned ABI value (#1978)");
+static_assert(YEPTRIS_ERROR_LIMIT == 22, "pinned ABI value (#2032)");
+
+/* ---- strict-JSON options face enums: pinned (#2032). */
+static_assert(YEPTRIS_JSON_BOM_REJECT == 0, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_BOM_SKIP_UTF8 == 1, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_BOM_TRANSCODE == 2, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_F_RAW_TOKENS == 1u, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_F_ALLOW_NONFINITE == 2u, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_F_ALLOW_DUPLICATE_KEYS == 4u, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_NONE == 0, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_SYNTAX == 1, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_DUPLICATE_KEY == 2, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_NONFINITE == 3, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_BOM == 4, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_ENCODING == 5, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_DEPTH == 6, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_JSON_ERR_LIMIT == 7, "pinned ABI value (#2032)");
 
 /* ---- JMESPath value kinds + view layout pinned (#1945). */
 static_assert(YEPTRIS_JMES_NULL == 0, "pinned ABI value");
