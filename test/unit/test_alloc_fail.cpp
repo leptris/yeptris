@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -347,7 +348,10 @@ TEST(AllocFail, EmitScratchInjectable) {
             yep_engine_destroy(eng);
             continue;
         }
-        memset(doc, 0, sizeof(*doc));
+        /* value-initialize through placement new: in C++ the document's
+         * lazy lock carries a std::atomic member (yep_atomic.h), so a
+         * memset would trip GCC's -Werror=class-memaccess */
+        new (doc) yeptris_document();
         yep_lazy_mutex_init(&doc->lazy_mu);
         doc->dom = dom;
         doc->sys = &a;
