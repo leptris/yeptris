@@ -40,6 +40,8 @@ set(YEPTRIS_SOURCES
     yeptris/json5/parse.c
     yeptris/batch.c
     yeptris/parse/stream_iter.c
+    yeptris/parse/stream_frame.c
+    yeptris/parse/ydoc_reader.c
     yeptris/build.c
     yeptris/events/capture.c
     yeptris/events/push.c
@@ -163,6 +165,7 @@ set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/api.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/capabilities.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/docstream.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/dom.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/error.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/events.h

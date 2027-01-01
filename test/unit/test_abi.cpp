@@ -75,6 +75,30 @@ static_assert(YEPTRIS_JSON_ERR_LIMIT == 7, "pinned ABI value (#2032)");
 
 /* ---- JSON Lines reader face enums: pinned (#2032). */
 static_assert(YEPTRIS_JSONL_SKIP_BLANK == 1u, "pinned ABI value (#2032)");
+/* ---- YAML multi-document stream face (#2032): marker flag bits pinned. */
+static_assert(YEPTRIS_DOC_MARKER_START == 1u, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_DOC_MARKER_END == 2u, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_DOC_MARKER_DIRECTIVE == 4u, "pinned ABI value (#2032)");
+static_assert(offsetof(YeptrisDocSpan, index) == 0, "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, off) == sizeof(size_t), "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, len) == 2 * sizeof(size_t), "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, first_line) == 3 * sizeof(size_t), "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, last_line) ==
+                  offsetof(YeptrisDocSpan, first_line) + sizeof(uint32_t),
+              "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, markers) ==
+                  offsetof(YeptrisDocSpan, last_line) + sizeof(uint32_t),
+              "doc span layout pinned");
+static_assert(offsetof(YeptrisYdocOptions, parse) == (sizeof(void*) == 8 ? 8 : 4),
+              "doc options layout pinned");
+static_assert(offsetof(YeptrisYdocOptions, max_documents) ==
+                  offsetof(YeptrisYdocOptions, parse) + sizeof(const YeptrisParseOptions*),
+              "doc options layout pinned");
+static_assert(offsetof(YeptrisYdocOptions, reserved) ==
+                  offsetof(YeptrisYdocOptions, max_documents) + sizeof(int),
+              "doc options layout pinned");
+static_assert(offsetof(YeptrisYdocWriteOptions, emit) == (sizeof(void*) == 8 ? 8 : 4),
+              "doc write options layout pinned");
 
 /* ---- JMESPath value kinds + view layout pinned (#1945). */
 static_assert(YEPTRIS_JMES_NULL == 0, "pinned ABI value");

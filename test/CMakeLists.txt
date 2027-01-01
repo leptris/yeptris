@@ -70,6 +70,7 @@ add_executable(test_unit
     unit/test_jsonschema_suite.cpp
     unit/test_stream_iter.cpp
     unit/test_stream_memory.cpp
+    unit/test_ydoc_stream.cpp
     unit/test_validate_stream.cpp
     unit/test_validate_output.cpp
     unit/test_schema_2020_12.cpp
