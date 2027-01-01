@@ -1342,8 +1342,9 @@ TEST(Jsonl, OptionsValidationAndVersioning) {
     {
         /* truncated older struct covering size only: defaults apply */
         uint64_t raw[8];
+        uint32_t sz = 4;
         memset(raw, 0, sizeof(raw));
-        ((uint32_t*)raw)[0] = 4;
+        memcpy(raw, &sz, sizeof(sz));
         yeptris_jsonl_reader* r =
             yeptris_jsonl_new(dup.data(), dup.size(), (const YeptrisJsonlOptions*)raw);
         ASSERT_NE(r, nullptr);
