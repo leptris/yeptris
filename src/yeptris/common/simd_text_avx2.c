@@ -162,7 +162,7 @@ static ptrdiff_t yep_avx2_json_str_find(const char* s, size_t len, int reject_hi
     const __m256i dq = _mm256_set1_epi8('"');
     const __m256i bs = _mm256_set1_epi8('\\');
     const __m256i c1f = _mm256_set1_epi8(0x1F);
-    const __m256i hsel = _mm256_set1_epi8(reject_high ? (char)0xFF : (char)0);
+    const __m256i hsel = _mm256_set1_epi8(reject_high ? (char)-1 : (char)0);
     for (; i + YEP_AVX2_CHUNK <= len; i += YEP_AVX2_CHUNK) {
         __m256i v = _mm256_loadu_si256((const __m256i*)(const void*)(s + i));
         __m256i m =
