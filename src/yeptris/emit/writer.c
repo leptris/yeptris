@@ -4927,16 +4927,14 @@ static void emit_pc_node(yep_emitter* em, const yep_dnode* n, int indent_col);
 static void emit_pc_scalar(yep_emitter* em, const yep_dnode* n, int indent_col) {
     yep_writer* w = &em->w;
     if (n->kind == YEP_DOM_ALIAS) {
-        yep_view av = wv(w, n->value);
-        wr_byte(w, '*');
-        wr_put_nonl(w, (const char*)av.p, av.len);
+        emit_alias_ex(em, n);
         return;
-    }
-    if (n->anchor.len > 0) {
-        emit_anchor_ex(em, n);
     }
     if (n->tag.len > 0) {
         emit_tag(w, n);
+    }
+    if (n->anchor.len > 0) {
+        emit_anchor_ex(em, n);
     }
     yep_view vdec = wv(w, n->value);
     const char* p = (const char*)vdec.p;
@@ -4971,11 +4969,10 @@ static void emit_pc_node(yep_emitter* em, const yep_dnode* n, int indent_col) {
     }
     int map = n->kind == YEP_DOM_MAPPING;
     if (n->tag.len > 0) {
-        emit_tag(w, n);
-        wr_byte(w, ' ');
+        emit_tag(w, n); /* writes its own trailing space */
     }
     if (n->anchor.len > 0) {
-        emit_anchor_ex(em, n);
+        emit_anchor_ex(em, n); /* writes its own trailing space */
     }
     wr_byte(w, map ? '{' : '[');
     if (n->count == 0) {
@@ -5051,9 +5048,12 @@ static void emit_yaml_doc(yep_emitter* em, uint32_t i, int multi) {
     }
     if (w->psych_yaml && w->canonical) {
         /* Psych/libyaml canonical document (emit_pc_node above) */
+        int saved_flow = w->in_flow;
+        w->in_flow = 1; /* flow emission: tag/anchor validity checks */
         if (root != NULL) {
             emit_pc_node(em, root, 0);
         }
+        w->in_flow = saved_flow;
         if (w->last != '\n') {
             wr_byte(w, '\n');
         }
