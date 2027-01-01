@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **CBOR lenient decode: the fused map-pair arm's byte-string keys and major-type-7 arguments (#2018 follow-up)** — two defects in `cbor_plain_scalar` / `cbor_fused_pair` (`cbor/decode.c`): (1) the text-key gate tested only the span shape, which byte strings (major type 2) share with text strings (major type 3), so a lenient map with a byte-string key (`a1 41 01 02`) materialized the raw key byte (`\u0001`) instead of the diagnostic text `h'01'` — the scalar scratch now carries a `bstr` bit and the fused pair declines byte-string keys to the grammar path (which renders `h'..'`); strict still rejects every non-text key. (2) the shared argument read ran for major type 7 as well, consuming a float's or simple value's bytes once before the switch read them again (a half float advanced 4 bytes instead of 3), misaligning every token after a float/simple pair value — the ruby CBOR dump/load round trip of a record corpus with scores failed with "ill-formed UTF-8 in text string at byte 73" — now skipped for major type 7 (`ai` is the payload shape there). Pinned in `Cbor.NonStringKeyMaterialization` (byte-string key, half-float pair value, simple(32) pair value) plus the strict rejection.
+
 ## [0.6.128] - 2027-01-01
 
 ### Added
