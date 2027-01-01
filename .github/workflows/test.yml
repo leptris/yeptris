@@ -41,7 +41,12 @@ jobs:
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install cmake ninja
+        run: |
+          brew install ninja
+          # use the runner's preinstalled cmake when present: on the Intel
+          # macOS image `brew install cmake` upgrades 4.4.x to a formula
+          # with no bottle and builds it from source past the job timeout
+          command -v cmake >/dev/null || brew install cmake
 
       - name: Configure
         shell: bash
