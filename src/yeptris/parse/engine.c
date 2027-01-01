@@ -6005,6 +6005,7 @@ static size_t step_scan(yep_stepstate* st) {
                          * without the state the fold's content
                          * poisons the quote/flow tracking (the
                          * nightly's run 38352718743). */
+                        int was_bs_open = st->bs_open;
                         if (!st->bs_open) {
                             size_t k2 = i + 3;
                             while (k2 < st->len && (p[k2] == ' ' || p[k2] == '\t')) {
@@ -6034,7 +6035,7 @@ static size_t step_scan(yep_stepstate* st) {
                             }
                             prev_pct = p[ls] == '%';
                         }
-                        if (first_cut == 0 && st->saw_directive == 0 && i > 0 && !st->bs_open &&
+                        if (first_cut == 0 && st->saw_directive == 0 && i > 0 && !was_bs_open &&
                             !prev_pct) {
                             /* the FIRST interior document boundary (issue
                              * #2020): the cut set is then a function of the
@@ -6042,7 +6043,17 @@ static size_t step_scan(yep_stepstate* st) {
                              * them, so a whole-buffer feed and any chunked
                              * feed parse and validate the same document
                              * slices (fuzz_feed's transport-invariance law
-                             * under the per-slice charset gate) */
+                             * under the per-slice charset gate). The cut at
+                             * THIS marker asks whether a block scalar was
+                             * already open (never: an open scalar's lines
+                             * are consumed earlier) — not whether this
+                             * marker's own line opens one ('--- |'): the
+                             * lookahead for that rides bytes a chunk
+                             * boundary may not have delivered yet, and the
+                             * whole-buffer scan saw '|' where the chunked
+                             * one saw '--- ' and cut where the whole scan
+                             * could not (nightly crash-124b6d9a, fuzz_feed
+                             * whole st=4 / chunked st=1) */
                             first_cut = i;
                         }
                         st->saw_directive = 0; /* this --- owns the directives */
