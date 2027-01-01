@@ -35,6 +35,7 @@ add_executable(test_unit
     unit/test_events.cpp
     unit/test_json_events.cpp
     unit/test_strict_json.cpp
+    unit/test_jsonl.cpp
     unit/test_capabilities.cpp
     unit/test_stepping.cpp
     unit/test_emit.cpp

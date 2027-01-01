@@ -16,6 +16,7 @@
 #include <yeptris.h>
 #include <yeptris/jmespath.h>
 #include <yeptris/json.h>
+#include <yeptris/jsonl.h>
 #include <yeptris/jsonpath.h>
 #include <yeptris/plan.h>
 #include <yeptris/query.h>
@@ -71,6 +72,9 @@ static_assert(YEPTRIS_JSON_ERR_BOM == 4, "pinned ABI value (#2032)");
 static_assert(YEPTRIS_JSON_ERR_ENCODING == 5, "pinned ABI value (#2032)");
 static_assert(YEPTRIS_JSON_ERR_DEPTH == 6, "pinned ABI value (#2032)");
 static_assert(YEPTRIS_JSON_ERR_LIMIT == 7, "pinned ABI value (#2032)");
+
+/* ---- JSON Lines reader face enums: pinned (#2032). */
+static_assert(YEPTRIS_JSONL_SKIP_BLANK == 1u, "pinned ABI value (#2032)");
 
 /* ---- JMESPath value kinds + view layout pinned (#1945). */
 static_assert(YEPTRIS_JMES_NULL == 0, "pinned ABI value");

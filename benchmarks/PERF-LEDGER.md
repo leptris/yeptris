@@ -7555,3 +7555,69 @@ KEPT. Default `yeptris_parse_json_ex` stays within 1.15x of
 three representative documents on the #2016 base); the wider duplicate
 detector keeps the legacy face untouched (null context on the legacy
 call path).
+
+## 2027-01-01 — JSON Lines reader face: line framing over the strict-JSON options face (#2032)
+
+Issue #2032's JSON Lines (NDJSON) reader adds `yeptris_jsonl_new` /
+`yeptris_jsonl_next` / `yeptris_jsonl_status` / `yeptris_jsonl_last_error`
+/ `yeptris_jsonl_free` (jsonl.h, see CHANGELOG). The reader is line framing
+over the caller's buffer, one `yeptris_parse_json_ex` call per record (the
+strict-JSON options face — no second JSON grammar), and a translated copy
+of the structured detail.
+
+### The cuts
+
+1. **One grammar truth per record** — `jsonl.c` finds the line with
+   `memchr('\n')`, strips the CRLF terminator's CR, trims space/tab/CR, and
+   passes the record bytes whole to `yeptris_parse_json_ex` with the
+   caller's `YeptrisJsonParseOptions` (NULL = the strict defaults). The
+   verdict and the recorded strict detail are the strict face's by
+   construction; the reader only translates the detail into buffer-absolute
+   coordinates (the rec_off shift, the line/col shift) in its own copy
+   (`yeptris_jsonl_last_error`) and restates the tls message through the
+   strict face's own builder (`yep_sjson_tls_error`, split out of
+   `sj_finish_error`).
+2. **Hot path** — the reader's hot fields sit in the first cache line
+   (buf/len/pos/index/max_line_bytes/max_documents/json/line_no/flags);
+   the per-record path caches pos/index/line_no in registers across the
+   strict-face call and routes every failure (blank line, line/document
+   limits, record failure + detail translation) through `YEP_NOINLINE`
+   helpers, so the success path carries no error-detail frame.
+
+### Measured — interleaved alternating pairs, process CPU time
+
+Instrument: a `/tmp` driver (not committed) running the reader
+(`yeptris_jsonl_new` + `yeptris_jsonl_next` + `yeptris_document_free` +
+`yeptris_jsonl_free` per stream, opts NULL) against a hand-rolled
+`memchr('\n')` split + trim + `yeptris_parse_json_ex` per line loop, back
+to back, 2000 streams per side per pair (20 records/stream), 41 pairs,
+median of per-pair ratios with the min/max band (shared box, load ~104;
+five trials across load 94-130 read 0.99x-1.03x medians).
+
+| fixture | bytes | base | cut | ratio median | band |
+|---|---|---|---|---|---|
+| 20 small records | 897 | 202.6 ns/record (4.05 us/stream) | 202.1 ns/record (4.04 us/stream) | 1.018x | [0.616-1.512] |
+
+The reader's per-record path is the baseline loop plus one call boundary
+and the reader-state loads/stores; the median stays inside the 1.05x gate
+(the band is wide because the box is oversubscribed — the ratio is
+noise-dominated, not the 1-2% code delta).
+
+### Parity and the gates
+
+- `Jsonl.*` (22 tests): records/order/spans (whitespace, CRLF, final line
+  with/without terminator), blank-line default error + `SKIP_BLANK`,
+  compound/split-line rejections, duplicate-key absolute detail (spans,
+  path, line/col) with the record-relative detail kept in
+  `yeptris_json_last_error`, `ALLOW_DUPLICATE_KEYS` pairs, nested option
+  pass-through (non-finite, depth, raw tokens, max_bytes), reader limits
+  (`max_line_bytes`, `max_documents`), options ABI (unknown flag, invalid
+  nested options, truncated structs), BOM default reject + per-record
+  `SKIP_UTF8`, verdict/detail parity with `yeptris_parse_json_ex` over 18
+  payloads x 5 option sets, zero-copy borrowing, API misuse.
+- Leak gate `leaks --atExit` over `Jsonl*`: 0 leaks.
+
+### Verdict
+
+KEPT. The reader rides the strict face unchanged and sits at parity with
+the hand split + parse loop (median 1.02x vs the 1.05x gate).

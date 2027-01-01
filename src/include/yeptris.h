@@ -25,6 +25,7 @@
 #include <yeptris/events.h>
 #include <yeptris/jmespath.h>
 #include <yeptris/json5.h>
+#include <yeptris/jsonl.h>
 #include <yeptris/jsonpath.h>
 #include <yeptris/parse.h>
 #include <yeptris/resolve.h>
