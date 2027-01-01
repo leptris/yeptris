@@ -1,6 +1,7 @@
 /* stream_frame.c — the shared document-stream gate and boundary probe
  * (#921, #2032). See stream_frame.h. */
 
+#include <stdio.h>
 #include <string.h>
 
 #include "../../include/yeptris/dom.h"
@@ -173,6 +174,12 @@ void yep_stream_boundary_run(const char* base, size_t len, size_t start,
         return;
     }
     yep_stream_engine_opts(eng, opts);
+    /* boundary probe: stop at the first DOCUMENT_END without gating the
+     * whole remaining buffer's UTF-8 (a later ill-formed document, or a
+     * chunked window ending mid multi-byte char, must not fail the
+     * documents before it — the slice parse owns each document's
+     * ENCODING verdict) */
+    yep_engine_set_whole_charset_gate(eng, 0);
     yep_sink sink = {.on_event = probe_on_event,
                      .ctx = out,
                      .on_flow_build = NULL,
@@ -195,6 +202,26 @@ void yep_stream_boundary_run(const char* base, size_t len, size_t start,
         memcpy(out->err_msg, err->msg, sizeof(out->err_msg));
     } else {
         out->err_code = YEP_ERR_NONE;
+    }
+    if (out->rc == -1 && out->err_code != YEP_ERR_MEMORY && out->err_code != YEP_ERR_ENCODING) {
+        /* the engine ran UNGATED (whole-buffer charset gate off): a
+         * document that fails to parse may carry bytes outside the YAML
+         * charset (NUL, DEL, ill-formed UTF-8). The charset verdict takes
+         * precedence over the grammar verdict, as on every gated text
+         * face (CharsetGateOnEveryTextFace); judge the failing frame's own
+         * raw extent — to the next line-start marker, the iterator's
+         * resync point — so a bad byte in a LATER document stays that
+         * document's verdict. */
+        size_t ext = yep_stream_next_marker(q, n, 0);
+        size_t verr = 0;
+        if (ext > 0 && yep_text_active()->gate_scan(q, ext) &&
+            !yep_printable_validate((const unsigned char*)q, ext, &verr)) {
+            out->err_code = YEP_ERR_ENCODING;
+            out->err_line = 1;
+            out->err_col = 1;
+            snprintf(out->err_msg, sizeof out->err_msg,
+                     "ill-formed or non-printable UTF-8 at byte %zu", verr);
+        }
     }
     out->err_msg[sizeof(out->err_msg) - 1] = '\0';
     yep_engine_destroy(eng);
