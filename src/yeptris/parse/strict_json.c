@@ -201,11 +201,10 @@ static int sj_ws_byte(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-/* Builds the full error detail (code + offset + line/col + current path
- * for in-walk errors), records it, sets the tls message and returns the
- * matching YeptrisStatus. */
-static YeptrisStatus sj_finish_error(const YeptrisJsonError* e) {
-    yep_sjson_err_set(e);
+/* Sets the thread-local error message (message + line/col + offset) from a
+ * detail and returns the matching YeptrisStatus; the detail channel itself
+ * is NOT touched (the JSON Lines reader restates its translated detail). */
+YeptrisStatus yep_sjson_tls_error(const YeptrisJsonError* e) {
     switch ((YeptrisJsonErrorCode)e->code) {
     case YEPTRIS_JSON_ERR_SYNTAX:
         yep_error_set(yep_error_tls(), YEP_ERR_UNEXPECTED, e->line, e->col, e->offset,
@@ -238,6 +237,14 @@ static YeptrisStatus sj_finish_error(const YeptrisJsonError* e) {
     default:
         return YEPTRIS_ERROR_INTERNAL;
     }
+}
+
+/* Builds the full error detail (code + offset + line/col + current path
+ * for in-walk errors), records it, sets the tls message and returns the
+ * matching YeptrisStatus. */
+static YeptrisStatus sj_finish_error(const YeptrisJsonError* e) {
+    yep_sjson_err_set(e);
+    return yep_sjson_tls_error(e);
 }
 
 static YeptrisStatus sj_fail(sj_ctx* c, YeptrisJsonErrorCode code, size_t off) {

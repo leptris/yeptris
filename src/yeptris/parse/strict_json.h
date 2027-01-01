@@ -49,6 +49,14 @@ void yep_sjson_err_set(const YeptrisJsonError* e);
  * limit / transcode failures. */
 void yep_sjson_err_simple(YeptrisJsonErrorCode code, const char* base, size_t off);
 
+/* Sets the thread-local error message (message + line/col + offset) from a
+ * detail WITHOUT recording it in the strict-JSON detail channel; returns
+ * the matching YeptrisStatus. The JSON Lines reader calls this with its
+ * reader-translated (absolute) detail so yeptris_last_error carries the
+ * reader's coordinates while yeptris_json_last_error keeps the
+ * record-relative source. */
+YeptrisStatus yep_sjson_tls_error(const YeptrisJsonError* e);
+
 /* 1-based line/column of byte off in base[0..off) (CRLF one break, lone
  * CR / LF breaks; byte columns — the pull face's own law). */
 void yep_sjson_pos_of(const char* base, size_t off, uint32_t* line, uint32_t* col);

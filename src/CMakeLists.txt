@@ -36,6 +36,7 @@ set(YEPTRIS_SOURCES
     yeptris/dom/mutate.c
     yeptris/dom/comments.c
     yeptris/parse.c
+    yeptris/jsonl.c
     yeptris/json5/parse.c
     yeptris/batch.c
     yeptris/parse/stream_iter.c
@@ -177,6 +178,7 @@ set(YEPTRIS_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/marshal.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/visit.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/json.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/jsonl.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/types.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/query.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/yeptris/jmespath.h
