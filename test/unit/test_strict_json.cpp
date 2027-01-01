@@ -729,9 +729,9 @@ TEST(StrictJson, OptionsVersioningAndValidation) {
     {
         /* truncated older struct: size covers only `size` (defaults) */
         uint64_t raw[8];
+        uint32_t sz = 4;
         memset(raw, 0, sizeof(raw));
-        uint32_t* sz = (uint32_t*)raw;
-        *sz = 4;
+        memcpy(raw, &sz, sizeof(sz));
         Doc r = parse_ex(dup, (const YeptrisJsonParseOptions*)raw);
         EXPECT_EQ(r.d, nullptr);
         EXPECT_EQ(r.st, YEPTRIS_ERROR_PARSE);
@@ -752,9 +752,9 @@ TEST(StrictJson, OptionsVersioningAndValidation) {
         /* a truncated struct that covers size+flags but not max_bytes etc.
          * still parses a valid document */
         uint64_t raw[8];
+        uint32_t hdr[2] = {8, YEPTRIS_JSON_F_RAW_TOKENS};
         memset(raw, 0, sizeof(raw));
-        ((uint32_t*)raw)[0] = 8;
-        ((uint32_t*)raw)[1] = YEPTRIS_JSON_F_RAW_TOKENS;
+        memcpy(raw, hdr, sizeof(hdr));
         const std::string doc = "{\"n\":1.50}";
         Doc r = parse_ex(doc, (const YeptrisJsonParseOptions*)raw);
         ASSERT_NE(r.d, nullptr);
