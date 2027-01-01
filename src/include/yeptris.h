@@ -9,6 +9,7 @@
 
 #include <yeptris/api.h>
 #include <yeptris/capabilities.h>
+#include <yeptris/docstream.h>
 #include <yeptris/dom.h>
 #include <yeptris/emit.h>
 #include <yeptris/error.h>
