@@ -509,6 +509,18 @@ TEST(Cbor, NonStringKeyMaterialization) {
     Dec d(big);
     ASSERT_EQ(d.st, YEPTRIS_OK);
     EXPECT_TRUE(walk(d.dom(), d.root(), M({F_("-1.8446744073709552e+19"), I_("2")})));
+    // a byte-string key renders as the diagnostic text h'hex' — the
+    // fused map-pair arm must decline it (the key is not text even
+    // though both string major types share the ASCII span shape), and
+    // strict rejects it like every non-text key
+    expect_ok("a1410102", M({S_("h'01'"), I_("2")}));
+    expect_reject("a1410102", YEPTRIS_CBOR_STRICT);
+    // a major-type-7 pair value (half float, simple(N)) advances its own
+    // bytes: the shared argument read must not consume them too (it
+    // misaligned every following token — the ruby CBOR dump/load round
+    // trip of a record corpus carrying scores)
+    expect_ok("a16166f93e00", M({S_("f"), F_("1.5")}));
+    expect_ok("a16173f820", M({S_("s"), S_("simple(32)")}));
     // the null key pair survives every engine route
     expect_ok("a1f601", M({S_("null"), I_("1")}));
     expect_ok("a1f501", M({S_("true"), I_("1")}));
