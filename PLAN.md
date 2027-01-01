@@ -2,7 +2,7 @@
 
 Status: plan of record, 2026-08-29. yeptris = the YAML counterpart of libleptris.
 Everything below is grounded in (a) leptris's measured results and its perf ledger
-of dead ends, (b) 2024–2026 SOTA literature, (c) the known cost structure of
+of dead ends, (b) 2024–2026 literature, (c) the known cost structure of
 libyaml/Psych. Where a number is a projection, it says so.
 
 ## 1. Why libyaml and Psych are slow (the cost structure we delete)
@@ -42,7 +42,7 @@ bulk FFI).** leptris achieved 6–14× over libxml2 on parse and 24–142× over
 Ox/Nokogiri on streaming in Ruby with exactly that machinery. That is the gap
 yeptris opens.
 
-## 2. Evidence base (2024–2026 SOTA + leptris's own ledger)
+## 2. Evidence base (2024–2026 literature + leptris's own ledger)
 
 | Source | Year | What it informs here |
 | --- | --- | --- |
@@ -203,7 +203,7 @@ Dialects over one spine (the XSD/DTD/RNG/SCH quartet's analogs):
   re-serializing a parsed document; cheap SIMD classify when building fresh).
 - 256-entry escape cost/width tables; SIMD "needs escaping?" test.
 - Floats: Schubfach/Dragonbox-class shortest round-trip printing (2026 review
-  confirms these as SOTA) — also fixes libyaml's float output verbosity.
+  confirms these as the best published class) — also fixes libyaml's float output verbosity.
 - Indentation: precomputed pad buffers, memcpy emission.
 - Width-aware line folding (libyaml best-width parity) + **canonical mode**:
   `serialize(parse(serialize(x)))` byte-stable (the leptris guarantee).

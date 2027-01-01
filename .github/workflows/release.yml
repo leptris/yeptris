@@ -107,7 +107,7 @@ jobs:
           fi
           YEPTRIS_ENGINE_SRC="$GITHUB_WORKSPACE" scripts/build-native-asset.sh "$V" https://github.com/leptris/yeptris-ruby "$RUNNER_TEMP/native-asset"
 
-      # SOTA T5 (#1956): SLSA build-provenance attestation for the
+      # gate T5 (#1956): SLSA build-provenance attestation for the
       # native asset (signed via Sigstore / the OIDC token)
       - name: Attest the native asset (SLSA build provenance)
         uses: actions/attest-build-provenance@v4
@@ -136,7 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      # SOTA T5 (#1956): an SPDX SBOM per release and an SBOM
+      # gate T5 (#1956): an SPDX SBOM per release and an SBOM
       # attestation bound to the same native-asset subject
       - name: Generate the SBOM (SPDX)
         uses: anchore/sbom-action@v0

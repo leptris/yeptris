@@ -1,4 +1,4 @@
-// test_schema_sota.cpp — the JSON Schema 2020-12 SOTA faces (issue
+// test_schema_2020_12.cpp — the JSON Schema 2020-12 conformance faces (issue
 // #2021): the DOCUMENT instance face (an already-parsed tree), the
 // CBOR instance face (the binary JSON data model), the compiled
 // keyword plan's observable laws (first-occurrence-wins keyword reads,

@@ -33,7 +33,7 @@ numbers/s, with the ryu sources as the reference port (local clone).
   ScalarScanner oracle tests (10).
 - Alternatives (Schubfach/Dragonbox) noted in the ledger as evaluated-
   and-deferred: ryu is local, dual-licensed, and within measurement
-  noise of SOTA per the 2026 review (arXiv 2603.06581) — switching later
+  noise of the shortest-printing class per the 2026 review (arXiv 2603.06581) — switching later
   is a TU swap behind `api.h`.
 
 ## Phases
@@ -52,6 +52,6 @@ C. Emitter integration + throughput benchmark (ledger entry).
 
 ## References
 
-- `~/src/external/ryu/ryu/` (sources + tests), arXiv 2603.06581 (SOTA
+- `~/src/external/ryu/ryu/` (sources + tests), arXiv 2603.06581 (shortest-printing
   review; the defer-rationale), psych `test_numeric.rb` (Ruby-side
   expectations for compat).
