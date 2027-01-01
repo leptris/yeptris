@@ -29,8 +29,8 @@ static ptrdiff_t yep_wasm_json_str_find(const char* s, size_t len, int reject_hi
     const v128_t dq = wasm_i8x16_splat('"');
     const v128_t bs = wasm_i8x16_splat('\\');
     const v128_t k20 = wasm_i8x16_splat(0x20);
-    const v128_t k80 = wasm_i8x16_splat((char)0x80);
-    const v128_t hsel = wasm_i8x16_splat(reject_high ? (char)0xFF : (char)0);
+    const v128_t k80 = wasm_i8x16_splat((char)-128);
+    const v128_t hsel = wasm_i8x16_splat(reject_high ? (char)-1 : (char)0);
     for (; i + YEP_WASM_CHUNK <= len; i += YEP_WASM_CHUNK) {
         v128_t v = wasm_v128_load((const void*)(s + i));
         v128_t m = wasm_v128_or(wasm_v128_or(wasm_i8x16_eq(v, dq), wasm_i8x16_eq(v, bs)),

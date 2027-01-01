@@ -302,8 +302,8 @@ static void gen_deep_flow(sb* b, size_t depth) {
 
 static void gen_utf16_valid(sb* b, size_t lines) {
     /* BOM FF FE then ASCII lines as UTF-16LE units */
-    sb_putc(b, (char)0xFF);
-    sb_putc(b, (char)0xFE);
+    sb_putc(b, (char)-1);
+    sb_putc(b, (char)-2);
     for (size_t i = 0; i < lines; i++) {
         sb_putc(b, 'a');
         sb_putc(b, 0);
@@ -322,7 +322,7 @@ static void gen_utf16_bad(sb* b, size_t lines) {
     gen_utf16_valid(b, lines);
     /* a lone high surrogate at the tail (LE: 00 D8) */
     sb_putc(b, 0x00);
-    sb_putc(b, (char)0xD8);
+    sb_putc(b, (char)-40);
 }
 
 static void gen_tag_bomb(sb* b, size_t prefix_len, size_t nodes) {
