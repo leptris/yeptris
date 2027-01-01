@@ -6789,7 +6789,7 @@ PROJECTION): JSON generation medium 0.39 -> ~0.53 of yyjson, large
 
 ### #2013 serialbench cells
 
-The 2026-12-31 SOTA fold leaves 12 losing cells, all yeptris JSON/CBOR
+The 2026-12-31 fold leaves 12 losing cells, all yeptris JSON/CBOR
 (leptris/yeptris#2013). This row's cuts move:
 
 - **json generation small / medium / large** — the serialbench-c
@@ -7191,7 +7191,7 @@ per-call facts against the already-cached DOM walk by design.
   walk; the malloc lanes are the serialbench lanes.
 ## 2027-01-01 — JSON Schema 2020-12: the compiled keyword plan, the static $ref cache, the regex frontier list, the JSON instance fast path and the streaming face (#2021)
 
-Issue #2021 (JSON Schema 2020-12 SOTA: compile-once plans, streaming
+Issue #2021 (JSON Schema 2020-12 conformance: compile-once plans, streaming
 validation, benchmark vs jsonschema-rs/ajv). Survey first: the compiled
 handle (`yeptris_schema_compile`/`_validate`/`_free`), the 2020-12
 keyword set + annotation model, `$defs`/`$ref`/`$anchor`/`$dynamicRef`,

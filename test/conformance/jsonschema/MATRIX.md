@@ -1,4 +1,4 @@
-# MATRIX.md — the JSON-Schema-Test-Suite port (draft2020-12), #885 item 2 + the 2020-12 sota sweep + #1996
+# MATRIX.md — the JSON-Schema-Test-Suite port (draft2020-12), #885 item 2 + the 2020-12 schema sweep + #1996
 
 The conformance bar for the `yeptris_json_schema_validate` face, exactly as
 yaml-test-suite is the bar for the parse face. The fixtures are vendored from
@@ -98,7 +98,7 @@ failure fails the run.
 | optional | 1     | 74     | 74    | 0       | 0      | 0     |
 
 **Every covered keyword passes 100% of its suite cases; the optional
-ecmascript-regex section passes 74/74 uncarried.** The sota sweep took the
+ecmascript-regex section passes 74/74 uncarried.** The schema sweep took the
 verdict from 1158/1298 (140 carries) to 1274/1298 (24 carries) by landing the
 machinery the draft's heart is made of: 2020-12 reference resolution, the
 unevaluated* annotation model, and the pattern kernel's code-point classes
@@ -166,7 +166,7 @@ optional: `ecmascript-regex.json` — 74 pass, 0 carried, 0 failed.
 | type                       | slice 2     | 100%   |                                                          |
 | enum                       | slice 2     | 100%   |                                                          |
 | const                      | slice 2     | 100%   |                                                          |
-| pattern                    | sota sweep  | 100%   | `\p{Letter}` rides the kernel's property tables           |
+| pattern                    | schema sweep  | 100%   | `\p{Letter}` rides the kernel's property tables           |
 | minimum / maximum          | slice 2     | 100%   |                                                          |
 | exclusiveMinimum / Maximum | slice 2     | 100%   |                                                          |
 | multipleOf                 | this sweep  | 100%   |                                                          |
@@ -185,12 +185,12 @@ optional: `ecmascript-regex.json` — 74 pass, 0 carried, 0 failed.
 | dependentSchemas           | this sweep  | 100%   | triggered schemas annotate their location                |
 | if / then / else           | this sweep  | 100%   | a holding if annotates; a failed if's annotations drop   |
 | allOf / anyOf / oneOf / not | slice 2    | 100%   | successful branches annotate; `not` never annotates outward |
-| unevaluatedProperties      | sota sweep  | 100%   | the annotation model (`validate/jsonschema.c`)           |
-| unevaluatedItems           | sota sweep  | 100%   | the annotation model                                     |
-| $ref                       | sota sweep  | 99%    | full URI-reference resolution through the identifier map |
-| $id / base-URI composition | sota sweep  | 100%   | RFC 3986 path merge over the crawl's resource map         |
-| $anchor                    | sota sweep  | 100%   | plain-name fragments scoped to the nearest $id resource   |
-| $dynamicRef / $dynamicAnchor | sota sweep | 89%    | the runtime dynamic scope (outermost matching resource); the HTTP-fixture groups carry (family 1) |
+| unevaluatedProperties      | schema sweep  | 100%   | the annotation model (`validate/jsonschema.c`)           |
+| unevaluatedItems           | schema sweep  | 100%   | the annotation model                                     |
+| $ref                       | schema sweep  | 99%    | full URI-reference resolution through the identifier map |
+| $id / base-URI composition | schema sweep  | 100%   | RFC 3986 path merge over the crawl's resource map         |
+| $anchor                    | schema sweep  | 100%   | plain-name fragments scoped to the nearest $id resource   |
+| $dynamicRef / $dynamicAnchor | schema sweep | 89%    | the runtime dynamic scope (outermost matching resource); the HTTP-fixture groups carry (family 1) |
 | boolean schemas            | slice 2     | 100%   |                                                          |
 | contentMediaType / contentSchema | carried (annotation-only; ignoring them passes the whole file) | 100% | — |
 | format                     | carried (annotation-only in 2020-12) | 100% | — |

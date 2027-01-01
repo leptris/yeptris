@@ -1,6 +1,6 @@
 name: Trust Gates
 
-# SOTA T5 trust infra (issue #1956): the libabigail append-only ABI
+# gate T5 trust infra (issue #1956): the libabigail append-only ABI
 # gate and the reproducible native-bundle proof. The logic lives in
 # versioned scripts; the steps stay one-liners.
 
