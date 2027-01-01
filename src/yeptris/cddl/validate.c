@@ -1496,6 +1496,10 @@ static int match_regexp(vctx* c, uint32_t id, const cddl_type* t, int depth) {
     }
     /* XSD regexps match the whole string: anchor the shared kernel */
     size_t plen = pat.n;
+    if (plen > (size_t)UINT32_MAX - 6) { /* the kernel's pattern length is uint32_t */
+        c->oom = 1;
+        return 0;
+    }
     char* buf = (char*)malloc(plen + 8);
     if (buf == NULL) {
         c->oom = 1;
@@ -1510,7 +1514,7 @@ static int match_regexp(vctx* c, uint32_t id, const cddl_type* t, int depth) {
     }
     buf[4 + plen] = ')';
     buf[5 + plen] = '$';
-    int rc = yep_re_search(buf, plen + 6, (const char*)n->data, n->data_len);
+    int rc = yep_re_search(buf, (uint32_t)(plen + 6), (const char*)n->data, n->data_len);
     free(buf);
     if (rc != 1) {
         note_ctl_fail(c, id, t);
