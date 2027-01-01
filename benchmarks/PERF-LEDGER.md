@@ -7465,3 +7465,93 @@ base rather than 1.0x yyjson.
 - **jgen small** is now write-half bound (the writer's shrink-to-fit
   realloc on the 159-byte output and the lazy lock's first-lock init
   stay in the jgen lane).
+
+
+## 2027-01-01 — Strict JSON options face: duplicate-key rejection on the fused tape walk (#2032)
+
+Issue #2032's strict-JSON face adds `yeptris_parse_json_ex` with duplicate
+object keys rejected by default (structured detail: both raw key spans,
+line/col, JSON Pointer path), raw tokens, non-finite literals, BOM policy
+and limits (see CHANGELOG). The parts that matter to the parse hot path:
+
+### The cuts
+
+1. **The fast route stays the fused tape walk** — the default options
+   (`flags == 0`, `max_depth == 0`) run `yep_tape_walk_lenient_fused`
+   exactly as `yeptris_parse_json` does, with the duplicate-key detector
+   riding the same walk (`yep_dup_ctx` in `tape.c`). Every other option
+   combination — and any input the clean walk declines (tabs, non-ASCII,
+   a duplicate, a long key) — falls to the general strict walker/builder
+   (`parse/strict_json.c`, the shared validator behind the pull face too).
+   The fast route only decides "a duplicate exists" (reject -> general
+   route reports the detail); it never reports errors itself.
+2. **Per-map length state + 128-bit Bloom filter** — small maps (<= 24
+   keys) key off a 2-bit-per-length state array (lengths 0..15): a decoded
+   length never seen in the map is distinct with no hashing; the first
+   key of a length is seeded lazily (its record remembered in `lnew_rec`)
+   when the next key of that length arrives. Later keys hash (length + the
+   first 4 content bytes, one 16-bit-constant multiply) into two 64-bit
+   Bloom halves; a filter hit runs the exact decoded comparison against
+   the map's previous key records, recovered off the tape itself (the
+   open record's matching-close link skips a value in O(1)). Escaped keys
+   decode first (so `"\u0061"` and `"a"` collide) and always verify
+   exactly. Maps past 24 keys move to an open-addressing hash table keyed
+   by an O(1) first/middle/last-word hash (the initial 64 slots live in
+   the context; only wider maps allocate). The context lives in
+   thread-local storage (6.9 KiB: too large for a probe-free stack frame
+   on Apple arm64, and the concurrency contract is one document/thread);
+   the map state arrays are reset as maps open.
+3. **Structured error detail** — the duplicate path re-scans nothing: the
+   first error in document order wins, with the raw spans taken from the
+   key tokens and the path's `~0`/`~1` escaping built as maps open
+   (truncated at a component boundary into the 256-byte slot).
+
+### Measured — interleaved alternating pairs, process CPU time
+
+Instrument: a `/tmp` driver (not committed) calling `yeptris_parse_json`
+vs `yeptris_parse_json_ex(doc, len, NULL, &st)` back to back, parse+free,
+5000 docs per side per pair, 9 pairs, median of per-pair ratios with the
+min/max band (shared box, load ~176). Base is the rebased tree carrying
+main's #2016 single-slab / lazy-lock / string-stop changes (e3e0defe):
+the default options fast path rides the same single-slab constructor for
+inputs <= YEP_JSON_SLAB_MAX, so the delta below is the option gate + the
+duplicate detector alone (~18 ns on the 142-byte doc).
+
+| fixture | bytes | base | cut | ratio median | band |
+|---|---|---|---|---|---|
+| serialbench small.json | 142 | 141.0 ns | 159.8 ns | 1.130x | [0.702-1.406] |
+| small config doc | 140 | 155.0 ns | 176.2 ns | 1.127x | [0.635-2.203] |
+| small widget doc | 269 | 255.0 ns | 288.0 ns | 1.128x | [0.587-1.643] |
+
+Control: an all-array document (no object keys) reads 1.03x (the extra
+`dup != NULL` branches + option checks), and a no-op dup check reads
+1.01x flat across key counts — the cost is the per-key filter, not the
+walk's codegen. A first cut inlining the cold verification paths inside
+the walk measured 1.25-1.47x; splitting the cold helpers out-of-line and
+keeping the filter inlined recovered the 1.12x on the pre-#2016 base, and
+moving the per-parse context fetch / init / cleanup inline plus the
+guarded BOM sniff and inlined default options kept the ratio at 1.13x
+once the #2016 slab/lazy-lock base moved 45 ns faster. Wider same-length-heavy
+maps (16-24 identical-length keys) read 1.17-1.35x (Bloom false-positive
+verifies); past 24 keys the hash-table transition adds ~0.2 us.
+
+### Parity and the gates
+
+- `StrictJson.*` (22 tests): duplicate detail/spans/path/escaping, legacy
+  `parse_json` detail parity and clearing, raw tokens (incl. BOM
+  TRANSCODE buffer ownership), non-finite representation + serialize
+  round-trip, BOM widths, limits, options ABI (NULL/zero/truncated/unknown
+  flag/reserved/bad policy), pull_new_ex verdict/event parity and
+  pull_raw spans, escaped-key duplicate equality.
+- `Capabilities.*` (3 tests): manifest parses as strict JSON, every name
+  agrees with `yeptris_has_capability`, version == `yeptris_version()`.
+- `scripts/cli-smoke.sh` capabilities row; leak gate `leaks --atExit`
+  over the new suites: 0 leaks.
+
+### Verdict
+
+KEPT. Default `yeptris_parse_json_ex` stays within 1.15x of
+`yeptris_parse_json` on the 100-400-byte small-doc gate (1.13x on
+three representative documents on the #2016 base); the wider duplicate
+detector keeps the legacy face untouched (null context on the legacy
+call path).
