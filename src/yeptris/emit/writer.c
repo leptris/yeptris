@@ -2057,12 +2057,16 @@ static uint8_t psych_str_route(yep_writer* w, const char* p, uint32_t len, int a
  * touching the hot derive path, and within run noise under a loaded
  * machine. PERF-LEDGER carries the numbers. */
 static uint8_t sc_route(yep_writer* w, const char* p, uint32_t len, int as_key, uint8_t sty_in,
-                        int has_tag, int no_exotic, int plain_fact, int psych_str) {
+                        int has_tag, int no_exotic, int plain_fact, int psych_str, int psych_null) {
     /* psych_yaml: a string scalar (no explicit tag) takes Psych's
      * visit_String style and libyaml's degradation, overriding the
-     * recorded/built style (the dump lane's Psych parity) */
+     * recorded/built style (the dump lane's Psych parity); a null
+     * scalar is Psych's empty scalar (nothing after "a:" / "-") */
     if (w->psych_yaml && psych_str) {
         return psych_str_route(w, p, len, as_key);
+    }
+    if (w->psych_yaml && psych_null) {
+        return YEP_SC_NOTHING;
     }
     /* DQ-preservation rides the recorded style (#352 tail cell): a
      * scalar recorded double-quoted at parse stays double-quoted at
@@ -2311,6 +2315,8 @@ static void emit_scalar(yep_writer* w, const yep_dnode* n, int parent_col, int a
     }
     (void)0;
     const int psych_str = w->psych_yaml && n->tag.len == 0 && n->tag_id == (uint8_t)YEPTRIS_TAG_STR;
+    const int psych_null =
+        w->psych_yaml && n->tag.len == 0 && n->tag_id == (uint8_t)YEPTRIS_TAG_NULL;
     uint8_t route;
     /* The memo pays only for LONG scalars: the derive cost scales with
      * len (safety walk, quote scans) while the memo is a fixed store +
@@ -2322,7 +2328,7 @@ static void emit_scalar(yep_writer* w, const yep_dnode* n, int parent_col, int a
     if (w->sc_dec != NULL && len >= YEP_SC_MEMO_MIN) {
         if (w->dry) {
             route = sc_route(w, p, len, as_key, n->style, n->tag.len > 0, n->no_exotic, n->plain_ok,
-                             psych_str);
+                             psych_str, psych_null);
             w->sc_dec[w->sc_i] = route;
         } else {
             route = w->sc_dec[w->sc_i];
@@ -2330,7 +2336,7 @@ static void emit_scalar(yep_writer* w, const yep_dnode* n, int parent_col, int a
         w->sc_i++;
     } else {
         route = sc_route(w, p, len, as_key, n->style, n->tag.len > 0, n->no_exotic, n->plain_ok,
-                         psych_str);
+                         psych_str, psych_null);
     }
     if (route == YEP_SC_SQ_TAGGED) {
         wr_put(w, "!!str ", 6); /* Psych visit_String's '<<' tag */
@@ -3779,8 +3785,10 @@ static void WR_NOINLINE emit_block_member(yep_emitter* em, uint32_t child, int c
          * trailing space — libyaml's null rendering (#290) */
         if (vn->kind == 0 || vn->kind == 3 || vn->flow || vn->count == 0) {
             int empty_plain = vn->kind == 0 && vn->style == 1 && vn->anchor.len == 0 &&
-                              vn->tag.len == 0 && wv(w, vn->value).len == 0 && !w->canonical &&
-                              !w->json;
+                              vn->tag.len == 0 &&
+                              (wv(w, vn->value).len == 0 ||
+                               (w->psych_yaml && vn->tag_id == (uint8_t)YEPTRIS_TAG_NULL)) &&
+                              !w->canonical && !w->json;
             if (!empty_plain) {
                 wr_byte(w, ' ');
             }
@@ -4381,7 +4389,9 @@ static void emit_block_seq_n(yep_emitter* em, const yep_dnode* n, int content_co
             wr_indent(w, content_col);
         }
         if (cn->kind == 0 && cn->style == 1 && cn->anchor.len == 0 && cn->tag.len == 0 &&
-            wv(w, cn->value).len == 0 && !w->canonical && !w->json) {
+            (wv(w, cn->value).len == 0 ||
+             (w->psych_yaml && cn->tag_id == (uint8_t)YEPTRIS_TAG_NULL)) &&
+            !w->canonical && !w->json) {
             wr_put(w, "-\n", 2); /* libyaml: a null item is a bare dash */
             idx++;
             child = cn->next_sibling;
@@ -4899,6 +4909,119 @@ static void emit_json_node_p(yep_emitter* em, const yep_dnode* n) {
     emit_canonical_scalar(w, n);
 }
 
+/* ---- Psych/libyaml canonical document (psych_yaml + canonical) ----
+ * libyaml's emitter with emitter->canonical set: every collection is
+ * a flow collection written one member per line at best_indent per
+ * nesting level, mappings use explicit "? key" / ": value" lines,
+ * every member and element carries a trailing comma, the closing
+ * bracket sits at the owner's column (root at 0), and every scalar is
+ * double-quoted — string scalars bare, typed scalars (int / float /
+ * bool) behind the non-specific "!" tag, null as `!!null ""`. Strings
+ * fold at best_width with the continuation re-indented one level past
+ * the entry column (libyaml's double-quoted fold walk, the same
+ * emit_dq_ex the block lanes ride). The libyaml yaml_emit_options
+ * canonical matrix (short/wrap/long/multiline/lead-multiline/
+ * special × indentation 2 / 4) pins the bytes. */
+static void emit_pc_node(yep_emitter* em, const yep_dnode* n, int indent_col);
+
+static void emit_pc_scalar(yep_emitter* em, const yep_dnode* n, int indent_col) {
+    yep_writer* w = &em->w;
+    if (n->kind == YEP_DOM_ALIAS) {
+        yep_view av = wv(w, n->value);
+        wr_byte(w, '*');
+        wr_put_nonl(w, (const char*)av.p, av.len);
+        return;
+    }
+    if (n->anchor.len > 0) {
+        emit_anchor_ex(em, n);
+    }
+    if (n->tag.len > 0) {
+        emit_tag(w, n);
+    }
+    yep_view vdec = wv(w, n->value);
+    const char* p = (const char*)vdec.p;
+    uint32_t len = vdec.len;
+    int fold_col = indent_col + w->indent;
+    if (n->tag.len == 0) {
+        uint8_t tag = n->tag_id;
+        if (tag == YEPTRIS_TAG_NULL) {
+            wr_put(w, "!!null \"\"", 9);
+            return;
+        }
+        if (tag == YEPTRIS_TAG_INT || tag == YEPTRIS_TAG_FLOAT || tag == YEPTRIS_TAG_BOOL) {
+            /* typed scalars: non-specific "!" tag + double-quoted value
+             * ("! \"7\"" / "! \"true\"") */
+            wr_put(w, "! ", 2);
+            emit_dq_ex(w, p, len, fold_col, w->best_width);
+            return;
+        }
+    }
+    emit_dq_ex(w, p, len, fold_col, w->best_width);
+}
+
+static void emit_pc_node(yep_emitter* em, const yep_dnode* n, int indent_col) {
+    yep_writer* w = &em->w;
+    const yep_dom* d = em->doc->dom;
+    if (n == NULL) {
+        return;
+    }
+    if (n->kind == YEP_DOM_SCALAR || n->kind == YEP_DOM_ALIAS) {
+        emit_pc_scalar(em, n, indent_col);
+        return;
+    }
+    int map = n->kind == YEP_DOM_MAPPING;
+    if (n->tag.len > 0) {
+        emit_tag(w, n);
+        wr_byte(w, ' ');
+    }
+    if (n->anchor.len > 0) {
+        emit_anchor_ex(em, n);
+    }
+    wr_byte(w, map ? '{' : '[');
+    if (n->count == 0) {
+        wr_byte(w, map ? '}' : ']');
+        return;
+    }
+    wr_byte(w, '\n');
+    int child_indent = indent_col + w->indent;
+    if (map) {
+        uint32_t c = n->first_child;
+        while (c != UINT32_MAX) {
+            const yep_dnode* kn = yep_dom_node(d, c);
+            if (kn == NULL) {
+                break;
+            }
+            const yep_dnode* vn =
+                kn->next_sibling != UINT32_MAX ? yep_dom_node(d, kn->next_sibling) : NULL;
+            wr_indent(w, child_indent);
+            wr_put(w, "? ", 2);
+            emit_pc_node(em, kn, child_indent);
+            wr_byte(w, '\n');
+            wr_indent(w, child_indent);
+            wr_put(w, ": ", 2);
+            if (vn != NULL) {
+                emit_pc_node(em, vn, child_indent);
+            } else {
+                wr_put(w, "!!null \"\"", 9); /* malformed pair: libyaml's empty null */
+            }
+            wr_put(w, ",\n", 2);
+            c = vn != NULL ? vn->next_sibling : UINT32_MAX;
+        }
+    } else {
+        for (uint32_t c = n->first_child; c != UINT32_MAX; c = yep_dom_node(d, c)->next_sibling) {
+            const yep_dnode* cn = yep_dom_node(d, c);
+            if (cn == NULL) {
+                break;
+            }
+            wr_indent(w, child_indent);
+            emit_pc_node(em, cn, child_indent);
+            wr_put(w, ",\n", 2);
+        }
+    }
+    wr_indent(w, indent_col);
+    wr_byte(w, map ? '}' : ']');
+}
+
 /* One YAML document of the set: the shared per-document body of the
  * combined emit and the multi-document stream writer (#2032). `multi`
  * forces the explicit start marker. */
@@ -4916,13 +5039,31 @@ static void emit_yaml_doc(yep_emitter* em, uint32_t i, int multi) {
     }
     if (multi || w->explicit_doc_start || w->yaml_version) {
         /* libyaml parity: a scalar root rides the marker line
-         * ("--- 42"); collections take the marker alone */
+         * ("--- 42"); collections take the marker alone. Psych's
+         * canonical form puts even a scalar root on its own line. */
         wr_put(w,
                ((w->explicit_doc_start || w->yaml_version) && root != NULL &&
-                root->kind == YEP_DOM_SCALAR && !root->flow)
+                root->kind == YEP_DOM_SCALAR && !root->flow && !(w->psych_yaml && w->canonical) &&
+                !(w->psych_yaml && root->tag.len == 0 && root->tag_id == (uint8_t)YEPTRIS_TAG_NULL))
                    ? "--- "
                    : "---\n",
                4);
+    }
+    if (w->psych_yaml && w->canonical) {
+        /* Psych/libyaml canonical document (emit_pc_node above) */
+        if (root != NULL) {
+            emit_pc_node(em, root, 0);
+        }
+        if (w->last != '\n') {
+            wr_byte(w, '\n');
+        }
+        if (w->preserve_comments) {
+            wr_cmt_trailing(em, d->docs[i]);
+        }
+        if (w->explicit_doc_end) {
+            wr_put(w, "...\n", 4);
+        }
+        return;
     }
     if (root != NULL && (root->kind == 1 || root->kind == 2) && !root->flow && !w->canonical &&
         root->count > 0 && (root->tag.len > 0 || root->anchor.len > 0)) {

@@ -156,8 +156,17 @@ typedef struct yeptris_emit_options {
                                * analyze/select degradation decides the
                                * final form (plain -> single -> double,
                                * block styles illegal in keys/flow or on
-                               * blocked content -> double). Non-string
-                               * scalars keep the default routing.
+                               * blocked content -> double). A null
+                               * scalar renders as Psych's empty scalar
+                               * (nothing after "a:" / "-"). With
+                               * canonical nonzero the Psych/libyaml
+                               * canonical document is emitted (verbose
+                               * flow collections with "? key" / ": value"
+                               * lines and trailing commas, DQ strings
+                               * folded at best_width, typed scalars as
+                               * ! "7" / ! "true", null as !!null "",
+                               * inline empty [] / {}). Non-string scalars
+                               * keep the default routing.
                                * DEFAULT 0: today's bytes. Only read when
                                * the caller's struct is large enough
                                * (size-versioned). */

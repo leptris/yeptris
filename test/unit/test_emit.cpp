@@ -4073,3 +4073,93 @@ TEST(Emit, PsychYamlStringStylesMatchPsych) {
                  o),
         "%YAML 1.1\n---\ntitle: hello\ncount: 7\nactive: true\nmeta:\n    nested:\n        k: v\n");
 }
+
+TEST(Emit, PsychCanonicalFormMatchesLibyaml) {
+    yeptris_emit_options o = {};
+    o.size = sizeof(o);
+    o.explicit_doc_start = 1;
+    o.canonical = 1;
+    o.psych_yaml = 1;
+    o.psych_line_width = -2;
+    o.best_indent = 2;
+    o.block_fold = 1;
+    /* short/canonical, short/canonical_indent4 */
+    const char* short_in = "\"title\": \"hello\"\n\"count\": 7\n\"active\": true\n"
+                           "\"meta\":\n  \"nested\":\n    \"k\": \"v\"\n";
+    EXPECT_EQ(ser_opts(short_in, o), "---\n{\n"
+                                     "  ? \"title\"\n  : \"hello\",\n"
+                                     "  ? \"count\"\n  : ! \"7\",\n"
+                                     "  ? \"active\"\n  : ! \"true\",\n"
+                                     "  ? \"meta\"\n  : {\n"
+                                     "    ? \"nested\"\n    : {\n"
+                                     "      ? \"k\"\n      : \"v\",\n"
+                                     "    },\n"
+                                     "  },\n"
+                                     "}\n");
+    o.best_indent = 4;
+    EXPECT_EQ(ser_opts(short_in, o), "---\n{\n"
+                                     "    ? \"title\"\n    : \"hello\",\n"
+                                     "    ? \"count\"\n    : ! \"7\",\n"
+                                     "    ? \"active\"\n    : ! \"true\",\n"
+                                     "    ? \"meta\"\n    : {\n"
+                                     "        ? \"nested\"\n        : {\n"
+                                     "            ? \"k\"\n            : \"v\",\n"
+                                     "        },\n"
+                                     "    },\n"
+                                     "}\n");
+    /* long/canonical_indent4: DQ folds at best_width with the
+     * continuation indented one level past the entry column */
+    o.best_indent = 4;
+    EXPECT_EQ(
+        ser_opts("\"title\": \"a very long title a very long title a very long title a very long "
+                 "title a very long title \"\n\"meta\":\n  \"nested\":\n    \"k\": \"v\"\n"
+                 "  \"list\":\n    - \"x\": 1\n",
+                 o),
+        "---\n{\n"
+        "    ? \"title\"\n    : \"a very long title a very long title a very long title a very "
+        "long title a very\n        long title \",\n"
+        "    ? \"meta\"\n    : {\n"
+        "        ? \"nested\"\n        : {\n"
+        "            ? \"k\"\n            : \"v\",\n"
+        "        },\n"
+        "        ? \"list\"\n        : [\n"
+        "            {\n"
+        "                ? \"x\"\n                : ! \"1\",\n"
+        "            },\n"
+        "        ],\n"
+        "    },\n"
+        "}\n");
+    /* multiline string escapes to one DQ line */
+    o.best_indent = 2;
+    EXPECT_EQ(ser_opts("\"text\": \"line1\\nline2\"\n", o),
+              "---\n{\n  ? \"text\"\n  : \"line1\\nline2\",\n}\n");
+    /* scalar roots: typed tag, plain string, null */
+    EXPECT_EQ(ser_opts("42\n", o), "---\n! \"42\"\n");
+    EXPECT_EQ(ser_opts("\"hi\"\n", o), "---\n\"hi\"\n");
+    EXPECT_EQ(ser_opts("null\n", o), "---\n!!null \"\"\n");
+    /* empty collections stay inline */
+    EXPECT_EQ(ser_opts("\"a\": []\n\"b\": {}\n", o),
+              "---\n{\n  ? \"a\"\n  : [],\n  ? \"b\"\n  : {},\n}\n");
+    /* default (non-psych) canonical keeps the engine's own fixed form */
+    yeptris_emit_options engine_canon = {};
+    engine_canon.size = sizeof(engine_canon);
+    engine_canon.canonical = 1;
+    EXPECT_EQ(ser_opts("a: 1\n", engine_canon), "---\n{\"a\": 1}\n");
+}
+
+TEST(Emit, PsychYamlNullRendersEmpty) {
+    yeptris_emit_options o = {};
+    o.size = sizeof(o);
+    o.explicit_doc_start = 1;
+    o.block_fold = 1;
+    o.best_indent = 2;
+    o.psych_yaml = 1;
+    o.psych_line_width = -2;
+    EXPECT_EQ(ser_opts("\"a\": null\n\"b\": 1\n", o), "---\na:\nb: 1\n");
+    EXPECT_EQ(ser_opts("- null\n- 1\n", o), "---\n-\n- 1\n");
+    EXPECT_EQ(ser_opts("null\n", o), "---\n");
+    EXPECT_EQ(ser_opts("\"a\": null\n", o), "---\na:\n");
+    /* canonical keeps the explicit !!null "" */
+    o.canonical = 1;
+    EXPECT_EQ(ser_opts("\"a\": null\n", o), "---\n{\n  ? \"a\"\n  : !!null \"\",\n}\n");
+}
