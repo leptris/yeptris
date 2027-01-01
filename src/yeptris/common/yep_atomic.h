@@ -19,6 +19,26 @@
 #ifndef YEP_ATOMIC_H
 #define YEP_ATOMIC_H
 
+/* C++ translation units include this header through doc.h -> mutex.h
+ * (test_alloc_fail.cpp and other C++ tests): C11's _Atomic(T) is not a
+ * C++ keyword, so the C++ branch rides <atomic> (std::atomic has the
+ * same lock-free operations on every supported compiler, MSVC included). */
+#if defined(__cplusplus)
+#include <atomic>
+#define yep_atomic(T) std::atomic<T>
+#define yep_atomic_load(p, out) (*(out) = (p)->load(std::memory_order_acquire))
+#define yep_atomic_store(p, v) (p)->store(*(v), std::memory_order_release)
+static inline int yep_atomic_int_load(yep_atomic(int) * p) {
+    return p->load(std::memory_order_acquire);
+}
+static inline void yep_atomic_int_store(yep_atomic(int) * p, int v) {
+    p->store(v, std::memory_order_release);
+}
+static inline int yep_atomic_int_cas(yep_atomic(int) * p, int expected, int desired) {
+    return p->compare_exchange_strong(expected, desired, std::memory_order_acq_rel,
+                                      std::memory_order_acquire) != 0;
+}
+#else
 #if defined(__GNUC__) && !defined(__clang__) &&                                                    \
     (__GNUC__ < 4 || (__GNUC__ == 4 && __GNUC_MINOR__ < 9))
 #define YEP_ATOMIC_GCC_BUILTINS 1
@@ -73,5 +93,7 @@ static inline int yep_atomic_int_cas(yep_atomic(int) * p, int expected, int desi
                                                    memory_order_acquire) != 0;
 }
 #endif
+
+#endif /* __cplusplus */
 
 #endif /* YEP_ATOMIC_H */
