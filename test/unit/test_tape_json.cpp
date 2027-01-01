@@ -141,9 +141,10 @@ TEST(TapeJsonRoute, ColumnPrimaryTapeDeclinesToTheTreeWalk) {
     ASSERT_EQ(t->_rec_primary, 0);
     Lazy d(src);
     d.expect_lazy();
-    yeptris_json_tape* old = d.tape();
-    yeptris_tape_free(old);
-    yep_free(d.doc()->sys, old);
+    /* the document's own tape is NOT freed here: the small-document
+     * single-slab route (#2016) embeds the tape in the document's slab
+     * (an interior pointer would be a bad free); replacing the pointer
+     * leaves the slab's storage to yeptris_document_free's one free */
     d.doc()->lazy_tape = t; /* the materializer frees it with the tree build */
     EXPECT_EQ(json(d.h), "{\"a\": [1, {\"b\": \"x\"}], \"c\": true}\n");
     ASSERT_NE(d.doc()->dom, nullptr);
