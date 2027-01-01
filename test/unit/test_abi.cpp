@@ -54,6 +54,32 @@ static_assert(YEPTRIS_ERROR_JSONPATH_UNKNOWN_FUNCTION == 18, "pinned ABI value (
 static_assert(YEPTRIS_ERROR_JSONPATH_ARITY == 19, "pinned ABI value (#1978)");
 static_assert(YEPTRIS_ERROR_JSONPATH_TYPE == 20, "pinned ABI value (#1978)");
 static_assert(YEPTRIS_ERROR_JSONPATH_VALUE == 21, "pinned ABI value (#1978)");
+static_assert(YEPTRIS_ERROR_LIMIT == 22, "pinned ABI value (#2032)");
+
+/* ---- YAML multi-document stream face (#2032): marker flag bits pinned. */
+static_assert(YEPTRIS_DOC_MARKER_START == 1u, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_DOC_MARKER_END == 2u, "pinned ABI value (#2032)");
+static_assert(YEPTRIS_DOC_MARKER_DIRECTIVE == 4u, "pinned ABI value (#2032)");
+static_assert(offsetof(YeptrisDocSpan, index) == 0, "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, off) == sizeof(size_t), "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, len) == 2 * sizeof(size_t), "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, first_line) == 3 * sizeof(size_t), "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, last_line) ==
+                  offsetof(YeptrisDocSpan, first_line) + sizeof(uint32_t),
+              "doc span layout pinned");
+static_assert(offsetof(YeptrisDocSpan, markers) ==
+                  offsetof(YeptrisDocSpan, last_line) + sizeof(uint32_t),
+              "doc span layout pinned");
+static_assert(offsetof(YeptrisYdocOptions, parse) == (sizeof(void*) == 8 ? 8 : 4),
+              "doc options layout pinned");
+static_assert(offsetof(YeptrisYdocOptions, max_documents) ==
+                  offsetof(YeptrisYdocOptions, parse) + sizeof(const YeptrisParseOptions*),
+              "doc options layout pinned");
+static_assert(offsetof(YeptrisYdocOptions, reserved) ==
+                  offsetof(YeptrisYdocOptions, max_documents) + sizeof(int),
+              "doc options layout pinned");
+static_assert(offsetof(YeptrisYdocWriteOptions, emit) == (sizeof(void*) == 8 ? 8 : 4),
+              "doc write options layout pinned");
 
 /* ---- JMESPath value kinds + view layout pinned (#1945). */
 static_assert(YEPTRIS_JMES_NULL == 0, "pinned ABI value");

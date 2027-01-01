@@ -57,6 +57,9 @@ typedef enum {
     YEPTRIS_ERROR_JSONPATH_VALUE = 21,            /* a JSONPath integer selector or slice bound
                                                    * is outside the I-JSON exact range
                                                    * (jsonpath.h) */
+    YEPTRIS_ERROR_LIMIT = 22,                     /* a stream/input limit was exceeded: the
+                                                   * YAML multi-document reader's max_documents
+                                                   * (docstream.h, #2032) */
 } YeptrisStatus;
 
 /* Message of the most recent failure on the calling thread, with its
