@@ -65,7 +65,7 @@ TEST(Emit, ExplicitDocStartOption) {
     free(out);
 
     /* the option carries the leading marker (Psych implicit=false) */
-    yeptris_emit_options opts = {sizeof(opts), 0, 0, 1, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     out = yeptris_serialize_ex(doc, &opts, &len);
     ASSERT_NE(out, nullptr);
     EXPECT_EQ(std::string(out, len), "---\nversion: 1.2.3\n");
@@ -87,8 +87,8 @@ TEST(Emit, ExplicitDocStartOption) {
     st = YEPTRIS_OK;
     doc = yeptris_parse("a: 1\n", 5, &st);
     ASSERT_EQ(st, YEPTRIS_OK);
-    yeptris_emit_options old_shape = {4, 0, 0, 0, 0,
-                                      0, 0, 0, 0, 0}; /* too small: the option fields are unread */
+    yeptris_emit_options old_shape = {
+        4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; /* too small: the option fields are unread */
     out = yeptris_serialize_ex(doc, &old_shape, &len);
     ASSERT_NE(out, nullptr);
     EXPECT_EQ(std::string(out, len), "a: 1\n");
@@ -114,7 +114,7 @@ TEST(Emit, OldStructFieldsStayLive) {
 
     /* the pre-#909 struct: size covers only size/canonical/best_width/
      * explicit_doc_start — best_width=30 MUST still fold the flow */
-    yeptris_emit_options old_shape = {16, 0, 30, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options old_shape = {16, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &old_shape, &len);
     ASSERT_NE(out, nullptr);
@@ -132,7 +132,7 @@ TEST(Emit, OldStructFieldsStayLive) {
     free(out);
 
     /* the full struct still folds (the versioned fields ride too) */
-    yeptris_emit_options full = {sizeof(yeptris_emit_options), 0, 30, 0, 4, 0, 0, 0, 0, 0};
+    yeptris_emit_options full = {sizeof(yeptris_emit_options), 0, 30, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0};
     out = yeptris_serialize_ex(doc, &full, &len);
     ASSERT_NE(out, nullptr);
     EXPECT_NE(std::string(out, len).find("\n    1"), std::string::npos);
@@ -1062,7 +1062,7 @@ static std::string canon(const char* y) {
     if (doc == nullptr) {
         return "<parse-failed>";
     }
-    yeptris_emit_options opts = {sizeof(opts), 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &opts, &len);
     yeptris_document_free(doc);
@@ -1489,8 +1489,8 @@ TEST(EmitJson, OverflowDecimalKeepsJsonNumberToken) {
 }
 
 TEST(EmitCanonical, OptionsVersioning) {
-    yeptris_emit_options opts = {4, 1, 0, 0, 0,
-                                 0, 0, 0, 0, 0}; /* too small: the option fields are unread */
+    yeptris_emit_options opts = {4, 1, 0, 0, 0, 0, 0,
+                                 0, 0, 0, 0, 0, 0}; /* too small: the option fields are unread */
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse("a: 1\n", 5, &st);
     ASSERT_NE(doc, nullptr);
@@ -1617,7 +1617,7 @@ TEST(EmitFold, FlowWrapsPastBestWidth) {
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse(y, strlen(y), &st);
     ASSERT_NE(doc, nullptr);
-    yeptris_emit_options opts = {sizeof(opts), 0, 30, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &opts, &len);
     ASSERT_NE(out, nullptr);
@@ -1658,7 +1658,7 @@ TEST(EmitFold, DefaultUnfoldsSmall) {
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse(y, strlen(y), &st);
     ASSERT_NE(doc, nullptr);
-    yeptris_emit_options opts = {sizeof(opts), 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(opts), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     size_t len = 0;
     char* out = yeptris_serialize_ex(doc, &opts, &len);
     ASSERT_NE(out, nullptr);
@@ -1703,8 +1703,9 @@ std::string ser_opts(const char* y, const yeptris_emit_options& opts) {
 TEST(EmitFold903, BlockPlainMatchesLibyaml) {
     const char* words = "aaa bbb ccc ddd eee fff ggg hhh iii";
     char y[256];
-    yeptris_emit_options fold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0};
-    yeptris_emit_options fold4 = {sizeof(yeptris_emit_options), 0, 20, 0, 4, 1, 0, 0, 0, 0};
+    yeptris_emit_options fold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options fold4 = {
+        sizeof(yeptris_emit_options), 0, 20, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0};
 
     /* root scalar: fold column is the scalar's own level (0 + indent) */
     snprintf(y, sizeof(y), "%s\n", words);
@@ -1745,7 +1746,7 @@ TEST(EmitFold903, BlockPlainFoldsAt80) {
                     "shadows across the quiet valley floor below";
     char y[512];
     snprintf(y, sizeof(y), "key: %s\n", v);
-    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     std::string out = ser_opts(y, opts);
     EXPECT_EQ(out,
               "key: The quick brown fox jumps over the lazy dog and keeps running through the "
@@ -1778,18 +1779,21 @@ TEST(EmitFold1257, DefaultFoldsAtPsychParity) {
     const char* y = "key: aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n";
     const char* folded =
         "key: aaa bbb ccc ddd eee\n  fff ggg hhh iii jjj\n  kkk lll mmm nnn ooo\n  ppp\n";
-    yeptris_emit_options width20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0};
-    yeptris_emit_options old_struct = {16, 0, 20, 0, 7,
-                                       7,  0, 0,  0, 0}; /* pre-#903 size: fold defaults ON */
-    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options width20 = {
+        sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options old_struct = {16, 0, 20, 0, 7, 7, 0,
+                                       0,  0, 0,  0, 0, 0}; /* pre-#903 size: fold defaults ON */
+    yeptris_emit_options default_opts = {
+        sizeof(yeptris_emit_options), 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts(y, width20), folded);
     EXPECT_EQ(ser_opts(y, old_struct), folded);
     EXPECT_EQ(ser_opts(y, default_opts), y); /* 68 cols < 80: no fold fires */
     /* the unwrap doors: an explicit block_fold = 0, or best_width < 0
      * (Psych's line_width: -1) — both reproduce the legacy bytes */
-    yeptris_emit_options unfold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options unfold = {
+        sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts(y, unfold), y);
-    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts(y, neg), y);
     /* keys never fold (libyaml: allow_breaks = !simple_key_context) */
     EXPECT_EQ(ser_opts("aaa bbb ccc ddd eee fff ggg hhh: v\n", width20),
@@ -1799,7 +1803,7 @@ TEST(EmitFold1257, DefaultFoldsAtPsychParity) {
     const char* long_y =
         "key: The quick brown fox jumps over the lazy dog and keeps running through the meadow "
         "while the sun sets slowly behind the distant hills\n";
-    yeptris_emit_options w1 = {sizeof(yeptris_emit_options), 0, 1, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options w1 = {sizeof(yeptris_emit_options), 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts(long_y, w1), ser_opts(long_y, default_opts));
 }
 
@@ -1807,7 +1811,8 @@ TEST(EmitFold1257, DefaultFoldsAtPsychParity) {
  * block_fold = 0 was the old default and stays an explicit choice. */
 TEST(EmitFold1257, ExplicitUnwrapMatchesLegacyBytes) {
     const char* y = "key: aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n";
-    yeptris_emit_options legacy = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options legacy = {
+        sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     legacy.block_fold = 0;
     EXPECT_EQ(ser_opts(y, legacy), y);
 }
@@ -1820,7 +1825,8 @@ TEST(EmitFold1257, FoldedRoundtripByteStable) {
                     "epsilon zeta eta theta iota kappa";
     char y[512];
     snprintf(y, sizeof(y), "key: %s\nother: 1\n", v);
-    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options default_opts = {
+        sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     std::string s1 = ser_opts(y, default_opts);
     std::string s2 = ser_opts(s1.c_str(), default_opts);
     EXPECT_EQ(s1, s2) << "s1 [" << s1 << "]";
@@ -1847,8 +1853,8 @@ TEST(EmitFold1257, FoldedRoundtripByteStable) {
  * bytes: libyaml 0.2.5's own emitter (Psych re-emit at line_width 20 /
  * 80) on the same parsed content. */
 TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
-    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0};
-    yeptris_emit_options w80 = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options w80 = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
 
     /* map value: fold column = key's column + indent (2); the embedded
      * newline is the \n escape, not a line break */
@@ -1895,8 +1901,9 @@ TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
 
     /* the unwrap doors: block_fold = 0 and best_width < 0 keep the flat
      * DQ bytes (Psych's line_width: -1) */
-    yeptris_emit_options unfold = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0, 0, 0};
-    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options unfold = {
+        sizeof(yeptris_emit_options), 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options neg = {sizeof(yeptris_emit_options), 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", unfold),
               "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n");
     EXPECT_EQ(ser_opts("key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n", neg),
@@ -1906,7 +1913,7 @@ TEST(EmitFold1923, DoubleQuotedMatchesLibyaml) {
 /* the folded DQ form re-parses to the same scalar VALUE and round-trips
  * byte-stably (the fuzz_roundtrip invariant). */
 TEST(EmitFold1923, FoldedRoundtripByteStable) {
-    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options w20 = {sizeof(yeptris_emit_options), 0, 20, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
     const char* y = "key: \"aaa bbb ccc\\nddd eee fff ggg hhh iii\"\n";
     std::string s1 = ser_opts(y, w20);
     std::string s2 = ser_opts(s1.c_str(), w20);
@@ -1941,7 +1948,7 @@ namespace {
  * so the block_fold = 0 row keeps a LIVE width — the content break must
  * still come out multi-line with that width off. */
 yeptris_emit_options opts1890(int block_fold, int width) {
-    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     o.best_width = width;
     o.block_fold = block_fold;
     return o;
@@ -2204,14 +2211,16 @@ TEST(EmitFold903, CanonicalByteStableUnderBothOptions) {
         "- - 1\n  - 2\n- k: v\n",
     };
     for (const char* y : cases) {
-        yeptris_emit_options opts = {sizeof(yeptris_emit_options), 1, 30, 0, 4, 1, 0, 0, 0, 0};
+        yeptris_emit_options opts = {
+            sizeof(yeptris_emit_options), 1, 30, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0};
         std::string c1 = ser_opts(y, opts);
         std::string c2 = ser_opts(c1.c_str(), opts);
         EXPECT_EQ(c1, c2) << "input [" << y << "] -> [" << c1 << "]";
         /* indent and block_fold cannot alter the fixed canonical form
          * (same width both sides — the 13B flow wrap is width-driven
          * and stays) */
-        yeptris_emit_options opts_bare = {sizeof(yeptris_emit_options), 1, 30, 0, 0, 0, 0, 0, 0, 0};
+        yeptris_emit_options opts_bare = {
+            sizeof(yeptris_emit_options), 1, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         EXPECT_EQ(ser_opts(y, opts_bare), c1);
     }
 }
@@ -2320,7 +2329,7 @@ rt1894 round1894(const char* y, const yeptris_emit_options& o) {
 }
 
 yeptris_emit_options opts1894(int indent, int block_fold, int width) {
-    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options o = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     o.best_width = width;
     o.best_indent = indent;
     o.block_fold = block_fold;
@@ -2386,7 +2395,7 @@ static_assert(sizeof(shapes1894_name) / sizeof(shapes1894_name[0]) ==
 /* (pin b) indent=4 shapes: libyaml parity for maps, indentless seq
  * values, seq-item levels, and literal pads. */
 TEST(EmitIndent903, ShapesAt4) {
-    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0, 0, 0, 0};
+    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts("a:\n  - 1\n  - 2\nb:\n    c: 3\n", i4), "a:\n- 1\n- 2\nb:\n    c: 3\n");
     EXPECT_EQ(ser_opts("- a: 1\n  b: 2\n- c: 3\n", i4), "-   a: 1\n    b: 2\n-   c: 3\n");
     EXPECT_EQ(ser_opts("- - 1\n  - 2\n- - 3\n", i4), "-   - 1\n    - 2\n-   - 3\n");
@@ -2402,7 +2411,7 @@ TEST(EmitIndent903, ShapesAt4) {
      * indentless at column 0 and the item's first key rides the level
      * column — so every CONTINUATION key aligns under that first key, not
      * at the dash's column 0. Both fold modes: the shape is fold-inert. */
-    yeptris_emit_options i4f = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 1, 0, 0, 0, 0};
+    yeptris_emit_options i4f = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n", i4), "k:\n-   a: 1\n    b: 2\n");
     EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n", i4f), "k:\n-   a: 1\n    b: 2\n");
     EXPECT_EQ(ser_opts("k:\n  - a: 1\n    b: 2\n  - c: 3\n", i4),
@@ -2444,8 +2453,9 @@ TEST(EmitIndent903, RoundTripsAt4) {
         "k:\n  - &x\n    a: 1\n    b: 2\n",
         "k:\n  - a: |\n      line one\n      line two\n    b: 2\n",
     };
-    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0, 0, 0, 0};
-    yeptris_emit_options default_opts = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options i4 = {sizeof(yeptris_emit_options), 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options default_opts = {
+        sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (const char* y : cases) {
         const std::string want = tree_of1894(y);
         rt1894 r = round1894(y, i4);
@@ -2558,17 +2568,17 @@ TEST(EmitIndent1894, TreeEqualAcrossTheMatrix) {
 
 /* out-of-range indents ride the default 2 (libyaml's clamp). */
 TEST(EmitIndent903, ClampsOutOfRange) {
-    yeptris_emit_options i1 = {sizeof(yeptris_emit_options), 0, 0, 0, 1, 0, 0, 0, 0, 0};
-    yeptris_emit_options i0 = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    yeptris_emit_options i10 = {sizeof(yeptris_emit_options), 0, 0, 0, 10, 0, 0, 0, 0, 0};
-    yeptris_emit_options i9 = {sizeof(yeptris_emit_options), 0, 0, 0, 9, 0, 0, 0, 0, 0};
+    yeptris_emit_options i1 = {sizeof(yeptris_emit_options), 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options i0 = {sizeof(yeptris_emit_options), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options i10 = {sizeof(yeptris_emit_options), 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0};
+    yeptris_emit_options i9 = {sizeof(yeptris_emit_options), 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i1), "a:\n  b: 1\n");
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i0), "a:\n  b: 1\n");
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i10), "a:\n  b: 1\n");
     /* 9 is honored */
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", i9), "a:\n         b: 1\n");
     /* a pre-#903 struct size keeps the default */
-    yeptris_emit_options old_shape = {16, 0, 0, 0, 7, 7, 0, 0, 0, 0};
+    yeptris_emit_options old_shape = {16, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0};
     EXPECT_EQ(ser_opts("a:\n  b: 1\n", old_shape), "a:\n  b: 1\n");
 }
 
@@ -2577,7 +2587,7 @@ TEST(EmitFold903, StreamMatchesBufferedWithFold) {
     const char* y = "key: aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n"
                     "list:\n  - aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt\n"
                     "  - plain second item\n";
-    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 40, 0, 2, 1, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 40, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0};
     std::string buffered = ser_opts(y, opts);
     YeptrisStatus st = YEPTRIS_OK;
     YeptrisDocument doc = yeptris_parse(y, strlen(y), &st);
@@ -2593,7 +2603,7 @@ TEST(EmitFold903, StreamMatchesBufferedWithFold) {
  * libyaml's emitter->column. Reference bytes are Psych.dump /
  * Psych::Nodes#to_yaml (libyaml) on the same data. */
 TEST(EmitFold903, MultibyteFoldsByCharacterColumn) {
-    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0, 0, 0};
+    yeptris_emit_options opts = {sizeof(yeptris_emit_options), 0, 80, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
 #define RUS                                                                                        \
     "\xD0\xBF\xD1\x80\xD0\xBE\xD1\x86\xD0\xB5\xD1\x81\xD1\x81 "                                    \
     "\xD0\xBF\xD0\xBE\xD0\xB3\xD0\xBB\xD0\xBE\xD1\x89\xD0\xB5\xD0\xBD\xD0\xB8\xD1\x8F "            \
@@ -3937,4 +3947,129 @@ TEST(Comments, OptionIsSizeVersionedAndOffByDefault) {
     EXPECT_EQ(ser_comments(plain), ser(plain));
     yeptris_document_free(plain);
     yeptris_document_free(doc);
+}
+
+TEST(Emit, LiteralIndicatorOrderMatchesLibyaml) {
+    /* chomped explicit indentation indicator: the digit comes FIRST,
+     * then the chomp mark (Psych/libyaml write |2-, never |-2) */
+    EXPECT_EQ(roundtrip("k: |2-\n   deep\n  flat\n"), "k: |2-\n   deep\n  flat\n");
+    EXPECT_EQ(roundtrip("k: |2+\n   a\n\n"), "k: |2+\n   a\n\n");
+    EXPECT_EQ(roundtrip("k: |2\n  \n  a\n"), "k: |2\n  \n  a\n");
+}
+
+TEST(Emit, YamlVersionDirectiveOption) {
+    yeptris_emit_options o = {};
+    o.size = sizeof(o);
+    o.yaml_version = 11;
+    EXPECT_EQ(ser_opts("a: 1\n", o), "%YAML 1.1\n---\na: 1\n");
+    EXPECT_EQ(ser_opts("42\n", o), "%YAML 1.1\n--- 42\n");
+    o.yaml_version = 12;
+    EXPECT_EQ(ser_opts("a: 1\n", o), "%YAML 1.2\n---\na: 1\n");
+    o.yaml_version = 7; /* unknown: no directive, no forced marker */
+    EXPECT_EQ(ser_opts("a: 1\n", o), "a: 1\n");
+    /* size-versioned: an older caller's struct ending before the field
+     * keeps today's bytes even with the field set in memory */
+    yeptris_emit_options old = {};
+    old.size = (uint32_t)offsetof(yeptris_emit_options, yaml_version);
+    old.yaml_version = 11;
+    EXPECT_EQ(ser_opts("a: 1\n", old), "a: 1\n");
+    /* explicit start + header together do not double the marker */
+    o = {};
+    o.size = sizeof(o);
+    o.explicit_doc_start = 1;
+    o.yaml_version = 11;
+    EXPECT_EQ(ser_opts("a: 1\n", o), "%YAML 1.1\n---\na: 1\n");
+}
+
+TEST(Emit, PsychYamlOptionIsSizeVersionedAndOffByDefault) {
+    /* an older struct ending before the psych fields keeps the default
+     * routing: recorded double-quoted styles stay double-quoted */
+    yeptris_emit_options old = {};
+    old.size = (uint32_t)offsetof(yeptris_emit_options, yaml_version);
+    old.psych_yaml = 1;
+    old.psych_line_width = 0;
+    EXPECT_EQ(ser_opts("\"title\": \"hello\"\n\"count\": 7\n", old),
+              "\"title\": \"hello\"\n\"count\": 7\n");
+    /* an explicit psych_yaml = 0 is the same default */
+    yeptris_emit_options off = {};
+    off.size = sizeof(off);
+    off.psych_yaml = 0;
+    off.psych_line_width = 0;
+    EXPECT_EQ(ser_opts("\"title\": \"hello\"\n", off), "\"title\": \"hello\"\n");
+}
+
+TEST(Emit, PsychYamlStringStylesMatchPsych) {
+    yeptris_emit_options o = {};
+    o.size = sizeof(o);
+    o.explicit_doc_start = 1;
+    o.block_fold = 1;
+    o.best_indent = 2;
+    o.psych_yaml = 1;
+    o.psych_line_width = -2; /* line_width not given */
+    /* default: plain strings unquoted, Psych's visit_String choices */
+    EXPECT_EQ(ser_opts("\"title\": \"hello\"\n\"count\": 7\n\"active\": true\n", o),
+              "---\ntitle: hello\ncount: 7\nactive: true\n");
+    EXPECT_EQ(ser_opts("\"a\": \"has: colon\"\n\"b\": \"yes\"\n\"c\": \"y\"\n"
+                       "\"d\": \" leading\"\n\"e\": \"007\"\n\"f\": \"trailing \"\n",
+                       o),
+              "---\na: 'has: colon'\nb: 'yes'\nc: \"y\"\nd: \" leading\"\ne: '007'\n"
+              "f: 'trailing '\n");
+    /* line_width selects folded block style for longer strings
+     * (length > raw line_width); keys and blocked content degrade to
+     * double-quoted */
+    o.best_width = 5;
+    o.psych_line_width = 5;
+    EXPECT_EQ(
+        ser_opts("\"title\": \"alpha beta gamma\"\n\"meta\":\n  \"nested\":\n    \"k\": \"v\"\n",
+                 o),
+        "---\ntitle: >-\n  alpha\n  beta\n  gamma\nmeta:\n  \"nested\":\n    k: v\n");
+    /* explicit 0: every non-empty string folds or degrades */
+    o.best_width = 0;
+    o.psych_line_width = 0;
+    EXPECT_EQ(ser_opts("\"title\": \"hello\"\n\"count\": 7\n", o),
+              "---\n\"title\": >-\n  hello\n\"count\": 7\n");
+    /* the libyaml too-narrow clamp: raw 5 with indent 4 folds at 80 */
+    o.best_indent = 4;
+    o.best_width = 4; /* snaps to 80 */
+    o.psych_line_width = 4;
+    EXPECT_EQ(ser_opts("\"t\": \"alpha beta gamma\"\n", o), "---\nt: >-\n    alpha beta gamma\n");
+    /* trailing space blocks the folded form: the FOLDED request
+     * degrades to DQ (not SQ) and folds at best_width (fixture
+     * long/line_width_40) */
+    o.best_indent = 2;
+    o.best_width = 40;
+    o.psych_line_width = 40;
+    EXPECT_EQ(
+        ser_opts("\"title\": \"a very long title a very long title a very long title a very long "
+                 "title a very long title \"\n",
+                 o),
+        "---\ntitle: \"a very long title a very long title\n  a very long title a very long title "
+        "a very\n  long title \"\n");
+    /* line_width: -1 means unlimited: no folded selection, no fold */
+    o.best_width = -1;
+    o.psych_line_width = -1;
+    EXPECT_EQ(ser_opts("\"title\": \"alpha beta gamma\"\n", o), "---\ntitle: alpha beta gamma\n");
+    /* internal newline -> literal block; trailing-only newline is not
+     * internal and the trailing-space-free value stays literal via
+     * Psych's regex only when an interior break exists */
+    o.best_width = 0;
+    o.psych_line_width = 0;
+    EXPECT_EQ(ser_opts("\"text\": \"  indented\\nline2\\n\"\n", o),
+              "---\n\"text\": |2\n    indented\n  line2\n");
+    EXPECT_EQ(ser_opts("\"text\": \"line1\\nline2\"\n\"title\": \"hello\"\n", o),
+              "---\n\"text\": |-\n  line1\n  line2\n\"title\": >-\n  hello\n");
+    /* header + indentation 4 (fixture short/indent4_header) */
+    o = {};
+    o.size = sizeof(o);
+    o.explicit_doc_start = 1;
+    o.block_fold = 1;
+    o.best_indent = 4;
+    o.yaml_version = 11;
+    o.psych_yaml = 1;
+    o.psych_line_width = -2;
+    EXPECT_EQ(
+        ser_opts("\"title\": \"hello\"\n\"count\": 7\n\"active\": true\n\"meta\":\n  \"nested\":\n"
+                 "    \"k\": \"v\"\n",
+                 o),
+        "%YAML 1.1\n---\ntitle: hello\ncount: 7\nactive: true\nmeta:\n    nested:\n        k: v\n");
 }
