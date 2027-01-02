@@ -7664,3 +7664,76 @@ with the min/max band, the serialbench JSON fixtures:
   [0.85-1.127], small 1.000x at box load 10-40). The allocator floor is the
   input; the next binding cut is a structural one (tape-direct path or a
   Value representation owned outside `String`), not a micro-cut.
+
+## 2027-01-02 — JSON small-document shrink-to-fit: keep the estimate block's slack (WIN: JSON write small 1.14x, JSON generation small 1.08x)
+
+The 2026-12-31 `#2016` handoff named the small JSON generation lane's write
+half: the writer's shrink-to-fit realloc on the ~159-byte output and the
+lazy document lock's first init. The lock's first-lock init measured ~2% of
+the lane (a lock-removed fork read small gen 1.022x [1.007-1.074], small ser
+0.992x [0.943-1.013]) — not the cost. The realloc was.
+
+### The cut
+
+`yep_json_run_growable` (`emit/emit.c`) shrinks every output whose slack
+exceeds `cap / 8`. A small document's estimate block is `max(est_len + 64,
+256)`; the serialbench `small.json` (142 B padded output 159 B) is written
+into the 256-byte block and then realloc-shrunk to 160 bytes for 96 bytes of
+slack. Small blocks (`cap <= 4096`) now shrink only when MORE than half is
+slack; larger outputs keep the 1/8 rule. The malloc route already returns
+estimate slack to the caller (the YAML route's `emit_est_first` comment:
+"the malloc route returns it as the allocation's slack"), so the contract
+is unchanged: caller-visible length is `wrote`, the block is `free()`-able.
+
+### Measured — interleaved alternating pairs, process CPU time
+
+Instrument: `/tmp/cprobe.c` (not committed) calling `yeptris_parse_json` +
+free, `yeptris_serialize_json` + free on a pre-parsed lazy document, and the
+serialbench generation lane (parse + serialize + free) per fixture, min of 5
+timed passes after 2 warmups per run, alternating base/cut process runs.
+
+| fixture | leg | base | cut | ratio median | band |
+|---|---|---|---|---|---|
+| small.json (142 B) | parse (control) | 0.0784 us | 0.0779 us | 0.99x | [0.889-1.070] |
+| small.json | ser | 0.0766 us | 0.0685 us | **1.136x** | [1.079-1.204] |
+| small.json | gen | 0.170 us | 0.158 us | **1.078x** | [1.021-1.142] |
+| medium.json | parse | 76.5 us | 76.8 us | 1.001x | [0.978-1.013] |
+| medium.json | ser | 48.8 us | 49.1 us | 0.994x | [0.898-1.021] |
+| medium.json | gen | 125.6 us | 127.2 us | 0.991x | [0.905-1.003] |
+| large.json | ser | 623.8 us | 619.2 us | 1.004x | [0.999-1.030] |
+| large.json | gen | 1547.5 us | 1541.8 us | 1.004x | [0.989-1.008] |
+
+### Measured and reverted (the forked threshold)
+
+- **The threshold relaxed to `cap / 2` at every size** (no 4096 gate): small
+  ser 1.138x [1.086-1.181] and small gen 1.067x [1.009-1.256] held, but the
+  large fixture regressed: ser 0.805x [0.687-0.923], gen 0.922x
+  [0.808-1.028]. The large lane grows (doubling realloc) and its freed block
+  reuses better tight than as a 2x block. The 4096 gate keeps the small win
+  and the large lane's 1/8 rule untouched.
+- **Lazy document mutex first-lock init removed** (experiment): small gen
+  1.022x [1.007-1.074], medium gen 0.934x [0.914-1.057] — at most a 2%
+  effect on small, noise elsewhere. Not pursued.
+
+### Parity and the gates
+
+- Local `ctest` 1314/1320 pass: the 6 failures are the unfetched-corpora
+  suites (`conformance`, `YTapeEmit.CorpusParityWithTheTreeWalk`,
+  `fuzz-json-events-corpus`, `json-suite`, `json-suite-strict`,
+  `json-events-suite` — each logs "no cases ... run scripts/fetch-corpora.sh");
+  CI fetches the corpora and runs them. `Emit.*:*Json*` unit suites 339/339
+  pass; clang-format 23.1.8 clean on the touched file (CI's LLVM 18 check
+  runs on the PR); `-Wall -Wextra` clean.
+- The serialized bytes are unchanged by construction — only the returned
+  block's capacity differs (small-document slack at most half of a ≤ 4 KiB
+  block); every existing byte-parity suite (JSON round-trip, `Emit.*`,
+  `Json*`) passes unmodified.
+
+### Verdict
+
+KEPT. The small JSON serialize lane moves 1.136x [1.079-1.204] and the
+generation lane 1.078x [1.021-1.142] on the serialbench small fixture; medium
+and large are neutral (bands straddle 1.0 at ~1.00). This is the
+`json generation small` cell's write-half cut; the cell's parse half (the
+fused walk's per-token instruction throughput) is the structural #2016
+stage-2 remainder.
