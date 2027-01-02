@@ -7621,3 +7621,46 @@ noise-dominated, not the 1-2% code delta).
 
 KEPT. The reader rides the strict face unchanged and sits at parity with
 the hand split + parse loop (median 1.02x vs the 1.05x gate).
+
+## 2027-01-02 — JSON growth estimate, tape-write `last` tracking, and the binding Value-build floor: MEASURED DEAD (no win)
+
+Three measure-and-revert forks against the 2026-12-31 JSON state (0.6.130),
+plus the binding-side profile that rules out the Value-build micro-cuts for
+yeptris-rs#256. Every engine fork was run as interleaved alternating pairs
+with process CPU time (`CLOCK_PROCESS_CPUTIME_ID`), median of per-pair ratios
+with the min/max band, the serialbench JSON fixtures:
+
+| fixture | bytes | tokens | strings |
+|---|---|---|---|
+| small.json | 142 | 21 | 14 |
+| medium.json | 185,757 | 21,003 | 15,001 |
+| large.json | 2,304,753 | 260,013 | 200,008 |
+
+### The forks (all reverted)
+
+- **jgen growable estimate margin + no shrink-to-fit** (`emit.c`
+  `yep_json_run_growable`: `est_len/5` padded estimate and `est_len/16` for
+  the compact lane, the final shrink-to-fit realloc dropped). A/B against the
+  0.6.130 base: gen small 1.000x, medium 0.996x, large 0.975x;
+  ser medium 0.942x, large 0.967x. No cell cleared the band; the larger
+  up-front allocation cost more than the reallocs it saved. Reverted.
+- **`tape_json.c` per-token `last` tracking removal** (derive the writer's
+  one-byte history from the cursor `q[-1]` instead of maintaining `last`
+  across the fused pair and escape doors; `tq_last` becomes unused). 7 pairs:
+  ser medium 1.005x [0.978-1.088], ser large 1.028x [0.916-1.091]; gen
+  medium 1.013x, gen large 1.027x [0.933-1.044]. Every band straddles 1.0 —
+  the per-token store was already free in the cursor's shadow. Reverted.
+- **yeptris-rs#256 `build_value` / host-serializer micro-cuts** (not an
+  engine change; profiled here because the floor is shared): the strict
+  engine tape parse+free is 61 ns / 74 us / 885 us on small/medium/large,
+  while `yeptris::json::parse` is 0.44 us / 478 us / 5.6 ms — the Value tree
+  build is 85% of the binding parse and the per-string `String` allocation
+  (+ copy + free, 15,001 / 200,008 strings) is 265 us of the 404 us medium
+  build. Safe-Rust candidates all measured inside the band: SWAR8/16 escape
+  prescan (`has_escape` microbench 2.4-3.0 ns/string vs `slice::contains`
+  3.1-3.5 ns/string), fixed-chunk inline output copies (`out_extend`),
+  specialized string-key duplicate compare (`json_keys_eq`), and the
+  combined variant (gen medium 0.994x [0.953-1.121], large 1.022x
+  [0.85-1.127], small 1.000x at box load 10-40). The allocator floor is the
+  input; the next binding cut is a structural one (tape-direct path or a
+  Value representation owned outside `String`), not a micro-cut.
