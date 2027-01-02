@@ -6,6 +6,12 @@ source of truth; this file, vcpkg.json are synced from it).
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Performance
+
+- **JSON small-document serialization: keep the estimate block's slack** — `yep_json_run_growable` (`src/yeptris/emit/emit.c`) shrank every JSON output whose slack exceeded 1/8 of the block; for small documents (a 142-byte input whose 256-byte estimate block holds the ~159-byte padded output) the shrink realloc cost more than the slack it returned. Small blocks (capacity ≤ 4096) now shrink only when more than half is slack; larger outputs keep the 1/8 rule (relaxing it on the large lane measured 0.8x). Measured on the serialbench `small.json` fixture (interleaved alternating pairs, process CPU time, 15 pairs, medians with min/max band): JSON serialize 0.0766 → 0.0685 us, 1.136x [1.079-1.204]; JSON generation (parse + serialize) 0.170 → 0.158 us, 1.078x [1.021-1.142]; medium and large neutral; parse control 0.99x (`benchmarks/PERF-LEDGER.md`).
+
 ## [0.6.130] - 2027-01-01
 
 ### Added
